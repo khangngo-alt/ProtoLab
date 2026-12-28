@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { Netlist, PlacedPin } from "../circuit/netlist";
 import { defOf } from "../parts/registry";
 import { useSim } from "../runtime/useSim";
-import { addPart, addWire, editWire, hitTest, movePart, removeItems, rotatePart, wirePath } from "./edit";
+import { addPart, addWire, editWire, hitTest, movePart, moveWireEnd, pinAt, removeItems, rotatePart, wireEndAt, wirePath, type WireEnd } from "./edit";
 import { Inspector } from "./Inspector";
 import { Meter, PROBE_COLOR, type Probe, type Probes } from "./Meter";
 import { bounds, Ghost, Scene, U, type Marks } from "./Scene";
@@ -16,7 +16,12 @@ type Drag =
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
   | { kind: "part"; id: string; grab: Pt; moved: boolean }
   | { kind: "bend"; wire: string; index: number; moved: boolean }
-  | { kind: "press"; id: string };
+  | { kind: "press"; id: string }
+  /** Pressed on a plugged-in wire. A click starts a new wire here; a drag moves this one. */
+  | { kind: "end"; at: WireEnd; pin: PinRef | null; sx: number; sy: number; moved: boolean }
+  | { kind: "draw"; from: PinRef; sx: number; sy: number; moved: boolean };
+/** Pixels of movement that turn a click into a drag. */
+const SLOP = 4;
 
 const showLabel = (p: PlacedPin) => p.def.label ?? p.def.name;
 
@@ -30,6 +35,8 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
   const [hover, setHover] = useState<PlacedPin | null>(null);
   const [overPart, setOverPart] = useState(false);
   const [draft, setDraft] = useState<{ from: PinRef; bends: Pt[] } | null>(null);
+  const [moving, setMoving] = useState<WireEnd | null>(null);
+  const [overEnd, setOverEnd] = useState(false);
   const [cursor, setCursor] = useState<Pt>({ x: 0, y: 0 });
   const [pressed, setPressed] = useState<string | null>(null);
   const [meter, setMeter] = useState(false);
@@ -76,7 +83,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       if (mod && key === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (mod && key === "y") { e.preventDefault(); redo(); return; }
       if (mod) return;
-      if (key === "escape") { if (placing) setPlacing(null); else if (draft) setDraft(null); else select(null); return; }
+      if (key === "escape") { if (moving || drag.current?.kind === "draw") { drag.current = null; setMoving(null); setDraft(null); } else if (placing) setPlacing(null); else if (draft) setDraft(null); else select(null); return; }
       const id = useProject.getState().selected;
       if (!id) return;
       if (key === "delete" || key === "backspace") { e.preventDefault(); edit((d) => removeItems(d, [id])); select(null); }
@@ -88,7 +95,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [draft, edit, placing, redo, select, undo]);
+  }, [draft, edit, moving, placing, redo, select, undo]);
 
   const down = (e: RPointerEvent<SVGSVGElement>) => {
     if (e.button === 1) { drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
@@ -106,10 +113,15 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       return;
     }
     const hit = hitTest(doc, net, p.x, p.y);
+    const end = draft || placing ? null : wireEndAt(doc, net, p.x, p.y, selected);
+    if (end && !(running && hit?.kind === "part" && doc.parts.find((x) => x.id === hit.id)!.type === "pushbutton")) {
+      drag.current = { kind: "end", at: end, pin: hit?.kind === "pin" ? hit.pin.ref : null, sx: e.clientX, sy: e.clientY, moved: false };
+      return;
+    }
     if (hit?.kind === "pin") {
       const { ref } = hit.pin;
       if (placing) { setProbes({ ...probes, [placing]: ref }); setPlacing(placing === "red" && !probes.black ? "black" : null); return; }
-      if (!draft) { setDraft({ from: ref, bends: [] }); select(null); }
+      if (!draft) { setDraft({ from: ref, bends: [] }); select(null); drag.current = { kind: "draw", from: ref, sx: e.clientX, sy: e.clientY, moved: false }; }
       else { edit((d) => addWire(d, draft.from, ref, draft.bends)); setDraft(null); }
       return;
     }
@@ -130,16 +142,39 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
   const move = (e: RPointerEvent<SVGSVGElement>) => {
     const p = toGrid(e), g = drag.current;
     setCursor(p);
-    if (!g) { const h = hitTest(doc, net, p.x, p.y); setHover(h?.kind === "pin" ? h.pin : null); setOverPart(h?.kind === "part"); return; }
+    if (!g) { const h = hitTest(doc, net, p.x, p.y); setHover(h?.kind === "pin" ? h.pin : null); setOverPart(h?.kind === "part"); setOverEnd(!!wireEndAt(doc, net, p.x, p.y, selected)); return; }
+    if (g.kind === "end" || g.kind === "draw") {
+      if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < SLOP) return;
+      g.moved = true;
+      if (g.kind === "end" && !moving) setMoving(g.at);
+      setHover(pinAt(doc, net, p.x, p.y));
+      return;
+    }
     if (g.kind === "pan") setView((v) => ({ ...v, x: g.vx + e.clientX - g.sx, y: g.vy + e.clientY - g.sy }));
     else if (g.kind === "part") {
       if (!g.moved) { checkpoint(); g.moved = true; setHover(null); }
       edit((d) => movePart(d, g.id, p.x - g.grab.x, p.y - g.grab.y), false);
     } else if (g.kind === "bend") edit((d) => editWire(d, g.wire, { bends: d.wires.find((w) => w.id === g.wire)!.bends.with(g.index, p) }), false);
   };
-  const up = () => {
+  const release = () => {
     if (drag.current?.kind === "press") { interact(drag.current.id, { pressed: false }); setPressed(null); }
     drag.current = null;
+    setMoving(null);
+  };
+  const up = (e: RPointerEvent<SVGSVGElement>) => {
+    const g = drag.current, p = toGrid(e);
+    if (g?.kind === "end") {
+      const to = g.moved && pinAt(doc, net, p.x, p.y);
+      // The project changes only now, so a move is one undo step and the TA sees only the result.
+      if (to) edit((d) => moveWireEnd(d, net, g.at.wire, g.at.end, to.ref));
+      else if (!g.moved && g.pin) { setDraft({ from: g.pin, bends: [] }); select(null); }
+      else if (!g.moved) select(g.at.wire);
+    } else if (g?.kind === "draw" && g.moved) {
+      const to = pinAt(doc, net, p.x, p.y);
+      if (to) edit((d) => addWire(d, g.from, to.ref, []));
+      setDraft(null);
+    }
+    release();
   };
   const drop = (type: string, at: Pt) => {
     const b = defOf(type).box;
@@ -150,7 +185,13 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
 
   const holes = useMemo(() => (hover ? net.pinsOnNet(hover.net) : []), [hover, net]);
   const start = draft && net.pin(draft.from.part, draft.from.pin);
-  const wire = doc.wires.find((w) => w.id === selected);
+  const wire = doc.wires.find((w) => w.id === selected && w.id !== moving?.wire);
+  const loose = moving && doc.wires.find((w) => w.id === moving.wire);
+  const still = useMemo(() => (moving ? { ...doc, wires: doc.wires.filter((w) => w.id !== moving.wire) } : doc), [doc, moving]);
+  const loosePath = () => {
+    const a = net.pin(loose!.from.part, loose!.from.pin)!, z = net.pin(loose!.to.part, loose!.to.pin)!, tip = hover ?? cursor;
+    return wirePath([moving!.end === "from" ? tip : a, ...loose!.bends, moving!.end === "to" ? tip : z].map((q) => ({ x: q.x * U, y: q.y * U })));
+  };
   const tip = hover && { left: hover.x * U * view.k + view.x, top: hover.y * U * view.k + view.y };
   const flip = tip && box.current ? { right: tip.left > box.current.clientWidth - 270, below: tip.top < 130 } : { right: false, below: false };
 
@@ -161,10 +202,10 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       onDragOver={(e) => { if (e.dataTransfer.types.includes(PART_MIME)) e.preventDefault(); }}
       onDrop={(e) => { const t = e.dataTransfer.getData(PART_MIME); if (t) { e.preventDefault(); drop(t, toGrid(e)); } }}
     >
-      <svg className="size-full touch-none select-none" style={{ cursor: hover || draft || placing ? "crosshair" : overPart ? "grab" : "default" }}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => setHover(null)}>
+      <svg className="size-full touch-none select-none" style={{ cursor: moving ? "grabbing" : overEnd && !draft && !placing ? "grab" : hover || draft || placing ? "crosshair" : overPart ? "grab" : "default" }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { if (drag.current?.kind === "draw") setDraft(null); release(); }} onPointerLeave={() => setHover(null)}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          <Scene doc={doc} net={net} snap={snapshot} running={running} pressed={pressed} selected={selected} fault={fault} hint={hint} />
+          <Scene doc={still} net={net} snap={snapshot} running={running} pressed={pressed} selected={selected} fault={fault} hint={hint} />
           {ghost && <Ghost doc={doc} next={ghost} />}
           {holes.length > 1 && holes.map((h) => <rect key={h.index} x={h.x * U - 3.6} y={h.y * U - 3.6} width="7.2" height="7.2" rx="1.6" fill="#f5b83d" fillOpacity=".55" stroke="#b97a00" strokeWidth=".8" pointerEvents="none" />)}
           {hover && <circle cx={hover.x * U} cy={hover.y * U} r="5" fill="none" stroke="#f5b83d" strokeWidth="2" pointerEvents="none" />}
@@ -177,6 +218,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
               </g>
             );
           })}
+          {loose && <g data-testid="moving-wire" fill="none" strokeLinecap="round" pointerEvents="none"><path d={loosePath()} stroke="#f5b83d" strokeWidth="6.4" /><path d={loosePath()} stroke={loose.color} strokeWidth="3.2" /></g>}
           {start && <path d={wirePath([start, ...draft.bends, hover ?? cursor].map((q) => ({ x: q.x * U, y: q.y * U })))} fill="none" stroke="#f5b83d" strokeWidth="3" strokeDasharray="6 4" strokeLinecap="round" pointerEvents="none" />}
         </g>
       </svg>
@@ -187,9 +229,11 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
           <p className="font-mono text-sm font-medium text-amber">{showLabel(hover!)}</p>
           {hover!.def.rating && <p className="font-mono text-ink">{hover!.def.rating}</p>}
           <p className="mt-0.5 text-mute">{hover!.def.about}</p>
+          {overEnd && !draft && !placing && <p className="mt-1 text-ink">Drag to move this wire. Click to start another.</p>}
         </div>
       )}
       {draft && <p className="absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-amber px-3 py-1.5 text-sm font-medium text-bench">Click another pin to connect. Click empty space to bend the wire. Esc cancels.</p>}
+      {moving && <p className="absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-amber px-3 py-1.5 text-sm font-medium text-bench">Let go on a pin or hole to plug it in. Esc cancels.</p>}
       <Inspector />
       {meter && <Meter doc={doc} net={net} probes={probes} placing={placing} pressed={pressed} place={setPlacing} close={toggleMeter} />}
       <div className="absolute right-3 bottom-3 flex rounded-md border border-line bg-panel p-0.5">
@@ -210,6 +254,7 @@ function BendHandles({ wire, net, remove }: { wire: Wire; net: Netlist; remove(i
     <g style={{ cursor: "move" }}>
       {pts.slice(1).map((p, i) => <circle key={`g${i}`} data-bend={i} data-ghost="1" cx={((p.x + pts[i].x) / 2) * U} cy={((p.y + pts[i].y) / 2) * U} r="4" fill="#171c22" stroke="#f5b83d" strokeWidth="1.4" strokeDasharray="2 1.5"><title>Drag to bend the wire</title></circle>)}
       {wire.bends.map((b, i) => <circle key={i} data-bend={i} cx={b.x * U} cy={b.y * U} r="5" fill="#f5b83d" stroke="#171c22" strokeWidth="1.4" onDoubleClick={() => remove(i)}><title>Drag to move. Double-click to remove.</title></circle>)}
+      {[a, z].map((p, i) => <circle key={`e${i}`} data-end={i} cx={p.x * U} cy={p.y * U} r="4.6" fill={wire.color} stroke="#f5b83d" strokeWidth="2" pointerEvents="none" />)}
     </g>
   );
 }

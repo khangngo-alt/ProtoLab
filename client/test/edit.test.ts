@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { buildNetlist } from "../src/circuit/netlist";
-import { addWire, hitTest, movePart, removeItems, rotatePart, wireColor } from "../src/workbench/edit";
+import { addWire, hitTest, movePart, moveWireEnd, pinAt, removeItems, rotatePart, wireColor, wireEndAt } from "../src/workbench/edit";
 import { blinkDoc, doc, part, wire } from "./fixtures";
 
 describe("editing the workbench", () => {
@@ -36,5 +36,49 @@ describe("editing the workbench", () => {
     expect(hitTest(d, n, 5.1, 9.1)).toMatchObject({ kind: "pin", pin: { ref: { part: "b", pin: "1a" } } });
     expect(hitTest(d, n, 12, 5)).toMatchObject({ kind: "pin", pin: { ref: { part: "bb", pin: "a11" } } });
     expect(hitTest(d, n, 90, 90)).toBeNull();
+  });
+});
+
+describe("moving a wire by its end", () => {
+  const ref = (p: string, pin: string) => ({ part: p, pin });
+  // LED legs sit in e13 and e14; the black wire is in e14, under the short leg.
+  const board = () => {
+    const d = doc([part("uno", "arduino-uno", 0, 0), part("bb", "breadboard-half", -3, -26), part("led", "led", 11, -17, { color: "red" })],
+      [wire("sig", "uno.D13", "bb.a13"), wire("gnd", "bb.e14", "uno.GND3"), wire("gnd2", "bb.a20", "uno.GND3")]);
+    d.wires[1] = { ...d.wires[1], color: "#24282d", bends: [{ x: 1, y: 2 }] };
+    return { d, n: buildNetlist(d) };
+  };
+  const spot = (n: ReturnType<typeof buildNetlist>, p: string, pin: string) => { const q = n.pin(p, pin)!; return [q.x, q.y] as const; };
+
+  test("either end moves; the other end, colour and bends stay", () => {
+    const { d, n } = board();
+    expect(moveWireEnd(d, n, "gnd", "from", ref("bb", "b15")).wires[1]).toEqual({ ...d.wires[1], from: ref("bb", "b15") });
+    expect(moveWireEnd(d, n, "gnd", "to", ref("uno", "GND1")).wires[1]).toEqual({ ...d.wires[1], to: ref("uno", "GND1") });
+    expect(moveWireEnd(d, n, "gnd", "from", ref("bb", "b15")).wires).toHaveLength(3);
+  });
+  test("finds the end under the pointer, even beneath a part's leg", () => {
+    const { d, n } = board();
+    expect(hitTest(d, n, ...spot(n, "bb", "e14"))).toMatchObject({ pin: { ref: { part: "led" } } });
+    expect(wireEndAt(d, n, ...spot(n, "bb", "e14"), null)).toEqual({ wire: "gnd", end: "from" });
+    expect(wireEndAt(d, n, ...spot(n, "bb", "b25"), null)).toBeNull();
+  });
+  test("with two wires in one hole, the selected one wins, then the one on top", () => {
+    const { d, n } = board(), gnd = spot(n, "uno", "GND3");
+    expect(wireEndAt(d, n, ...gnd, null)).toEqual({ wire: "gnd2", end: "to" });
+    expect(wireEndAt(d, n, ...gnd, "gnd")).toEqual({ wire: "gnd", end: "to" });
+  });
+  test("refuses moves that make no sense", () => {
+    const { d, n } = board();
+    expect(moveWireEnd(d, n, "gnd", "from", ref("bb", "e14"))).toBe(d);       // back where it was
+    expect(moveWireEnd(d, n, "gnd", "from", ref("uno", "GND3"))).toBe(d);     // both ends in one pin
+    expect(moveWireEnd(d, n, "gnd", "from", ref("bb", "a20"))).toBe(d);       // a copy of gnd2
+    expect(moveWireEnd(d, n, "gone", "from", ref("bb", "a1"))).toBe(d);
+    const w = { ...d, wires: [wire("w", "bb.a1", "bb.e14")] };
+    expect(moveWireEnd(w, n, "w", "from", ref("led", "K"))).toBe(w);          // the leg is in the same hole
+  });
+  test("a hole hidden by a part's body can still be dropped on", () => {
+    const { d, n } = board();
+    expect(pinAt(d, n, ...spot(n, "bb", "d14"))!.ref).toEqual(ref("bb", "d14"));
+    expect(pinAt(d, n, -50, -50)).toBeNull();
   });
 });

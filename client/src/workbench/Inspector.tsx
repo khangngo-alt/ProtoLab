@@ -20,7 +20,7 @@ export function Inspector() {
             className={`size-6 rounded-full border border-line ${wire.color === c ? "ring-2 ring-amber ring-offset-2 ring-offset-panel" : ""}`} style={{ background: c }} />
         ))}
       </div>
-      <p className="text-xs text-mute">Drag a dashed circle on the wire to bend it.</p>
+      <p className="text-xs text-mute">Drag an end to move it. Drag a dashed circle to bend it.</p>
     </Shell>
   );
   const def = defOf(part!.type);

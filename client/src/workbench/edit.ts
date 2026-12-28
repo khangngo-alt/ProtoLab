@@ -52,24 +52,56 @@ export function wireColor(net: Netlist, a: PinRef, b: PinRef, count: number): st
   if (names.some((n) => /^GND\d?$/.test(n))) return BLACK;
   return SIGNALS[count % SIGNALS.length];
 }
+const joins = (wires: Wire[], a: PinRef, b: PinRef) => wires.some((w) => (samePin(w.from, a) && samePin(w.to, b)) || (samePin(w.from, b) && samePin(w.to, a)));
 export function addWire(doc: ProjectDoc, from: PinRef, to: PinRef, bends: Wire["bends"]): ProjectDoc {
-  if (samePin(from, to) || doc.wires.some((w) => (samePin(w.from, from) && samePin(w.to, to)) || (samePin(w.from, to) && samePin(w.to, from)))) return doc;
+  if (samePin(from, to) || joins(doc.wires, from, to)) return doc;
   const signals = doc.wires.filter((w) => w.color !== RED && w.color !== BLACK).length;
   return { ...doc, wires: [...doc.wires, { id: freshId("wire"), from, to, bends, color: wireColor(buildNetlist(doc), from, to, signals) }] };
+}
+
+export interface WireEnd { wire: string; end: "from" | "to" }
+/** The wire end under this point. Goes by position, because a part's leg can cover the hole the wire is in. */
+export function wireEndAt(doc: ProjectDoc, net: Netlist, x: number, y: number, selected: string | null): WireEnd | null {
+  let best: WireEnd | null = null, d = PIN_REACH;
+  for (const w of doc.wires) for (const end of ["from", "to"] as const) {
+    const pin = net.pin(w[end].part, w[end].pin);
+    if (!pin) continue;
+    const r = Math.hypot(pin.x - x, pin.y - y), tie = Math.abs(r - d) < 1e-6;
+    // Later wires are drawn on top, so they win a tie unless the other one is selected.
+    if (tie ? best?.wire !== selected : r < d) { best = { wire: w.id, end }; d = r; }
+  }
+  return best;
+}
+/** Plugs one end of a wire in somewhere else. Returns the same project if that would make no sense. */
+export function moveWireEnd(doc: ProjectDoc, net: Netlist, id: string, end: WireEnd["end"], to: PinRef): ProjectDoc {
+  const w = doc.wires.find((x) => x.id === id);
+  if (!w) return doc;
+  const other = w[end === "from" ? "to" : "from"], a = net.pin(to.part, to.pin), z = net.pin(other.part, other.pin);
+  if (!a || !z || samePin(w[end], to) || Math.hypot(a.x - z.x, a.y - z.y) < 0.05 || joins(doc.wires.filter((x) => x !== w), to, other)) return doc;
+  return editWire(doc, id, { [end]: to });
 }
 
 export type Hit = { kind: "pin"; pin: PlacedPin } | { kind: "part"; id: string } | null;
 const PIN_REACH = 0.45;
 
+function nearestPin(p: Part, net: Netlist, x: number, y: number): PlacedPin | null {
+  let best: PlacedPin | null = null, d = PIN_REACH;
+  for (const def of defOf(p.type).pins) {
+    const pin = net.pin(p.id, def.name)!, r = Math.hypot(pin.x - x, pin.y - y);
+    if (r < d) { d = r; best = pin; }
+  }
+  return best;
+}
+/** The pin or hole at this point, looking through the bodies of parts. For dropping a wire. */
+export function pinAt(doc: ProjectDoc, net: Netlist, x: number, y: number): PlacedPin | null {
+  for (const p of stacked(doc).reverse()) { const pin = nearestPin(p, net, x, y); if (pin) return pin; }
+  return null;
+}
+
 /** What is under this point: small parts sit on top of boards, and a part's legs win over its body. */
 export function hitTest(doc: ProjectDoc, net: Netlist, x: number, y: number): Hit {
   for (const p of stacked(doc).reverse()) {
-    let best: PlacedPin | null = null, d = PIN_REACH;
-    for (const def of defOf(p.type).pins) {
-      const pin = net.pin(p.id, def.name)!;
-      const r = Math.hypot(pin.x - x, pin.y - y);
-      if (r < d) { d = r; best = pin; }
-    }
+    const best = nearestPin(p, net, x, y);
     if (best) return { kind: "pin", pin: best };
     const local = rotate(x - p.x, y - p.y, (360 - p.rotation) % 360);
     const b = defOf(p.type).box;
