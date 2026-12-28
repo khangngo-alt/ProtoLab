@@ -1,7 +1,7 @@
 import { boardOf, type ProjectDoc } from "@protolab/shared";
-import { CircleAlert, Download, FileUp, Play, Square } from "lucide-react";
+import { CircleAlert, Code, Download, EyeOff, FileUp, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Group, Panel, Separator } from "react-resizable-panels";
+import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import type { Move } from "../circuit/coach";
@@ -12,6 +12,7 @@ import { AccountMenu } from "../lib/AccountMenu";
 import { Logo, messageOf } from "../lib/Logo";
 import { useSim } from "../runtime/useSim";
 import { TaPanel } from "../ta/TaPanel";
+import { TerminalPanel } from "../ta/TerminalPanel";
 import { useCoach } from "../ta/useCoach";
 import { download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
 import { Checkpoints } from "./Checkpoints";
@@ -21,6 +22,7 @@ import { bounds } from "./Scene";
 import { hasUnsaved, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
 
+const HIDE_CODE = "protolab:hide-code";
 const Handle = ({ vertical }: { vertical?: boolean }) => <Separator className={`${vertical ? "h-1" : "w-1"} bg-bench transition-colors hover:bg-amber focus-visible:bg-amber`} />;
 
 export default function Workspace() {
@@ -31,7 +33,10 @@ export default function Workspace() {
   const sim = useSim();
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
-  const [tab, setTab] = useState<"ta" | "serial">("ta");
+  const [tab, setTab] = useState<"ta" | "chat" | "serial">("ta");
+  const codePanel = useRef<PanelImperativeHandle | null>(null);
+  const [hidden, setHidden] = useState(() => localStorage.getItem(HIDE_CODE) === "1");
+  const showCode = (show: boolean) => { if (show) codePanel.current?.resize("56%"); else codePanel.current?.collapse(); };
 
   const load = useMemo(() => async () => { try { open(await store.get(id), store); } catch (e) { setError(messageOf(e)); } }, [id, open, store]);
   useEffect(() => {
@@ -80,7 +85,8 @@ export default function Workspace() {
 
   const danger = now?.kind === "danger", count = (now ? 1 : 0) + later.length + live.length;
   const wrong = now && now.kind !== "next" ? now.id : null;
-  useEffect(() => { if (wrong) setTab("ta"); }, [wrong]);
+  // A conversation is only interrupted for something dangerous; otherwise the badge is enough.
+  useEffect(() => { if (wrong) setTab((t) => (t === "chat" && !danger ? t : "ta")); }, [wrong, danger]);
 
   if (error) return <div className="grid h-full place-items-center"><div className="text-center"><p role="alert">{error}</p><Link className="btn btn-quiet mt-4" to="/">My projects</Link></div></div>;
   if (!doc || !net || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
@@ -134,7 +140,8 @@ export default function Workspace() {
         <Handle />
         <Panel defaultSize={420} minSize={300}>
           <Group orientation="vertical">
-            <Panel defaultSize="56%" minSize={120}>
+            <Panel defaultSize={hidden ? 0 : "56%"} minSize={120} collapsible collapsedSize={0} panelRef={codePanel}
+              onResize={(size) => { const gone = size.inPixels < 1; setHidden(gone); localStorage.setItem(HIDE_CODE, gone ? "1" : "0"); }}>
               <div className="flex h-full flex-col bg-[#1b2128]"
                 onDragOverCapture={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); } }}
                 onDropCapture={(e) => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); e.stopPropagation(); void importSketch(f); } }}>
@@ -142,6 +149,7 @@ export default function Workspace() {
                   <span className="ml-auto flex font-sans">
                     <button className="btn btn-bare h-7 px-2 text-xs" title="Replace the code with a .ino file. You can also drop one here." onClick={() => void pickFile(".ino,.cpp,.c,.h,.txt,.py").then(importSketch)}><FileUp className="size-3.5" />Import</button>
                     <button className="btn btn-bare h-7 px-2 text-xs" title="Download the sketch" onClick={() => download(fileName(name, "ino"), doc.files[0].content)}><Download className="size-3.5" />Save .ino</button>
+                    <button className="btn btn-bare h-7 px-2 text-xs" onClick={() => showCode(false)}><EyeOff className="size-3.5" />Hide code</button>
                   </span>
                 </div>
                 {fileError && <p role="alert" className="flex items-center justify-between bg-danger/15 px-3 py-2 text-sm">{fileError}<button className="btn btn-bare h-6 px-2" onClick={() => setFileError("")}>Dismiss</button></p>}
@@ -153,13 +161,15 @@ export default function Workspace() {
             <Panel minSize={120}>
               <div className="flex h-full flex-col bg-panel">
                 <div role="tablist" className="flex h-9 shrink-0 border-b border-line text-sm">
-                  {([["ta", "Lab TA"], ["serial", "Serial monitor"]] as const).map(([k, label]) => (
+                  {([["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"]] as const).map(([k, label]) => (
                     <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-2 border-b-2 px-4 ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
                       {label}{k === "ta" && count > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${danger ? "bg-danger" : "bg-amber"}`}>{count}</span>}
                     </button>
                   ))}
+                  {hidden && <button className="btn btn-bare my-auto mr-1 ml-auto h-7 px-2 text-xs" onClick={() => showCode(true)}><Code className="size-3.5" />Show code</button>}
                 </div>
-                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : <SerialMonitor />}</div>
+                {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></p>}
+                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>

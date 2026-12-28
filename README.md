@@ -24,6 +24,8 @@ Open http://localhost:5173. The first run creates a local SQLite database and a 
 - A multimeter with two probes: volts any time, ohms only while the simulation is stopped
 - Snap-to-pin wiring, bendable wires, and breadboard continuity highlighting
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first
+- A terminal where you type what the circuit should do ("blink the LED twice, then wait a second"). The TA writes the sketch to match your wiring, and runs it on your circuit before offering it. No AI service or API key; it knows LEDs, buttons and printing, and says so when it doesn't understand
+- **Hide code**, for working on the hardware alone
 - Safety checks: short circuits, missing or too-small LED resistors, overloaded pins, too much or backwards voltage, supplies that don't share a GND, floating inputs, and a missing `Serial.begin`
 - Arduino C++ with a serial monitor and live pin highlighting
 
@@ -56,4 +58,5 @@ npm run e2e         # full flows in Google Chrome
 - `client/src/circuit/` netlist, solver and rule checks
 - `client/src/runtime/` C++ parser, compiler, virtual machine and simulation worker
 - `client/src/parts/` one definition per part
+- `client/src/ta/chat/` understands requests, writes sketches and proves them in the simulator
 - `client/src/workbench/` canvas and editing

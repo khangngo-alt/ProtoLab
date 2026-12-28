@@ -2,15 +2,13 @@ import type { PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { LED_MAX_A } from "../parts/led";
 import { defOf, findDef } from "../parts/registry";
 import { formatOhms } from "../parts/resistor";
-import type { PinState } from "../parts/types";
-import { IO_PINS } from "../parts/uno";
 import { compile } from "../runtime/cpp/compile";
 import type { PinUse } from "../runtime/vm";
 import { addWire, colorName, editWire, hitTest, removeItems, setProp } from "../workbench/edit";
 import { insertResistor } from "./fixes";
+import { ioName, ioNumber, LIT_A, pinsFeeling } from "./hardware";
 import { buildNetlist, type Netlist, type PlacedPin } from "./netlist";
 import { checkCircuit, pinLabel, sourceName, tryPins, type Finding } from "./rules";
-import { solveDoc } from "./solveDoc";
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
@@ -42,7 +40,6 @@ type Change =
 interface Candidate { doc: ProjectDoc; cost: number; change: Change }
 
 const REACH = 4;
-const LIT_A = 1e-3;
 const COUNT = ["zero", "one", "two", "three", "four"];
 const isDanger = (f: Finding) => f.rule !== "led-reversed";
 
@@ -56,8 +53,6 @@ function codePins(code: string): PinUse | null {
   }
   return pinCache.get(code)!;
 }
-const ioName = (n: number) => (n > 13 ? `A${n - 14}` : `D${n}`);
-const ioNumber = (name: string) => (name[0] === "A" ? 14 : 0) + Number(name.slice(1));
 
 interface State {
   doc: ProjectDoc; net: Netlist; findings: Finding[];
@@ -100,17 +95,8 @@ function evaluate(doc: ProjectDoc): State {
       if (a !== b) s.ok.add(`row:${p.id}`);
     }
     if (p.type === "pushbutton" && board) {
-      const felt = new Set<string>();
-      const ends = new Set(doc.wires.flatMap((w) => [w.from, w.to]).map((r) => net.pin(r.part, r.pin)?.net));
+      const felt = new Set(pinsFeeling(doc, net, board.id, p.id).map((f) => f.name));
       const hold = { [p.id]: { pressed: true } };
-      for (const name of IO_PINS) {
-        if (!ends.has(net.netOf(board.id, name))) continue;
-        for (const mode of ["input_pullup", "input"] as const) {
-          const set = { [board.id]: { [name]: { mode, level: 0 } as PinState } };
-          const off = solveDoc(doc, { pins: set }, net), on = solveDoc(doc, { pins: set, act: hold }, net);
-          if (Math.abs(off.voltage(board.id, name) - on.voltage(board.id, name)) > 1.5) felt.add(name);
-        }
-      }
       if (felt.size) {
         s.ok.add(`btn:${p.id}`); s.drivers.set(p.id, felt);
         if (!pins?.known || !pins.inputs.length || pins.inputs.some((n) => felt.has(ioName(n)))) s.ok.add(`code:${p.id}`);
