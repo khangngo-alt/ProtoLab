@@ -1,5 +1,4 @@
 import type { ProjectDoc } from "@protolab/shared";
-import { findDef } from "../parts/registry";
 import { LED_MAX_A } from "../parts/led";
 import type { PinStates } from "../parts/types";
 import { IO_PINS } from "../parts/uno";
@@ -49,7 +48,8 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
 
   s.elements.forEach((e, k) => {
     if (e.el.kind !== "D" || s.amps[k] <= LED_MAX_A) return;
-    const hasResistor = s.elements.some((r) => findDef(doc.parts.find((p) => p.id === r.part)?.type ?? "")?.type === "resistor" && (r.i === e.i || r.j === e.i || r.i === e.j || r.j === e.j));
+    // Only a resistor the current really passes through protects the LED.
+    const hasResistor = s.elements.some((r, i) => doc.parts.find((p) => p.id === r.part)?.type === "resistor" && Math.abs(s.amps[i]) > s.amps[k] / 2);
     found.push(hasResistor
       ? {
           rule: "led-overcurrent", severity: "warning", parts: [e.part], wires: [], title: "This LED is getting too much current",
@@ -80,28 +80,29 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
   return found;
 }
 
-/**
- * Checks wiring before any code runs. Each connected pin is tried HIGH and LOW on its own,
- * since a sketch could do either.
- */
-export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net: Netlist = buildNetlist(doc)): Finding[] {
-  const scenarios: CircuitState[] = [{ act }];
+export interface Trial { pin?: { board: string; name: string; level: 0 | 1 }; solution: Solution }
+/** Solves the circuit at rest, then with each connected pin HIGH and LOW on its own, since a sketch could do either. */
+export function tryPins(doc: ProjectDoc, act: CircuitState["act"], net: Netlist): Trial[] {
+  const trials: Trial[] = [{ solution: solveDoc(doc, { act }, net) }];
   const wired = new Set<number>();
   for (const w of doc.wires) for (const r of [w.from, w.to]) { const p = net.pin(r.part, r.pin); if (p) wired.add(p.net); }
-  for (const board of doc.parts.filter((p) => p.type === "arduino-uno"))
-    for (const pin of IO_PINS)
-      if (wired.has(net.netOf(board.id, pin)))
-        for (const level of [1, 0] as const) scenarios.push({ act, pins: { [board.id]: { [pin]: { mode: "output", level } } as PinStates } });
+  for (const board of doc.parts.filter((p) => p.type === "arduino-uno")) {
+    // Pins tied to a rail are only a problem if the sketch drives them, which the live check catches.
+    const rails = new Set(["5V", "3V3", "GND1"].map((r) => net.netOf(board.id, r)));
+    for (const name of IO_PINS) {
+      const n = net.netOf(board.id, name);
+      if (!wired.has(n) || rails.has(n)) continue;
+      for (const level of [1, 0] as const) trials.push({ pin: { board: board.id, name, level }, solution: solveDoc(doc, { act, pins: { [board.id]: { [name]: { mode: "output", level } } as PinStates } }, net) });
+    }
+  }
+  return trials;
+}
 
+/** Safety checks on wiring, before any code runs. */
+export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net: Netlist = buildNetlist(doc), trials = tryPins(doc, act, net)): Finding[] {
   const all = new Map<string, Finding>();
-  const lit = new Set<string>();
-  const reversed = new Set<string>();
-  // Pins tied to a rail are only a problem if the sketch drives them, which the live check catches.
-  const tied = (part: string, pin: string) => ["5V", "3V3", "GND1"].some((r) => net.netOf(part, pin) === net.netOf(part, r));
-  for (const state of scenarios) {
-    const driven = Object.entries(state.pins ?? {}).flatMap(([b, pins]) => Object.keys(pins).map((p) => [b, p] as const))[0];
-    if (driven && tied(...driven)) continue;
-    const s = solveDoc(doc, state, net);
+  const lit = new Set<string>(), reversed = new Set<string>();
+  for (const { solution: s } of trials) {
     for (const f of inspect(doc, s)) { const key = `${f.rule}:${f.parts}:${f.title}`; if (!all.has(key)) all.set(key, f); }
     if ([...all.values()].some((f) => f.rule === "short-circuit")) return [...all.values()];
     s.elements.forEach((e, k) => {
@@ -112,7 +113,7 @@ export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net
   }
   for (const id of reversed) if (!lit.has(id)) all.set(`rev:${id}`, {
     rule: "led-reversed", severity: "warning", parts: [id], wires: [], title: "This LED is in backwards",
-    message: "Current only flows through an LED from the long leg (anode, +) to the short leg (cathode, -). Nothing will break, but it won't light. Swap its two connections.",
+    message: "Current only flows through an LED from the long leg (anode, +) to the short leg (cathode, -). Nothing will break, but it won't light.",
   });
   return [...all.values()];
 }

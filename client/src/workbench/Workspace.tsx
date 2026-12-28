@@ -4,15 +4,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { insertResistor } from "../circuit/fixes";
+import type { Move } from "../circuit/coach";
 import { buildNetlist } from "../circuit/netlist";
-import { checkCircuit, type Finding, type Fix } from "../circuit/rules";
 import { CodeEditor } from "../editor/CodeEditor";
 import { SerialMonitor } from "../editor/SerialMonitor";
 import { AccountMenu } from "../lib/AccountMenu";
 import { Logo, messageOf } from "../lib/Logo";
 import { useSim } from "../runtime/useSim";
 import { TaPanel } from "../ta/TaPanel";
+import { useCoach } from "../ta/useCoach";
 import { Drawer } from "./Drawer";
 import { addPart } from "./edit";
 import { bounds } from "./Scene";
@@ -41,20 +41,10 @@ export default function Workspace() {
     return () => removeEventListener("beforeunload", warn);
   }, []);
 
-  const circuit = useMemo(() => {
-    if (!doc) return null;
-    const net = buildNetlist(doc);
-    return { net, findings: checkCircuit(doc, {}, net) };
+  const net = useMemo(() => (doc ? buildNetlist(doc) : null),
     // Typing code can't change the wiring.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc?.parts, doc?.wires]);
-  const live = sim.snapshot?.findings;
-  const findings = useMemo<Finding[]>(() => {
-    const all = [...(circuit?.findings ?? [])];
-    for (const f of live ?? []) if (!all.some((x) => x.rule === f.rule && x.parts.join() === f.parts.join())) all.push(f);
-    return all;
-  }, [circuit, live]);
-  const fault = useMemo(() => ({ parts: new Set(findings.filter((f) => f.rule.startsWith("led-")).flatMap((f) => f.parts)), wires: new Set(findings.flatMap((f) => f.wires)) }), [findings]);
+    [doc?.parts, doc?.wires]);
 
   const running = sim.status === "running";
   // A paused run describes the old wiring, so any rewiring clears it.
@@ -74,12 +64,23 @@ export default function Workspace() {
     if (was && (was.key !== key || was.wires !== wires)) useSim.getState().updateDoc(doc);
   }, [doc, running]);
 
-  const dangers = findings.filter((f) => f.severity === "danger").length;
-  const seen = useRef(0);
-  useEffect(() => { if (dangers > seen.current) setTab("ta"); seen.current = dangers; }, [dangers]);
+  const view = useCoach(doc, sim.status !== "idle");
+  const { now, later } = view;
+  const covered = new Set([...(now ? [now] : []), ...later].flatMap((a) => (a.kind === "danger" ? [a.rule, "pin-overcurrent"] : [a.rule])));
+  const live = (sim.snapshot?.findings ?? []).filter((f) => !covered.has(f.rule));
+  const { fault, hint } = useMemo(() => {
+    const marks = { parts: new Set(now?.parts), wires: new Set(now?.wires) }, none = { parts: new Set<string>(), wires: new Set<string>() };
+    return now?.kind === "danger" ? { fault: marks, hint: none } : { fault: none, hint: marks };
+  }, [now]);
+  const [shown, setShown] = useState<Move | null>(null);
+  useEffect(() => setShown(null), [doc]);
+
+  const danger = now?.kind === "danger", count = (now ? 1 : 0) + later.length + live.length;
+  const wrong = now && now.kind !== "next" ? now.id : null;
+  useEffect(() => { if (wrong) setTab("ta"); }, [wrong]);
 
   if (error) return <div className="grid h-full place-items-center"><div className="text-center"><p role="alert">{error}</p><Link className="btn btn-quiet mt-4" to="/">My projects</Link></div></div>;
-  if (!doc || !circuit || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
+  if (!doc || !net || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
 
   const add = (type: string) => {
     const b = bounds(doc);
@@ -89,10 +90,9 @@ export default function Workspace() {
     edit((d) => { const r = addPart(d, type, b.x + 4 + ((loose * 7) % 42), b.y + b.h + 5); made = r.id; return r.doc; });
     select(made);
   };
-  const fix = (f: Fix) => {
-    const next = insertResistor(doc, f.led, f.ohms);
-    if (next) edit(() => next);
-    return !!next;
+  const apply = (m: Move) => {
+    if (m.doc.parts !== doc.parts || m.doc.wires !== doc.wires) edit((d) => ({ ...d, parts: m.doc.parts, wires: m.doc.wires }));
+    setCode(m.doc.files[0].content);
   };
   const status = { saved: store.kind === "guest" ? "Saved in this browser" : "Saved to your account", unsaved: "Unsaved changes", saving: "Saving…", error: "Couldn't save. Retrying…", conflict: "Not saved" }[save];
 
@@ -105,7 +105,7 @@ export default function Workspace() {
         <div className="ml-auto flex items-center gap-2">
           {running
             ? <button className="btn btn-quiet w-32 justify-center" onClick={sim.stop}><Square className="size-3.5 fill-current" />Stop</button>
-            : <button className="btn btn-main w-32 justify-center" onClick={() => { if (tab === "ta" && !dangers) setTab("serial"); sim.start(doc); }}><Play className="size-3.5 fill-current" />Run</button>}
+            : <button className="btn btn-main w-32 justify-center" onClick={() => { if (tab === "ta" && !now) setTab("serial"); sim.start(doc); }}><Play className="size-3.5 fill-current" />Run</button>}
           <button className="btn btn-bare" onClick={() => go("/")}>My projects</button>
           <AccountMenu beforeLeave={close} />
         </div>
@@ -120,7 +120,7 @@ export default function Workspace() {
       <Group orientation="horizontal" className="min-h-0 flex-1">
         <Panel defaultSize={230} minSize={180} maxSize={360}><Drawer add={add} hasBoard={boardOf(doc) !== null} /></Panel>
         <Handle />
-        <Panel minSize={320}><Workbench key={id} net={circuit.net} fault={fault} /></Panel>
+        <Panel minSize={320}><Workbench key={id} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} /></Panel>
         <Handle />
         <Panel defaultSize={420} minSize={300}>
           <Group orientation="vertical">
@@ -137,11 +137,11 @@ export default function Workspace() {
                 <div role="tablist" className="flex h-9 shrink-0 border-b border-line text-sm">
                   {([["ta", "Lab TA"], ["serial", "Serial monitor"]] as const).map(([k, label]) => (
                     <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-2 border-b-2 px-4 ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
-                      {label}{k === "ta" && findings.length > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${dangers ? "bg-danger" : "bg-amber"}`}>{findings.length}</span>}
+                      {label}{k === "ta" && count > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${danger ? "bg-danger" : "bg-amber"}`}>{count}</span>}
                     </button>
                   ))}
                 </div>
-                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel findings={findings} doc={doc} paused={sim.status === "paused"} onFix={fix} /> : <SerialMonitor />}</div>
+                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>

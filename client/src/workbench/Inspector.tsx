@@ -2,10 +2,8 @@ import { RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { defOf } from "../parts/registry";
 import { formatOhms, parseOhms } from "../parts/resistor";
-import { editWire, removeItems, rotatePart, setProp, WIRE_COLORS } from "./edit";
+import { editWire, removeItems, rotatePart, setProp, COLOR_NAMES, WIRE_COLORS } from "./edit";
 import { useProject } from "./useProject";
-
-const COLOR_NAMES = ["red", "black", "yellow", "blue", "green", "orange", "purple", "white"];
 
 export function Inspector() {
   const { doc, selected, edit, select } = useProject();

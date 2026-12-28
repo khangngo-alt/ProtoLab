@@ -6,6 +6,8 @@ import { defOf, findDef } from "../parts/registry";
 export const RED = "#e5484d", BLACK = "#24282d";
 export const SIGNALS = ["#f5b83d", "#3e9bff", "#3dd68c", "#ff8b3e", "#b48cff", "#f4f6f8"];
 export const WIRE_COLORS = [RED, BLACK, ...SIGNALS];
+export const COLOR_NAMES = ["red", "black", "yellow", "blue", "green", "orange", "purple", "white"];
+export const colorName = (hex: string): string => COLOR_NAMES[WIRE_COLORS.indexOf(hex.toLowerCase())] ?? "";
 
 const samePin = (a: PinRef, b: PinRef) => a.part === b.part && a.pin === b.pin;
 

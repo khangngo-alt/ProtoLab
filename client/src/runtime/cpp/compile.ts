@@ -4,7 +4,7 @@ import { arith, sizeOf, wrap } from "../ops";
 import type { Compiled, CompiledFn, Instr } from "../vm";
 import { parse, type Decl, type Expr, type Fn, type Init, type Scalar, type Stmt, type Type } from "./parser";
 
-type Sym = { global: boolean; slot: number; type: Type; isConst: boolean; value?: number };
+type Sym = { global: boolean; slot: number; type: Type; isConst: boolean; value?: number; /** Starting value, and whether anything ever changes it. */ start?: number; changed?: boolean };
 type Op<T = Instr> = T extends Instr ? Omit<T, "line"> : never;
 
 const RANK: Partial<Record<Scalar, number>> = { bool: 0, char: 0, i8: 0, u8: 0, i16: 1, u16: 2, i32: 3, u32: 4, float: 5 };
@@ -33,6 +33,7 @@ export function compile(src: string): Compiled {
   const fnIndex = new Map<string, number>();
   const compiled: CompiledFn[] = [];
   const newGlobal = () => globalCount++;
+  const uses: { out: boolean; value: () => number | undefined }[] = [];
 
   for (const f of prog.fns) {
     if (fnIndex.has(f.name)) throw new CodeError(`There are two functions named ${f.name}`, f.line);
@@ -229,6 +230,7 @@ export function compile(src: string): Compiled {
         return this.unknown(e.name, e.line, "variable");
       }
       if (s.isConst) throw new CodeError(`${e.name} is const, so it can't be changed`, e.line);
+      s.changed = true;
       return s;
     }
     /** Pushes an array and an index, ready for a write. Returns the element type. */
@@ -259,6 +261,17 @@ export function compile(src: string): Compiled {
       return s.type;
     }
 
+    /** Remembers which pin a call uses, so the Lab TA can compare the code with the wiring. */
+    notePin(name: string, args: Expr[]) {
+      if (!["pinMode", "digitalWrite", "analogWrite", "digitalRead", "analogRead"].includes(name) || !args[0]) return;
+      const mode = name === "pinMode" && args[1] ? this.constant(args[1]) : undefined;
+      const sym = args[0].k === "id" ? this.find(args[0].name) : undefined;
+      const fixed = this.constant(args[0]);
+      uses.push({ out: name.endsWith("Write") || mode === 1, value: () => {
+        const v = fixed ?? (sym && !sym.changed ? sym.start : undefined);
+        return v !== undefined && name === "analogRead" && v < 6 ? v + 14 : v;
+      } });
+    }
     native(name: string, n: Native, args: Expr[], line: number): Type {
       this.args(name, n, args, line);
       this.emit(line, { op: "native", fn: n, argc: args.length });
@@ -301,7 +314,7 @@ export function compile(src: string): Compiled {
         this.emit(line, { op: "native", fn: { args: [], ret: t, run: pick }, argc: need });
         return t;
       }
-      if (Object.hasOwn(NATIVES, name)) return this.native(name, NATIVES[name], args, line);
+      if (Object.hasOwn(NATIVES, name)) { this.notePin(name, args); return this.native(name, NATIVES[name], args, line); }
       return this.unknown(name, line, "function");
     }
 
@@ -366,6 +379,7 @@ export function compile(src: string): Compiled {
       } else if (init) {
         const e = init.k === "list" ? init.items[0] : init;
         if (!e || e.k === "list" || (init.k === "list" && init.items.length > 1)) throw new CodeError(`${d.name} holds one value, not a list. Add [] to make it an array.`, d.line);
+        if (global && isNum(type)) sym.start = this.constant(e);
         if (d.isConst && isNum(type)) { const v = this.constant(e); if (v !== undefined) sym.value = wrap(v, type); }
         this.convert(this.expr(e), type, d.line);
       } else {
@@ -523,5 +537,7 @@ export function compile(src: string): Compiled {
   main.emit(1, { op: "pop" });
   main.jump(1, "jmp", top);
   compiled.push({ name: "main", locals: main.slots, code: main.code });
-  return { fns: compiled, globals: globalCount, main: compiled.length - 1 };
+  const listed = (out: boolean) => [...new Set(uses.filter((u) => u.out === out).flatMap((u) => u.value() ?? []))].sort((a, b) => a - b);
+  const pins = { outputs: listed(true), inputs: listed(false), known: uses.every((u) => u.value() !== undefined) };
+  return { fns: compiled, globals: globalCount, main: compiled.length - 1, pins };
 }

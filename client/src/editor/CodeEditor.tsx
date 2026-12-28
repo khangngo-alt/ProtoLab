@@ -19,7 +19,11 @@ export function CodeEditor({ value, onChange, error }: Props) {
     void document.fonts.ready.then(() => monaco.editor.remeasureFonts());
     return () => { sub.dispose(); e.getModel()?.dispose(); e.dispose(); editor.current = null; };
   }, []);
-  useEffect(() => { const e = editor.current; if (e && e.getValue() !== value) e.setValue(value); }, [value]);
+  useEffect(() => { const e = editor.current; if (!e || e.getValue() === value) return;
+    // Replace as an edit, not setValue, so Ctrl+Z in the editor brings the old code back.
+    const m = e.getModel()!;
+    e.pushUndoStop(); e.executeEdits("protolab", [{ range: m.getFullModelRange(), text: value }]); e.pushUndoStop();
+  }, [value]);
   useEffect(() => {
     const e = editor.current, m = e?.getModel();
     if (!e || !m) return;

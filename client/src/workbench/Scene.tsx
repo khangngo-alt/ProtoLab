@@ -1,6 +1,6 @@
 import type { Part, ProjectDoc } from "@protolab/shared";
 import { memo } from "react";
-import { placePin, type Netlist } from "../circuit/netlist";
+import { buildNetlist, placePin, type Netlist } from "../circuit/netlist";
 import { RAILS, ROWS, breadboardHalf } from "../parts/breadboard";
 import { defOf } from "../parts/registry";
 import { resistorBands } from "../parts/resistor";
@@ -111,10 +111,10 @@ export function PartArt({ part, snap, running, pressed }: { part: Part; snap?: S
 export interface Marks { parts: Set<string>; wires: Set<string> }
 interface Props {
   doc: ProjectDoc; net: Netlist; snap?: Snapshot | null; running?: boolean; pressed?: string | null;
-  selected?: string | null; fault?: Marks;
+  selected?: string | null; fault?: Marks; /** Quieter marks for advice that isn't about danger. */ hint?: Marks;
 }
 /** Everything on the bench. Pure drawing: input handling lives in Workbench. */
-export function Scene({ doc, net, snap, running, pressed, selected, fault }: Props) {
+export function Scene({ doc, net, snap, running, pressed, selected, fault, hint }: Props) {
   const liveNets = new Set<number>();
   const board = doc.parts.find((p) => p.type === "arduino-uno");
   if (running && snap && board) for (const [name, s] of Object.entries(snap.pins)) if (s.mode === "output" && s.level) liveNets.add(net.netOf(board.id, name));
@@ -127,7 +127,7 @@ export function Scene({ doc, net, snap, running, pressed, selected, fault }: Pro
       </defs>
       {stacked(doc).map((p) => {
         const b = defOf(p.type).box;
-        const ring = fault?.parts.has(p.id) ? "#ff6b6b" : selected === p.id ? "#f5b83d" : null;
+        const ring = fault?.parts.has(p.id) ? "#ff6b6b" : selected === p.id || hint?.parts.has(p.id) ? "#f5b83d" : null;
         return (
           <g key={p.id} data-part={p.id} data-type={p.type} transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}>
             <PartArt part={p} snap={snap} running={running} pressed={pressed === p.id} />
@@ -139,11 +139,11 @@ export function Scene({ doc, net, snap, running, pressed, selected, fault }: Pro
         const a = net.pin(w.from.part, w.from.pin), z = net.pin(w.to.part, w.to.pin);
         if (!a || !z) return null;
         const d = wirePath([a, ...w.bends, z].map((p) => ({ x: p.x * U, y: p.y * U })));
-        const bad = fault?.wires.has(w.id), live = liveNets.has(a.net);
+        const bad = fault?.wires.has(w.id), noted = selected === w.id || hint?.wires.has(w.id), live = liveNets.has(a.net);
         return (
           <g key={w.id} data-wire={w.id} data-live={live || undefined} fill="none" strokeLinecap="round">
             <path d={d} stroke="transparent" strokeWidth="10" />
-            <path d={d} stroke={bad ? "#ff3b3b" : selected === w.id ? "#f5b83d" : w.color === "#24282d" ? "#75828f" : "#0b0e11"} strokeWidth={bad || selected === w.id ? 6.4 : 4.6} className={bad ? "fault" : ""} />
+            <path d={d} stroke={bad ? "#ff3b3b" : noted ? "#f5b83d" : w.color === "#24282d" ? "#75828f" : "#0b0e11"} strokeWidth={bad || noted ? 6.4 : 4.6} className={bad ? "fault" : ""} />
             <path d={d} stroke={bad ? "#ff6b6b" : w.color} strokeWidth="3.2" />
             {live && <path d={d} stroke="#fff" strokeOpacity=".8" strokeWidth="1.3" className="wire-live" />}
             {[a, z].map((p, i) => <circle key={i} cx={p.x * U} cy={p.y * U} r="2.5" fill={w.color} stroke="#0b0e11" strokeWidth=".8" />)}
@@ -157,6 +157,35 @@ export function Scene({ doc, net, snap, running, pressed, selected, fault }: Pro
     </>
   );
 }
+
+/** Previews a suggestion: whatever differs between the two versions, drawn as a dashed ghost with its landing spots marked. */
+export function Ghost({ doc, next }: { doc: ProjectDoc; next: ProjectDoc }) {
+  const net = buildNetlist(next);
+  const parts = next.parts.filter((p) => !same(p, doc.parts.find((o) => o.id === p.id)));
+  const wires = next.wires.filter((w) => !same(w, doc.wires.find((o) => o.id === w.id)));
+  const gone = doc.wires.filter((w) => !next.wires.some((n) => n.id === w.id)), was = buildNetlist(doc);
+  const spots = [
+    ...parts.flatMap((p) => defOf(p.type).pins.map((d) => net.pin(p.id, d.name)!)),
+    ...wires.flatMap((w) => { const old = doc.wires.find((o) => o.id === w.id); return (["from", "to"] as const).filter((e) => !old || !same(w[e], old[e])).map((e) => net.pin(w[e].part, w[e].pin)!); }),
+  ];
+  const line = (n: Netlist, w: ProjectDoc["wires"][number]) => wirePath([n.pin(w.from.part, w.from.pin)!, ...w.bends, n.pin(w.to.part, w.to.pin)!].map((p) => ({ x: p.x * U, y: p.y * U })));
+  return (
+    <g pointerEvents="none" data-testid="ghost">
+      {parts.map((p) => <g key={p.id} opacity=".6" transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}><PartArt part={p} /></g>)}
+      {wires.map((w) => <path key={w.id} d={line(net, w)} fill="none" stroke="#0b0e11" strokeWidth="5.5" strokeLinecap="round" opacity=".55" />)}
+      {wires.map((w) => <path key={`${w.id}+`} d={line(net, w)} fill="none" stroke="#3dd68c" strokeWidth="3" strokeDasharray="7 5" strokeLinecap="round" />)}
+      {gone.map((w) => <path key={w.id} d={line(was, w)} fill="none" stroke="#ff6b6b" strokeWidth="7" strokeDasharray="4 5" className="fault" />)}
+      {spots.map((p) => (
+        <g key={p.index} data-spot={p.ref.pin}>
+          <circle cx={p.x * U} cy={p.y * U} r="5" fill="none" stroke="#0b0e11" strokeWidth="4" opacity=".5" />
+          <circle cx={p.x * U} cy={p.y * U} r="5" fill="none" stroke="#3dd68c" strokeWidth="2.4" />
+          <circle cx={p.x * U} cy={p.y * U} r="5" fill="none" stroke="#3dd68c" strokeWidth="2" className="ping" />
+        </g>
+      ))}
+    </g>
+  );
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function bounds(doc: ProjectDoc) {
   if (!doc.parts.length) return { x: 0, y: 0, w: 60, h: 30 };

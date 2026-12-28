@@ -1,4 +1,4 @@
-import type { PinRef, Wire } from "@protolab/shared";
+import type { PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { Maximize, Minus, Plus, Redo2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Netlist, PlacedPin } from "../circuit/netlist";
@@ -6,7 +6,7 @@ import { defOf } from "../parts/registry";
 import { useSim } from "../runtime/useSim";
 import { addPart, addWire, editWire, hitTest, movePart, removeItems, rotatePart, wirePath } from "./edit";
 import { Inspector } from "./Inspector";
-import { bounds, Scene, U, type Marks } from "./Scene";
+import { bounds, Ghost, Scene, U, type Marks } from "./Scene";
 import { useProject } from "./useProject";
 
 export const PART_MIME = "application/x-protolab-part";
@@ -19,7 +19,7 @@ type Drag =
 
 const showLabel = (p: PlacedPin) => p.def.label ?? p.def.name;
 
-export function Workbench({ net, fault }: { net: Netlist; fault: Marks }) {
+export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Marks; hint: Marks; ghost: ProjectDoc | null }) {
   const { doc: maybeDoc, selected, select, edit, checkpoint, undo, redo, past, future } = useProject();
   const doc = maybeDoc!;
   const { status, snapshot, interact } = useSim();
@@ -158,7 +158,8 @@ export function Workbench({ net, fault }: { net: Netlist; fault: Marks }) {
       <svg className="size-full touch-none select-none" style={{ cursor: hover || draft ? "crosshair" : overPart ? "grab" : "default" }}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => setHover(null)}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          <Scene doc={doc} net={net} snap={snapshot} running={running} pressed={pressed} selected={selected} fault={fault} />
+          <Scene doc={doc} net={net} snap={snapshot} running={running} pressed={pressed} selected={selected} fault={fault} hint={hint} />
+          {ghost && <Ghost doc={doc} next={ghost} />}
           {holes.length > 1 && holes.map((h) => <rect key={h.index} x={h.x * U - 3.6} y={h.y * U - 3.6} width="7.2" height="7.2" rx="1.6" fill="#f5b83d" fillOpacity=".55" stroke="#b97a00" strokeWidth=".8" pointerEvents="none" />)}
           {hover && <circle cx={hover.x * U} cy={hover.y * U} r="5" fill="none" stroke="#f5b83d" strokeWidth="2" pointerEvents="none" />}
           {wire && <BendHandles wire={wire} net={net} remove={(i) => edit((d) => editWire(d, wire.id, { bends: wire.bends.toSpliced(i, 1) }))} />}

@@ -1,53 +1,93 @@
 import type { ProjectDoc } from "@protolab/shared";
-import { CircleCheck, OctagonAlert, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, CircleCheck, Eye, Lightbulb, OctagonAlert, RotateCcw } from "lucide-react";
 import { useState } from "react";
-import type { Finding, Fix } from "../circuit/rules";
+import type { Advice, Move, Topic } from "../circuit/coach";
+import type { Finding } from "../circuit/rules";
 import { LED_VF } from "../parts/led";
+import type { CoachView } from "./memory";
 
-function OhmsLaw({ doc, led }: { doc: ProjectDoc; led: string }) {
+function OhmsLaw({ doc, led }: { doc: ProjectDoc; led?: string }) {
   const color = String(doc.parts.find((p) => p.id === led)?.props.color ?? "red");
   const vf = LED_VF[color] ?? 1.8, left = 5 - vf;
   return (
-    <div className="mt-2 rounded-md bg-bench p-3 text-sm">
+    <>
       <p>Ohm's Law says resistance = voltage ÷ current.</p>
-      <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-mute">
+      <ol className="mt-1.5 list-decimal space-y-1 pl-5">
         <li>The pin supplies 5 V. A {color} LED uses about {vf} V of it, so {left.toFixed(1)} V is left for the resistor.</li>
         <li>Aim for 15 mA (0.015 A), which is bright and safe.</li>
         <li className="text-ink">{left.toFixed(1)} V ÷ 0.015 A = {Math.round(left / 0.015)} Ω. The nearest common sizes that work are 220 Ω and 330 Ω.</li>
       </ol>
-    </div>
+    </>
   );
 }
-function Card({ f, doc, onFix }: { f: Finding; doc: ProjectDoc; onFix(x: Fix): boolean }) {
-  const [law, setLaw] = useState(false);
-  const [stuck, setStuck] = useState(false);
-  const danger = f.severity === "danger", Icon = danger ? OctagonAlert : TriangleAlert;
+const WHY: Record<Exclude<Topic, "ohms">, string> = {
+  loop: "Current only flows around a complete loop: out of the pin or 5V, through your parts, and back to GND. If any step is missing, nothing flows anywhere, not even part of the way.",
+  rows: "Under the plastic, a metal clip joins the five holes that share a row number on one side of the gap. Legs in the same row are connected. Legs in different rows aren't, even when the holes are neighbours. Hover any hole to see its clip light up.",
+  gap: "The gap down the middle splits each row into two separate clips. That's so a chip can straddle it without its opposite legs touching.",
+  rails: "The long + and - rails let you share power along the whole board. They are only metal strips, so each one does nothing until you wire it to 5V or GND, and + and - must never touch.",
+  polarity: "An LED is a one-way street. The long leg (anode) goes towards the + side and the short leg (cathode) towards GND. On a real LED, the flat edge of the rim marks the short leg.",
+  short: "A wire has almost no resistance. By Ohm's Law, 5 V across nearly nothing is a huge current, limited only by what the supply can push before something gets hot. Something that resists current always has to sit between power and GND.",
+  button: "A pushbutton has four legs but only two sides. The legs on each side are always joined. Pressing joins one side to the other, so your two wires need to be on different sides.",
+  code: "digitalWrite(13, HIGH) only changes the pin marked 13. The board has no idea what you wired where, so the number in the sketch has to match the hole the wire is in.",
+  pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
+};
+
+interface Props {
+  view: CoachView; live: Finding[]; doc: ProjectDoc; paused: boolean; shown: Move | null;
+  onShow(m: Move | null): void; onApply(m: Move): void;
+}
+export function TaPanel({ view, live, doc, paused, shown, onShow, onApply }: Props) {
+  const { now, later, reply } = view;
+  const next = !doc.parts.some((p) => p.type === "arduino-uno") ? "Add an Arduino Uno from the parts list and we'll get going."
+    : !doc.parts.some((p) => p.type === "led" || p.type === "pushbutton") ? "Try adding an LED and a resistor, and push them into the breadboard. Two parts connect when their legs share a row."
+    : !doc.wires.length ? "Now for the wires. Click a pin, then click the hole you want it to reach."
+    : "I don't see a problem. Press Run and let's see what your code does.";
   return (
-    <article className="border-b border-line px-4 py-3" data-rule={f.rule}>
-      <h3 className={`flex gap-2 font-medium ${danger ? "text-danger" : "text-amber"}`}><Icon className="mt-0.5 size-4.5 shrink-0" />{f.title}</h3>
-      <p className="mt-1.5 max-w-prose text-sm">{f.message}</p>
-      {f.measured && <p className="mt-1.5 text-sm text-mute">{f.measured}</p>}
-      {f.rule.startsWith("led-") && f.rule !== "led-reversed" && (
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          {f.fix && <button className="btn btn-main" onClick={() => setStuck(!onFix(f.fix!))}>Add a {f.fix.ohms} Ω resistor</button>}
-          <button className="btn btn-quiet" aria-expanded={law} onClick={() => setLaw(!law)}>{law ? "Hide Ohm's Law" : "Show me Ohm's Law"}</button>
-        </div>
+    <div className="h-full overflow-y-auto" data-testid="ta-panel">
+      {paused && <p className="bg-danger/15 px-4 py-2.5 text-sm font-medium text-danger">I paused the simulation to protect the circuit. Fix this, then run it again.</p>}
+      <div aria-live="polite">
+        {reply && (
+          <p data-testid="ta-reply" className={`flex gap-2 px-4 py-2.5 text-sm font-medium ${reply.tone === "good" ? "bg-live/12 text-live" : "bg-raised text-ink"}`}>
+            {reply.tone === "good" ? <Check className="mt-0.5 size-4 shrink-0" /> : <RotateCcw className="mt-0.5 size-4 shrink-0" />}{reply.text}
+          </p>
+        )}
+        {now && <Main key={now.id} a={now} doc={doc} shown={shown} onShow={onShow} onApply={onApply} />}
+        {live.map((f) => (
+          <article key={f.rule + f.title} data-rule={f.rule} className="border-t border-line px-4 py-3 first:border-t-0">
+            <h3 className="font-medium text-amber">{f.title}</h3>
+            <p className="mt-1.5 text-sm">{f.message}</p>
+            {f.measured && <p className="mt-1.5 text-sm text-mute">{f.measured}</p>}
+          </article>
+        ))}
+        {!now && !live.length && <p className="flex gap-2 px-4 py-3 text-sm"><CircleCheck className="mt-0.5 size-4.5 shrink-0 text-live" /><span>{next}</span></p>}
+      </div>
+      {later.length > 0 && (
+        <details className="group border-t border-line px-4 py-3 text-sm">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-mute hover:text-ink"><ChevronRight className="size-4 transition-transform group-open:rotate-90" />{later.length === 1 ? "One more thing to look at" : `${later.length} more things to look at`}</summary>
+          <ul className="mt-2 space-y-1.5 pl-5">{later.map((a) => <li key={a.id}>{a.title}</li>)}</ul>
+        </details>
       )}
-      {stuck && <p role="alert" className="mt-2 text-sm text-danger">There's no single wire to add it to. Place a resistor between the pin and the LED yourself.</p>}
-      {law && <OhmsLaw doc={doc} led={f.parts[0]} />}
-    </article>
+    </div>
   );
 }
-export function TaPanel({ findings, doc, paused, onFix }: { findings: Finding[]; doc: ProjectDoc; paused: boolean; onFix(x: Fix): boolean }) {
-  const next = !doc.parts.some((p) => p.type === "arduino-uno") ? "Add an Arduino Uno from the parts list to get started."
-    : !doc.parts.some((p) => p.type === "led" || p.type === "pushbutton") ? "Add an LED and a resistor, then push them into the breadboard. Two parts connect when their legs share a row."
-    : !doc.wires.length ? "Click a pin, then click another pin or breadboard hole to run a jumper wire between them."
-    : "The wiring looks safe. Press Run to try it with your code.";
+
+function Main({ a, doc, shown, onShow, onApply }: { a: Advice; doc: ProjectDoc; shown: Move | null; onShow(m: Move | null): void; onApply(m: Move): void }) {
+  const [why, setWhy] = useState(false);
+  const Icon = a.kind === "danger" ? OctagonAlert : Lightbulb;
+  const visual = a.moves.find((m) => m.doc.parts !== doc.parts || m.doc.wires !== doc.wires);
+  const showing = !!visual && shown === visual;
   return (
-    <div className="h-full overflow-y-auto" aria-live="polite" data-testid="ta-panel">
-      {paused && <p className="bg-danger/15 px-4 py-2.5 text-sm font-medium text-danger">Simulation paused to protect the circuit. Fix the problem, then run it again.</p>}
-      {findings.map((f) => <Card key={`${f.rule}${f.parts}${f.title}`} f={f} doc={doc} onFix={onFix} />)}
-      {!findings.length && <p className="flex gap-2 px-4 py-3 text-sm"><CircleCheck className="mt-0.5 size-4.5 shrink-0 text-live" /><span><span className="font-medium">No problems found.</span> <span className="text-mute">{next}</span></span></p>}
-    </div>
+    <article data-rule={a.rule} data-kind={a.kind} className="px-4 py-3">
+      <h3 className={`flex gap-2 font-medium ${a.kind === "danger" ? "text-danger" : "text-amber"}`}><Icon className="mt-0.5 size-4.5 shrink-0" />{a.title}</h3>
+      <p className="mt-1.5 text-sm">{a.message}</p>
+      {a.praise && <p className="mt-1.5 flex gap-1.5 text-sm text-live"><Check className="mt-0.5 size-4 shrink-0" />{a.praise}</p>}
+      {a.measured && <p className="mt-1.5 text-sm text-mute">{a.measured}</p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {visual && <button className="btn btn-main" aria-pressed={showing} onClick={() => onShow(showing ? null : visual)}><Eye className="size-4" />{showing ? "Hide" : "Show me where"}</button>}
+        {a.moves.map((m) => <button key={m.label} className="btn btn-quiet" onClick={() => onApply(m)}>{m.label}</button>)}
+        <button className="btn btn-bare" aria-expanded={why} onClick={() => setWhy(!why)}>{a.topic === "ohms" ? (why ? "Hide Ohm's Law" : "Show me Ohm's Law") : why ? "Got it" : "Why?"}</button>
+      </div>
+      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : WHY[a.topic]}</div>}
+    </article>
   );
 }

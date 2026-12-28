@@ -13,7 +13,9 @@ export type Instr = { line: number } & (
   | { op: "jmp" | "jz" | "jnz"; to: number }
   | { op: "call"; fn: number; argc: number } | { op: "native"; fn: Native; argc: number } | { op: "ret" });
 export interface CompiledFn { name: string; locals: number; code: Instr[] }
-export interface Compiled { fns: CompiledFn[]; globals: number; main: number }
+/** Pins a sketch names. `known` is false when any pin number is only decided while running. */
+export interface PinUse { outputs: number[]; inputs: number[]; known: boolean }
+export interface Compiled { fns: CompiledFn[]; globals: number; main: number; pins: PinUse }
 
 interface Frame { fn: CompiledFn; pc: number; locals: Value[] }
 

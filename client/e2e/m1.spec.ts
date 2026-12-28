@@ -48,7 +48,7 @@ test("a new student wires Blink, sees the resistor warning, and finds everything
   await newProject(page);
   await buildBlink(page);
   await expect(page.locator("[data-wire]")).toHaveCount(2);
-  await expect(page.getByTestId("ta-panel")).toContainText("No problems found");
+  await expect(page.getByTestId("ta-panel")).toContainText("I don't see a problem");
   const rail = await at(page, 10, -26 + 2);
   await page.mouse.move(rail.x, rail.y);
   await expect(page.getByRole("tooltip")).toContainText("Every hole along this + rail");
@@ -77,7 +77,7 @@ test("a new student wires Blink, sees the resistor warning, and finds everything
   await shot(page, "burned");
   await page.getByRole("button", { name: "Stop" }).click();
   await card.getByRole("button", { name: /Add a 220/ }).click();
-  await expect(page.getByTestId("ta-panel")).toContainText("No problems found");
+  await expect(page.getByTestId("ta-panel")).toContainText("I don't see a problem");
   await shot(page, "fixed");
 
   await page.getByLabel("Project name").fill("My first blink");
@@ -100,7 +100,7 @@ test("a short circuit pauses the simulation and can be undone", async ({ page })
   await click(page, ...V5); await click(page, 16, 20);
   await expect(page.locator("[data-rule=short-circuit]")).toBeVisible();
   await page.getByRole("button", { name: "Run" }).click();
-  await expect(page.getByTestId("ta-panel")).toContainText("Simulation paused");
+  await expect(page.getByTestId("ta-panel")).toContainText("I paused the simulation");
   await shot(page, "short");
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.locator("[data-wire]")).toHaveCount(0);
@@ -162,4 +162,50 @@ test("a second tab can't silently overwrite the first", async ({ page, context }
   await expect(other.getByText("changed in another tab")).toBeVisible();
   await other.getByRole("button", { name: "Load the other version" }).click();
   await expect(other.getByLabel("Project name")).toHaveValue("From tab one");
+});
+
+test("the TA coaches a misplaced wire: point, show, fix by hand, confirm", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Continue as guest" }).click();
+  await newProject(page);
+  await buildBlink(page);
+  const ta = page.getByTestId("ta-panel"), reply = page.getByTestId("ta-reply");
+  await expect(ta).toContainText("I don't see a problem");
+  // Undo the GND wire and put it back one row too far.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await click(page, ...hole(15, "b")); await click(page, ...GND);
+  await expect(ta).toContainText("Your black wire is one row off");
+  await expect(ta).toContainText("The resistor is in the right spot.");
+  await ta.getByRole("button", { name: "Show me where" }).click();
+  await expect(page.locator("[data-testid=ghost] [data-spot=b14]")).toBeVisible();
+  await ta.getByRole("button", { name: "Why?" }).click();
+  await shot(page, "coach");
+  await ta.getByRole("button", { name: "Move it for me" }).click();
+  await expect(reply).toContainText("That's it.");
+  await shot(page, "coach-fixed");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(ta).toContainText("one row off");
+  // Now by hand.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await click(page, ...hole(14, "b")); await click(page, ...GND);
+  await expect(reply).toContainText("That's it.");
+});
+
+test("the TA compares the code with the wiring", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Continue as guest" }).click();
+  await newProject(page);
+  await buildBlink(page);
+  await page.getByRole("button", { name: "Undo" }).click(); await page.getByRole("button", { name: "Undo" }).click();
+  await click(page, 12.4, 1); await click(page, ...hole(9, "c"));
+  await click(page, ...hole(14, "b"));  await click(page, ...GND);
+  const ta = page.getByTestId("ta-panel");
+  await expect(ta).toContainText("Your code uses pin 13, but this wire is in pin 12");
+  await shot(page, "coach-code");
+  await ta.getByRole("button", { name: "Change the code to pin 12" }).click();
+  await expect(page.locator(".monaco-editor")).toContainText(/digitalWrite\(12/);
+  await expect(page.getByTestId("ta-reply")).toContainText("agree");
+  await page.locator(".monaco-editor .view-lines").click();
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(page.locator(".monaco-editor")).toContainText(/digitalWrite\(13/);
 });

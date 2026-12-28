@@ -31,11 +31,13 @@
 
 .dot-grid { background-color: var(--color-bench); }
 .wire-live { stroke-dasharray: 5 7; animation: flow 0.7s linear infinite; }
+.ping { animation: ping 1.3s ease-out infinite; transform-box: fill-box; transform-origin: center; }
 .fault { animation: fault 0.9s ease-in-out infinite; }
 .smoke { animation: smoke 2.2s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes ping { from { opacity: 0.9; transform: scale(1); } to { opacity: 0; transform: scale(2.8); } }
 @keyframes flow { to { stroke-dashoffset: -12; } }
 @keyframes fault { 50% { opacity: 0.35; } }
 @keyframes smoke { from { opacity: 0.6; transform: translateY(0) scale(0.6); } to { opacity: 0; transform: translateY(-22px) scale(1.7); } }
 @media (prefers-reduced-motion: reduce) {
-  .wire-live, .fault, .smoke { animation: none; }
+  .wire-live, .fault, .smoke, .ping { animation: none; }
 }
