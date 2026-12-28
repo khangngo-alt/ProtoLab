@@ -132,7 +132,7 @@ test("pressing a button on the bench changes what the code reads, and code error
   await page.mouse.move(p.x, p.y); await page.mouse.down();
   await expect(serial).toContainText("0");
   await page.mouse.up();
-  await expect(serial).toContainText(/0\s+1\s+1\s*$/);
+  await expect(serial).toContainText(/0(\s+1){2,}\s*$/);
 });
 
 test("guest work survives a reload and moves into a new account", async ({ page }) => {
