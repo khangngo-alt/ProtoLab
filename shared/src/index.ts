@@ -58,7 +58,12 @@ export const UpdateProjectSchema = z
   .refine((v) => v.name !== undefined || v.doc !== undefined, "Nothing to update");
 
 export interface User { id: string; email: string }
-export interface ProjectSummary { id: string; name: string; board: string | null; revision: number; updatedAt: string }
+/** The layout without the code: enough to draw a picture of the circuit. */
+export type Preview = Pick<ProjectDoc, "parts" | "wires">;
+export interface ProjectSummary { id: string; name: string; board: string | null; revision: number; updatedAt: string; preview: Preview }
+export const CreateCheckpointSchema = z.object({ name: z.string().trim().min(1, "Give the checkpoint a name").max(80), doc: ProjectDocSchema });
+export interface Checkpoint { id: string; name: string; createdAt: string }
+export const MAX_CHECKPOINTS = 20;
 export interface Project extends ProjectSummary { doc: ProjectDoc }
 
 export const BOARD_TYPES = ["arduino-uno"] as const;

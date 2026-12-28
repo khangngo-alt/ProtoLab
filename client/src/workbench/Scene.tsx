@@ -1,4 +1,4 @@
-import type { Part, ProjectDoc } from "@protolab/shared";
+import type { Part, Preview, ProjectDoc } from "@protolab/shared";
 import { memo } from "react";
 import { buildNetlist, placePin, type Netlist } from "../circuit/netlist";
 import { RAILS, ROWS, breadboardHalf } from "../parts/breadboard";
@@ -64,6 +64,42 @@ const Breadboard = memo(function Breadboard() {
   );
 });
 
+/** Breadboard for small pictures: a repeating pattern in place of 400 separate holes. */
+const BreadboardLite = () => (
+  <g>
+    <defs><pattern id="holes" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="2.7" y="2.7" width="4.6" height="4.6" fill="#4a4a47" /></pattern></defs>
+    <rect width="330" height="210" rx="5" fill="#e4e2dc" />
+    <rect y="100" width="330" height="10" fill="#cfccc4" />
+    <g fill="url(#holes)">{[[25, 5, 290, 20], [15, 45, 300, 50], [15, 115, 300, 50], [25, 185, 290, 20]].map(([x, y, w, h]) => <rect key={y} x={x} y={y} width={w} height={h} />)}</g>
+    {[5, 185].map((y) => <g key={y}><path d={`M20 ${y - 1}H312`} stroke="#2f6fc4" /><path d={`M20 ${y + 21}H312`} stroke="#d8434a" /></g>)}
+  </g>
+);
+const Battery = () => (
+  <g>
+    <rect x="-12" y="8" width="54" height="88" rx="4" fill="#2a3138" stroke="#11161a" />
+    <rect x="-12" y="8" width="54" height="24" rx="4" fill="#d79a35" /><rect x="-12" y="26" width="54" height="8" fill="#d79a35" />
+    <text x="15" y="68" fontSize="22" fontWeight="600" fill="#f2f5f7" textAnchor="middle">9V</text>
+    {[[0, "+"], [30, "−"]].map(([x, t]) => (
+      <g key={t}><circle cx={Number(x)} cy="0" r="8" fill="#b9c2ca" stroke="#7f8a94" /><circle cx={Number(x)} cy="0" r="3.4" fill="#4a545d" />
+        <text x={Number(x)} y="24" fontSize="13" fontWeight="600" fill="#1f262d" textAnchor="middle">{t}</text></g>
+    ))}
+  </g>
+);
+const Supply = ({ volts, amps, on }: { volts: number; amps: number; on: boolean }) => (
+  <g>
+    <rect width="150" height="110" rx="6" fill="#3a444e" stroke="#1b2126" strokeWidth="1.5" />
+    <rect x="10" y="10" width="130" height="46" rx="3" fill="#10151a" />
+    <g fontFamily="var(--font-mono)" textAnchor="end" fill={on ? "#ffc95c" : "#a8823a"}>
+      <text x="104" y="32" fontSize="20" fontWeight="500">{volts.toFixed(1)}</text><text x="104" y="50" fontSize="13">{amps.toFixed(2)}</text>
+      <text x="132" y="32" fontSize="12">V</text><text x="132" y="50" fontSize="10">A max</text>
+    </g>
+    {[[40, "#d8434a", "+"], [110, "#15191d", "−"]].map(([x, c, t]) => (
+      <g key={t}><circle cx={Number(x)} cy="90" r="10" fill={String(c)} stroke="#0c1013" /><circle cx={Number(x)} cy="90" r="4" fill="#c9d1d8" />
+        <text x={Number(x) + 16} y="95" fontSize="14" fontWeight="600" fill="#e8edf2">{t}</text></g>
+    ))}
+  </g>
+);
+
 const BANDS: Record<string, string> = { black: "#1d1d1d", brown: "#7a4320", red: "#d0312d", orange: "#ec7a1c", yellow: "#f2cf1d", green: "#2f9e4f", blue: "#2a62c9", violet: "#8746b8", grey: "#8b8f94", white: "#f5f5f5", gold: "#b98a2f", silver: "#b7bcc1" };
 const Resistor = ({ ohms }: { ohms: number }) => (
   <g>
@@ -97,10 +133,12 @@ const Button = ({ pressed }: { pressed: boolean }) => (
   </g>
 );
 
-export function PartArt({ part, snap, running, pressed }: { part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean }) {
+export function PartArt({ part, snap, running, pressed, lite }: { lite?: boolean; part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean }) {
   switch (part.type) {
     case "arduino-uno": { const d13 = snap?.pins.D13; return <Uno on={!!running} l={d13?.mode === "output" ? (d13.duty ?? d13.level) : 0} />; }
-    case "breadboard-half": return <Breadboard />;
+    case "breadboard-half": return lite ? <BreadboardLite /> : <Breadboard />;
+    case "battery-9v": return <Battery />;
+    case "bench-supply": return <Supply volts={Number(part.props.volts) || 0} amps={Number(part.props.amps) || 0} on={!!running} />;
     case "resistor": return <Resistor ohms={Number(part.props.ohms) || 220} />;
     case "led": return <Led color={String(part.props.color)} state={snap?.leds[part.id]} />;
     case "pushbutton": return <Button pressed={!!pressed} />;
@@ -111,10 +149,10 @@ export function PartArt({ part, snap, running, pressed }: { part: Part; snap?: S
 export interface Marks { parts: Set<string>; wires: Set<string> }
 interface Props {
   doc: ProjectDoc; net: Netlist; snap?: Snapshot | null; running?: boolean; pressed?: string | null;
-  selected?: string | null; fault?: Marks; /** Quieter marks for advice that isn't about danger. */ hint?: Marks;
+  selected?: string | null; lite?: boolean; fault?: Marks; /** Quieter marks for advice that isn't about danger. */ hint?: Marks;
 }
 /** Everything on the bench. Pure drawing: input handling lives in Workbench. */
-export function Scene({ doc, net, snap, running, pressed, selected, fault, hint }: Props) {
+export function Scene({ doc, net, snap, running, pressed, selected, fault, hint, lite }: Props) {
   const liveNets = new Set<number>();
   const board = doc.parts.find((p) => p.type === "arduino-uno");
   if (running && snap && board) for (const [name, s] of Object.entries(snap.pins)) if (s.mode === "output" && s.level) liveNets.add(net.netOf(board.id, name));
@@ -130,7 +168,7 @@ export function Scene({ doc, net, snap, running, pressed, selected, fault, hint 
         const ring = fault?.parts.has(p.id) ? "#ff6b6b" : selected === p.id || hint?.parts.has(p.id) ? "#f5b83d" : null;
         return (
           <g key={p.id} data-part={p.id} data-type={p.type} transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}>
-            <PartArt part={p} snap={snap} running={running} pressed={pressed === p.id} />
+            <PartArt lite={lite} part={p} snap={snap} running={running} pressed={pressed === p.id} />
             {ring && <rect className={fault?.parts.has(p.id) ? "fault" : ""} x={b.x * U - 3} y={b.y * U - 3} width={b.w * U + 6} height={b.h * U + 6} rx="5" fill="none" stroke={ring} strokeWidth="1.8" />}
           </g>
         );
@@ -187,7 +225,7 @@ export function Ghost({ doc, next }: { doc: ProjectDoc; next: ProjectDoc }) {
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function bounds(doc: ProjectDoc) {
+export function bounds(doc: Preview) {
   if (!doc.parts.length) return { x: 0, y: 0, w: 60, h: 30 };
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x: number, y: number) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };

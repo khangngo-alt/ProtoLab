@@ -1,11 +1,12 @@
 import type { PinRef, ProjectDoc, Wire } from "@protolab/shared";
-import { Maximize, Minus, Plus, Redo2, Undo2 } from "lucide-react";
+import { Gauge, Maximize, Minus, Plus, Redo2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Netlist, PlacedPin } from "../circuit/netlist";
 import { defOf } from "../parts/registry";
 import { useSim } from "../runtime/useSim";
 import { addPart, addWire, editWire, hitTest, movePart, removeItems, rotatePart, wirePath } from "./edit";
 import { Inspector } from "./Inspector";
+import { Meter, PROBE_COLOR, type Probe, type Probes } from "./Meter";
 import { bounds, Ghost, Scene, U, type Marks } from "./Scene";
 import { useProject } from "./useProject";
 
@@ -31,6 +32,10 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
   const [draft, setDraft] = useState<{ from: PinRef; bends: Pt[] } | null>(null);
   const [cursor, setCursor] = useState<Pt>({ x: 0, y: 0 });
   const [pressed, setPressed] = useState<string | null>(null);
+  const [meter, setMeter] = useState(false);
+  const [probes, setProbes] = useState<Probes>({ red: null, black: null });
+  const [placing, setPlacing] = useState<Probe | null>(null);
+  const toggleMeter = () => { setMeter(!meter); setDraft(null); setPlacing(meter ? null : probes.red ? null : "red"); };
   const drag = useRef<Drag | null>(null);
 
   const toGrid = useCallback((e: { clientX: number; clientY: number }): Pt => {
@@ -71,7 +76,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       if (mod && key === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (mod && key === "y") { e.preventDefault(); redo(); return; }
       if (mod) return;
-      if (key === "escape") { if (draft) setDraft(null); else select(null); return; }
+      if (key === "escape") { if (placing) setPlacing(null); else if (draft) setDraft(null); else select(null); return; }
       const id = useProject.getState().selected;
       if (!id) return;
       if (key === "delete" || key === "backspace") { e.preventDefault(); edit((d) => removeItems(d, [id])); select(null); }
@@ -83,7 +88,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [draft, edit, redo, select, undo]);
+  }, [draft, edit, placing, redo, select, undo]);
 
   const down = (e: RPointerEvent<SVGSVGElement>) => {
     if (e.button === 1) { drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
@@ -103,6 +108,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
     const hit = hitTest(doc, net, p.x, p.y);
     if (hit?.kind === "pin") {
       const { ref } = hit.pin;
+      if (placing) { setProbes({ ...probes, [placing]: ref }); setPlacing(placing === "red" && !probes.black ? "black" : null); return; }
       if (!draft) { setDraft({ from: ref, bends: [] }); select(null); }
       else { edit((d) => addWire(d, draft.from, ref, draft.bends)); setDraft(null); }
       return;
@@ -155,7 +161,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       onDragOver={(e) => { if (e.dataTransfer.types.includes(PART_MIME)) e.preventDefault(); }}
       onDrop={(e) => { const t = e.dataTransfer.getData(PART_MIME); if (t) { e.preventDefault(); drop(t, toGrid(e)); } }}
     >
-      <svg className="size-full touch-none select-none" style={{ cursor: hover || draft ? "crosshair" : overPart ? "grab" : "default" }}
+      <svg className="size-full touch-none select-none" style={{ cursor: hover || draft || placing ? "crosshair" : overPart ? "grab" : "default" }}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => setHover(null)}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           <Scene doc={doc} net={net} snap={snapshot} running={running} pressed={pressed} selected={selected} fault={fault} hint={hint} />
@@ -163,6 +169,14 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
           {holes.length > 1 && holes.map((h) => <rect key={h.index} x={h.x * U - 3.6} y={h.y * U - 3.6} width="7.2" height="7.2" rx="1.6" fill="#f5b83d" fillOpacity=".55" stroke="#b97a00" strokeWidth=".8" pointerEvents="none" />)}
           {hover && <circle cx={hover.x * U} cy={hover.y * U} r="5" fill="none" stroke="#f5b83d" strokeWidth="2" pointerEvents="none" />}
           {wire && <BendHandles wire={wire} net={net} remove={(i) => edit((d) => editWire(d, wire.id, { bends: wire.bends.toSpliced(i, 1) }))} />}
+          {meter && (["black", "red"] as const).map((c) => {
+            const p = probes[c] && net.pin(probes[c].part, probes[c].pin);
+            return p && (
+              <g key={c} data-probe={c} pointerEvents="none" transform={`translate(${p.x * U} ${p.y * U})`}>
+                <path d="M0 0L5 -9L9 -7Z" fill="#dfe5ea" stroke="#0b0e11" strokeWidth=".6" /><path d="M5 -9L16 -29A3.4 3.4 0 0 1 22 -26L11 -5.6Z" fill={PROBE_COLOR[c]} stroke={c === "black" ? "#8f9ba7" : "#0b0e11"} strokeWidth=".9" />
+              </g>
+            );
+          })}
           {start && <path d={wirePath([start, ...draft.bends, hover ?? cursor].map((q) => ({ x: q.x * U, y: q.y * U })))} fill="none" stroke="#f5b83d" strokeWidth="3" strokeDasharray="6 4" strokeLinecap="round" pointerEvents="none" />}
         </g>
       </svg>
@@ -177,7 +191,9 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       )}
       {draft && <p className="absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-amber px-3 py-1.5 text-sm font-medium text-bench">Click another pin to connect. Click empty space to bend the wire. Esc cancels.</p>}
       <Inspector />
+      {meter && <Meter doc={doc} net={net} probes={probes} placing={placing} pressed={pressed} place={setPlacing} close={toggleMeter} />}
       <div className="absolute right-3 bottom-3 flex rounded-md border border-line bg-panel p-0.5">
+        <button className={`btn px-2 ${meter ? "bg-raised text-amber" : "btn-bare"}`} aria-pressed={meter} onClick={toggleMeter}><Gauge className="size-4" />Multimeter</button>
         {([[Undo2, "Undo", undo, !past.length], [Redo2, "Redo", redo, !future.length], [Minus, "Zoom out", () => zoom(0.8)], [Plus, "Zoom in", () => zoom(1.25)], [Maximize, "Fit to screen", fit]] as const).map(([Icon, label, run, off]) => (
           <button key={label} className="btn btn-bare px-2" title={label} aria-label={label} disabled={off} onClick={() => run()}><Icon className="size-4" /></button>
         ))}

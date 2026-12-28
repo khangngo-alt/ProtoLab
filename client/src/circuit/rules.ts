@@ -5,65 +5,102 @@ import { IO_PINS } from "../parts/uno";
 import { buildNetlist, type Netlist } from "./netlist";
 import { solveDoc, type CircuitState, type Solution } from "./solveDoc";
 
-export type Fix = { kind: "insert-resistor"; led: string; ohms: number };
 export interface Finding {
-  rule: "short-circuit" | "led-no-resistor" | "led-overcurrent" | "led-reversed" | "pin-overcurrent" | "floating-input" | "serial-not-started";
+  rule: "short-circuit" | "led-no-resistor" | "led-overcurrent" | "led-reversed" | "pin-overcurrent" | "floating-input" | "overvoltage" | "no-common-ground" | "serial-not-started";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;
   parts: string[];
   wires: string[];
   measured?: string;
-  fix?: Fix;
+  /** Supply voltage behind this finding, for worked examples. */
+  volts?: number;
 }
 
-const SHORT_A = 0.5;
+const USB_MAX_A = 0.5;
 const PIN_MAX_A = 0.02;
 const PIN_ABS_MAX_A = 0.04;
 const mA = (a: number) => (a >= 1 ? `${a.toFixed(0)} A` : `${(a * 1000).toFixed(0)} mA`);
 export const pinLabel = (pin: string) => pin.replace(/^D(\d+)$/, "pin $1").replace(/^GND\d$/, "GND").replace("3V3", "3.3V");
+const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
+/** "5V" on a board, "the battery" or "the bench supply" elsewhere. */
+export const sourceName = (type: string | undefined, pin: string) => (type === "battery-9v" ? "the battery" : type === "bench-supply" ? "the bench supply" : pinLabel(pin));
 
 /** Overload checks on one solved state. */
 export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
   const found: Finding[] = [];
   const net = s.net;
-  s.elements.forEach((e, k) => {
-    if (e.el.kind !== "V" || e.el.role !== "supply" || Math.abs(s.amps[k]) < SHORT_A) return;
-    const bridges = s.elements.flatMap((b) => {
-      if (b.el.kind !== "R" || b.el.ohms >= 1) return [];
-      const a = net.pin(b.part, b.el.a), z = net.pin(b.part, b.el.b);
+  const typeOf = (id: string) => doc.parts.find((p) => p.id === id)?.type;
+  const isBoard = (id: string) => typeOf(id) === "arduino-uno";
+  const supplies = s.elements.flatMap((e, k) => (e.el.kind === "V" && e.el.role === "supply" ? [{ ...e, el: e.el, amps: s.amps[k] }] : []));
+  const outside = supplies.filter((e) => !isBoard(e.part));
+
+  for (const e of supplies) {
+    const across = s.voltage(e.part, e.el.p) - s.voltage(e.part, e.el.n);
+    const shorted = e.el.volts > 0.5 && (e.el.limit !== undefined ? across < 0.3 && e.amps > e.el.limit * 0.99 : isBoard(e.part) ? e.amps > USB_MAX_A : across < e.el.volts * 0.3);
+    if (!shorted) continue;
+    const bridges = s.elements.flatMap((x) => {
+      if (x.el.kind !== "R" || x.el.ohms >= 1) return [];
+      const a = net.pin(x.part, x.el.a), z = net.pin(x.part, x.el.b);
       return a && z ? [{ a, b: z }] : [];
     });
-    const grounds = net.pins.filter((p) => p.ref.part === e.part && p.def.name.startsWith("GND"));
-    const from = net.pin(e.part, e.el.p)!;
-    const wires = net.wiresBetween(from, grounds[0], bridges);
+    const from = net.pin(e.part, e.el.p)!, wires = net.wiresBetween(from, net.pin(e.part, e.el.n)!, bridges);
+    const source = sourceName(typeOf(e.part), e.el.pin);
     found.push({
-      rule: "short-circuit", severity: "danger", parts: [], wires,
-      title: `Short circuit: ${pinLabel(e.el.pin)} goes straight to GND`,
-      message: `Electricity takes the easiest path, and this one has almost nothing to slow it down. Real hardware would overheat, shut off your USB port or start smoking. Remove one of the red wires, or put a component between ${pinLabel(e.el.pin)} and GND.`,
-      measured: `The supply can give about 500 mA. This path asks for far more.`,
+      rule: "short-circuit", severity: "danger", parts: [], wires, volts: e.el.volts,
+      title: isBoard(e.part) ? `Short circuit: ${source} goes straight to GND` : `Short circuit across ${source}`,
+      message: "Electricity takes the easiest path, and this one has almost nothing to slow it down. Remove one of the red wires, or put a component in that path.",
+      measured: isBoard(e.part) ? "USB can give about 500 mA. This path asks for far more." : e.el.limit !== undefined ? `The supply is stuck at its ${mA(e.el.limit)} limit.` : `A battery would push about ${mA(e.amps)} through this and get very hot.`,
     });
-  });
+  }
   if (found.length) return found; // every other reading is meaningless during a short
+
+  for (const board of doc.parts.filter((p) => isBoard(p.id))) {
+    const ground = s.island(net.netOf(board.id, "GND1"));
+    for (const src of outside) {
+      const reach = s.island(src.i), pins = net.pins.filter((p) => p.ref.part === board.id && reach.has(p.net));
+      if (!pins.length) continue;
+      const source = sourceName(typeOf(src.part), src.el.pin);
+      if (!ground.has(src.i)) {
+        found.push({
+          rule: "no-common-ground", severity: "warning", parts: [src.part], wires: [], volts: src.el.volts,
+          title: "These two supplies don't share a GND",
+          message: `Voltage is always measured between two points. Until ${source} and the board have their GNDs joined, the board can't tell what ${src.el.volts} V from it even means.`,
+        });
+        continue;
+      }
+      for (const p of pins) {
+        const v = s.voltage(board.id, p.ref.pin), name = p.ref.pin, label = /^(5V|3V3|VIN)$/.test(name) ? `the ${pinLabel(name)} pin` : pinLabel(name);
+        const max = name === "VIN" ? 20 : name === "3V3" ? 3.6 : 5.5;
+        const forced = (name === "5V" || name === "3V3") && supplies.some((x) => x.part === board.id && x.el.pin === name && x.amps < -0.02);
+        if (/^GND|^IOREF$/.test(name) || (v <= max && v >= -0.5 && !forced)) continue;
+        found.push(v < -0.5
+          ? { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `The power going into ${label} is backwards`, message: `The + and - of ${source} are swapped, so ${label} gets a negative voltage. That can destroy the board. Swap the two wires.`, measured: `${v.toFixed(1)} V on ${label}.` }
+          : { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `${src.el.volts} V is too much for ${label}`, message: `${upper(label)} connects straight to the chip, which only survives about ${name === "3V3" ? "3.3" : "5"} V. ${upper(source)} supplies ${src.el.volts} V. ${name === "5V" ? "Bigger supplies go into VIN, where the board steps the voltage down safely." : "Use a voltage divider, or a lower supply."}` });
+        break;
+      }
+    }
+  }
+  if (found.some((f) => f.rule === "overvoltage")) return found;
 
   s.elements.forEach((e, k) => {
     if (e.el.kind !== "D" || s.amps[k] <= LED_MAX_A) return;
     // Only a resistor the current really passes through protects the LED.
     const hasResistor = s.elements.some((r, i) => doc.parts.find((p) => p.id === r.part)?.type === "resistor" && Math.abs(s.amps[i]) > s.amps[k] / 2);
+    const volts = Math.max(...s.elements.map((x) => (x.el.kind === "V" ? x.el.volts : 0)));
     found.push(hasResistor
       ? {
-          rule: "led-overcurrent", severity: "warning", parts: [e.part], wires: [], title: "This LED is getting too much current",
+          rule: "led-overcurrent", severity: "warning", volts, parts: [e.part], wires: [], title: "This LED is getting too much current",
           message: "The resistor is too small. Ohm's Law gives the value: subtract the LED's voltage from the supply, then divide by the current you want. For a red LED on 5V, (5 - 2) / 0.015 is 200 Ω, so 220 Ω is a safe pick.",
           measured: `${mA(s.amps[k])} through the LED; about 20 mA is its limit.`,
         }
       : {
-          rule: "led-no-resistor", severity: "danger", parts: [e.part], wires: [], title: "Whoa! This LED has no resistor",
+          rule: "led-no-resistor", severity: "danger", volts, parts: [e.part], wires: [], title: "Whoa! This LED has no resistor",
           message: "Without a 220 Ω-330 Ω resistor, too much current will flow through this LED and can burn it out in real life. An LED barely limits current by itself, so something in series has to.",
           measured: `About ${mA(s.amps[k])} when switched on; about 20 mA is its limit.`,
-          fix: { kind: "insert-resistor", led: e.part, ohms: 220 },
         });
   });
-  if (found.length) return found; // the LED is the cause; the pin overload is only its symptom
+  if (found.some((f) => f.rule.startsWith("led-"))) return found; // the LED is the cause; the pin overload is only its symptom
 
   s.elements.forEach((e, k) => {
     const amps = Math.abs(s.amps[k]);

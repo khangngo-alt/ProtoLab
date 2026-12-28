@@ -4,6 +4,8 @@ export type NetElement = { part: string; el: Element; i: number; j: number };
 
 const GMIN = 1e-9;
 const LED_OFF_S = 1e-9;
+/** A current-limited source is a current source with a very large parallel resistance. */
+const LIMIT_S = 1e-7;
 
 /**
  * DC operating point by nodal analysis. Every source has series resistance, so the matrix is never
@@ -18,10 +20,11 @@ export function solve(elements: NetElement[], ground: number) {
   let volts: Float64Array = new Float64Array(size);
   const at = (n: number) => { const k = index.get(n); return k === undefined ? 0 : volts[k]; };
 
+  // For a source, `on` means it is limiting current; for an LED, that it is conducting.
   const linear = (e: NetElement, isOn: boolean): { g: number; emf: number } => {
     switch (e.el.kind) {
       case "R": return { g: 1 / e.el.ohms, emf: 0 };
-      case "V": return { g: 1 / e.el.rs, emf: e.el.volts };
+      case "V": return isOn ? { g: LIMIT_S, emf: e.el.limit! / LIMIT_S } : { g: 1 / e.el.rs, emf: e.el.volts };
       case "D": return isOn ? { g: 1 / e.el.rs, emf: -e.el.vf } : { g: LED_OFF_S, emf: 0 };
     }
   };
@@ -44,6 +47,11 @@ export function solve(elements: NetElement[], ground: number) {
 
     const wrong: number[] = [];
     elements.forEach((e, k) => {
+      if (e.el.kind === "V" && e.el.limit !== undefined) {
+        // Leaves limiting once the load would let the voltage rise past its setting.
+        const v = at(e.i) - at(e.j);
+        if (on[k] ? v > e.el.volts : (e.el.volts - v) / e.el.rs > e.el.limit * (1 + 1e-6)) wrong.push(k);
+      }
       if (e.el.kind === "D" && on[k] !== at(e.i) - at(e.j) > e.el.vf) wrong.push(k);
     });
     if (!wrong.length) break;

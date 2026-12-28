@@ -13,14 +13,18 @@ npm run dev
 
 Open http://localhost:5173. The first run creates a local SQLite database and a random signing secret in `server/.env`. No accounts, keys or internet connection are needed after installing.
 
-## What works today (milestone 1)
+## What works today (milestones 1 and 2)
 
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and four ready-made templates
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
-- Arduino Uno, half-size breadboard, resistor, LED and pushbutton
+- Named checkpoints you can go back to. Restoring one saves your current version first
+- Export and import whole projects (`.json`) and sketches (`.ino`)
+- Arduino Uno, half-size breadboard, resistor, LED, pushbutton, 9V battery and an adjustable bench supply. Circuits also run with no board
+- A multimeter with two probes: volts any time, ohms only while the simulation is stopped
 - Snap-to-pin wiring, bendable wires, and breadboard continuity highlighting
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first
-- Safety checks: short circuits, missing or too-small LED resistors, overloaded pins, floating inputs, and a missing `Serial.begin`
+- Safety checks: short circuits, missing or too-small LED resistors, overloaded pins, too much or backwards voltage, supplies that don't share a GND, floating inputs, and a missing `Serial.begin`
 - Arduino C++ with a serial monitor and live pin highlighting
 
 See [docs/design.md](docs/design.md) for the full plan.

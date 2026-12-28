@@ -82,6 +82,7 @@ describe("projects", () => {
     const list = (await agent.get("/api/projects")).body;
     expect(list).toHaveLength(1);
     expect(list[0].doc).toBeUndefined();
+    expect(list[0].preview).toEqual({ parts: [], wires: [] });
   });
   test("a stale save is refused and changes nothing", async () => {
     const { agent } = await signedIn();
@@ -110,5 +111,34 @@ describe("projects", () => {
     const { agent } = await signedIn();
     await agent.post("/api/projects").send({ name: "P", doc: { ...doc, parts: [{ id: 1 }] } }).expect(400);
     await agent.post("/api/projects").set("Content-Type", "application/json").send("{oops").expect(400);
+  });
+});
+
+describe("checkpoints", () => {
+  test("save, list, read back exactly, delete", async () => {
+    const { agent } = await signedIn();
+    const { id } = (await agent.post("/api/projects").send({ name: "P", doc })).body;
+    const c = (await agent.post(`/api/projects/${id}/checkpoints`).send({ name: "Works", doc }).expect(201)).body;
+    await agent.put(`/api/projects/${id}`).send({ revision: 0, doc: { ...doc, parts: [] } }).expect(200);
+    expect((await agent.get(`/api/projects/${id}/checkpoints`)).body).toEqual([c]);
+    expect((await agent.get(`/api/projects/${id}/checkpoints/${c.id}`)).body).toEqual(doc);
+    await agent.delete(`/api/projects/${id}/checkpoints/${c.id}`).expect(204);
+    expect((await agent.get(`/api/projects/${id}/checkpoints`)).body).toEqual([]);
+  });
+  test("are private, even through a project the other student does own", async () => {
+    const a = await signedIn(), b = await signedIn();
+    const pa = (await a.agent.post("/api/projects").send({ name: "A", doc })).body.id, pb = (await b.agent.post("/api/projects").send({ name: "B", doc })).body.id;
+    const c = (await a.agent.post(`/api/projects/${pa}/checkpoints`).send({ name: "Mine", doc })).body.id;
+    await b.agent.get(`/api/projects/${pa}/checkpoints`).expect(404);
+    await b.agent.get(`/api/projects/${pa}/checkpoints/${c}`).expect(404);
+    await b.agent.get(`/api/projects/${pb}/checkpoints/${c}`).expect(404);
+    await b.agent.delete(`/api/projects/${pb}/checkpoints/${c}`).expect(404);
+    await b.agent.post(`/api/projects/${pa}/checkpoints`).send({ name: "X", doc }).expect(404);
+  });
+  test("stop at 20", async () => {
+    const { agent } = await signedIn();
+    const { id } = (await agent.post("/api/projects").send({ name: "P", doc })).body;
+    for (let i = 0; i < 20; i++) await agent.post(`/api/projects/${id}/checkpoints`).send({ name: `${i}`, doc }).expect(201);
+    expect((await agent.post(`/api/projects/${id}/checkpoints`).send({ name: "one more", doc }).expect(400)).body.error).toMatch(/20/);
   });
 });

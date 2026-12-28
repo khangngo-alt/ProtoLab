@@ -1,7 +1,9 @@
-import { ProjectDocSchema, boardOf, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
+import { MAX_CHECKPOINTS, ProjectDocSchema, boardOf, type Checkpoint, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
 import { ConflictError, type ProjectChange, type ProjectStore } from "./types";
 
-const PREFIX = "protolab:project:";
+const PREFIX = "protolab:project:", CHECKPOINTS = "protolab:checkpoints:";
+type Kept = Checkpoint & { doc: ProjectDoc };
+const FULL = "This browser's storage is full. Create an account to keep saving.";
 
 export class GuestStore implements ProjectStore {
   readonly kind = "guest";
@@ -13,12 +15,13 @@ export class GuestStore implements ProjectStore {
       return p && ProjectDocSchema.safeParse(p.doc).success ? p : null;
     } catch { return null; }
   }
-  private write(p: Project) {
-    try { this.storage.setItem(PREFIX + p.id, JSON.stringify(p)); } catch { throw new Error("This browser's storage is full. Create an account to keep saving."); }
+  private summary({ doc, ...rest }: Project): ProjectSummary { return { ...rest, preview: { parts: doc.parts, wires: doc.wires } }; }
+  private write({ preview: _p, ...p }: Project) {
+    try { this.storage.setItem(PREFIX + p.id, JSON.stringify(p)); } catch { throw new Error(FULL); }
   }
   async list(): Promise<ProjectSummary[]> {
     const keys = Array.from({ length: this.storage.length }, (_, i) => this.storage.key(i)).filter((k) => k?.startsWith(PREFIX));
-    return keys.flatMap((k) => { const p = this.read(k!.slice(PREFIX.length)); if (!p) return []; const { doc: _doc, ...rest } = p; return [rest]; })
+    return keys.flatMap((k) => { const p = this.read(k!.slice(PREFIX.length)); if (!p) return []; return [this.summary(p)]; })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
   async get(id: string) {
@@ -27,7 +30,7 @@ export class GuestStore implements ProjectStore {
     return p;
   }
   async create(name: string, doc: ProjectDoc) {
-    const p: Project = { id: crypto.randomUUID(), name, doc, board: boardOf(doc), revision: 0, updatedAt: new Date().toISOString() };
+    const p: Project = { id: crypto.randomUUID(), name, doc, preview: { parts: doc.parts, wires: doc.wires }, board: boardOf(doc), revision: 0, updatedAt: new Date().toISOString() };
     this.write(p);
     return p;
   }
@@ -36,7 +39,24 @@ export class GuestStore implements ProjectStore {
     if (p.revision !== revision) throw new ConflictError(p.revision);
     const next: Project = { ...p, revision: revision + 1, updatedAt: new Date().toISOString(), ...(name !== undefined && { name }), ...(doc && { doc, board: boardOf(doc) }) };
     this.write(next);
-    return next;
+    return this.summary(next);
   }
-  async remove(id: string) { this.storage.removeItem(PREFIX + id); }
+  async remove(id: string) { this.storage.removeItem(PREFIX + id); this.storage.removeItem(CHECKPOINTS + id); }
+
+  private kept(id: string): Kept[] { try { return JSON.parse(this.storage.getItem(CHECKPOINTS + id) ?? "[]") as Kept[]; } catch { return []; } }
+  private keep(id: string, all: Kept[]) { try { this.storage.setItem(CHECKPOINTS + id, JSON.stringify(all)); } catch { throw new Error(FULL); } }
+  async listCheckpoints(id: string): Promise<Checkpoint[]> { return this.kept(id).map(({ doc: _doc, ...c }) => c); }
+  async addCheckpoint(id: string, name: string, doc: ProjectDoc): Promise<Checkpoint> {
+    const all = this.kept(id);
+    if (all.length >= MAX_CHECKPOINTS) throw new Error(`A project can have ${MAX_CHECKPOINTS} checkpoints. Delete one to save another.`);
+    const c: Checkpoint = { id: crypto.randomUUID(), name, createdAt: new Date().toISOString() };
+    this.keep(id, [{ ...c, doc }, ...all]);
+    return c;
+  }
+  async getCheckpoint(id: string, checkpoint: string) {
+    const c = this.kept(id).find((x) => x.id === checkpoint);
+    if (!c) throw new Error("That checkpoint doesn't exist.");
+    return c.doc;
+  }
+  async removeCheckpoint(id: string, checkpoint: string) { this.keep(id, this.kept(id).filter((c) => c.id !== checkpoint)); }
 }

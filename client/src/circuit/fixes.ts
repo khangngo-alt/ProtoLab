@@ -1,4 +1,5 @@
 import type { Part, ProjectDoc, Wire } from "@protolab/shared";
+import { findDef } from "../parts/registry";
 import { buildNetlist } from "./netlist";
 import { checkCircuit } from "./rules";
 
@@ -31,9 +32,9 @@ export function insertResistor(doc: ProjectDoc, ledId: string, ohms: number): Pr
 /** Nearest grid position where a horizontal resistor touches nothing, so it can't plug in by accident. */
 function freeSpot(doc: ProjectDoc, x: number, y: number) {
   const taken = buildNetlist(doc).pins;
-  const boxes = doc.parts.filter((p) => p.type === "arduino-uno" || p.type === "breadboard-half");
+  const boxes = doc.parts.flatMap((p) => { const d = findDef(p.type); return d && !d.pluggable ? [{ x: p.x + d.box.x, y: p.y + d.box.y, ...(p.rotation % 180 ? { w: 40, h: 40 } : { w: d.box.w, h: d.box.h }) }] : []; });
   const clear = (px: number, py: number) =>
-    !boxes.some((b) => px + 5 > b.x && px - 1 < b.x + 33 && py + 1 > b.y && py - 1 < b.y + 21) &&
+    !boxes.some((b) => px + 5 > b.x && px - 1 < b.x + b.w && py + 1 > b.y && py - 1 < b.y + b.h) &&
     !taken.some((p) => p.x > px - 1 && p.x < px + 5 && Math.abs(p.y - py) < 1.5);
   const cx = Math.round(x) - 2, cy = Math.round(y);
   for (let r = 0; r < 80; r++)

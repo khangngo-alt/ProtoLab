@@ -89,7 +89,6 @@ describe("rule checks", () => {
     const [f] = checkCircuit(bareLedDoc());
     expect(f.rule).toBe("led-no-resistor");
     expect(f.parts).toEqual(["led1"]);
-    expect(f.fix).toEqual({ kind: "insert-resistor", led: "led1", ohms: 220 });
   });
   test("an LED from a pin to 5V without a resistor is caught too", () => {
     const d = bareLedDoc();

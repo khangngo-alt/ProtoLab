@@ -11,6 +11,15 @@ export class Solution {
   voltage(part: string, pin: string) { return this.at(this.net.netOf(part, pin)); }
   /** Current through the part's first element, in amps. */
   current(part: string) { const k = this.elements.findIndex((e) => e.part === part); return k < 0 ? 0 : this.amps[k]; }
+  /** Every net reachable from here through real parts, not input leakage. */
+  island(start: number): Set<number> {
+    const seen = new Set([start]);
+    for (const n of seen) for (const e of this.elements) {
+      if (e.el.kind === "R" && e.el.leak) continue;
+      if (e.i === n) seen.add(e.j); else if (e.j === n) seen.add(e.i);
+    }
+    return seen;
+  }
   /** True when nothing but input leakage sets this net's voltage. */
   isFloating(part: string, pin: string) {
     const start = this.net.netOf(part, pin);
@@ -37,7 +46,9 @@ export function solveDoc(doc: ProjectDoc, state: CircuitState = {}, net: Netlist
       elements.push({ part: part.id, el, i: net.netOf(part.id, a), j: net.netOf(part.id, b) });
     }
   }
-  const source = elements.find((e) => e.el.kind === "V");
+  // Voltages are relative to the board's GND, or to the first supply when there is no board.
+  const sources = elements.filter((e) => e.el.kind === "V");
+  const source = sources.find((e) => doc.parts.find((p) => p.id === e.part)?.type === "arduino-uno") ?? sources[0];
   const { at, amps } = solve(elements, source?.j ?? -1);
   return new Solution(net, elements, amps, at);
 }

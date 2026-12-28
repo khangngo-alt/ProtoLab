@@ -19,15 +19,15 @@ export type Interaction = Record<string, number | boolean>;
 /** Electrical primitives. `a`, `b`, `p`, `n`, `k` are pin names on the same part. */
 export type Element =
   | { kind: "R"; a: string; b: string; ohms: number; leak?: boolean }
-  | { kind: "V"; p: string; n: string; volts: number; rs: number; role: "supply" | "io"; pin: string }
+  | { kind: "V"; p: string; n: string; volts: number; rs: number; role: "supply" | "io"; pin: string; /** Holds this current by lowering its voltage, like a bench supply. */ limit?: number }
   | { kind: "D"; a: string; k: string; vf: number; rs: number };
 
-export interface PropField { key: string; label: string; kind: "ohms" | "choice"; choices?: string[] }
+export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number"; choices?: string[]; min?: number; max?: number; step?: number; unit?: string }
 
 export interface PartDefinition {
   type: string;
   name: string;
-  category: "Boards" | "Prototyping" | "Basic components" | "Outputs";
+  category: "Boards" | "Power" | "Prototyping" | "Basic components" | "Outputs";
   summary: string;
   keywords: string[];
   pins: PinDef[];

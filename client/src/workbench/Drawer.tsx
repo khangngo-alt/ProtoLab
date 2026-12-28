@@ -34,7 +34,7 @@ function Item({ def, add, blocked }: { def: PartDefinition; add(type: string): v
       onDragStart={(e) => { e.dataTransfer.setData(PART_MIME, def.type); e.dataTransfer.effectAllowed = "copy"; }}
       className="flex items-center gap-3 rounded-md p-2 text-left text-sm hover:bg-raised">
       <svg viewBox={`${b.x * U - pad} ${b.y * U - pad} ${b.w * U + pad * 2} ${b.h * U + pad * 2}`} className="h-9 w-12 shrink-0" aria-hidden>
-        <PartArt part={{ id: "", type: def.type, x: 0, y: 0, rotation: 0, props: def.defaults }} />
+        <PartArt lite part={{ id: "", type: def.type, x: 0, y: 0, rotation: 0, props: def.defaults }} />
       </svg>
       {def.name}
     </button>

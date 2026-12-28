@@ -1,7 +1,9 @@
 import type { ProjectDoc } from "@protolab/shared";
+import { pwmSlices } from "../circuit/meter";
 import { buildNetlist } from "../circuit/netlist";
 import { inspect, pinLabel, type Finding } from "../circuit/rules";
 import { solveDoc, type Solution } from "../circuit/solveDoc";
+import { findDef } from "../parts/registry";
 import { LED_BURN_A } from "../parts/led";
 import type { Interaction, PinState, PinStates } from "../parts/types";
 import { VCC } from "../parts/uno";
@@ -27,6 +29,8 @@ export class Simulation {
   private net;
   private readonly board: string | undefined;
   private vm: VM | null = null;
+  /** Virtual microseconds, used when there is no board to keep time. */
+  private idleClock = 0;
   private readonly regs: Record<string, { mode: 0 | 1 | 2; level: 0 | 1; duty?: number }> = {};
   private readonly act: Record<string, Interaction> = {};
   private readonly burned = new Set<string>();
@@ -46,32 +50,33 @@ export class Simulation {
     this.doc = doc;
     this.net = buildNetlist(doc);
     this.board = doc.parts.find((p) => p.type === "arduino-uno")?.id;
-    if (!this.board) { this.error = { message: "Add an Arduino Uno to the workbench first. The code needs a board to run on.", line: 1 }; this.halted = true; return; }
+    if (!this.board) {
+      if (!doc.parts.some((p) => findDef(p.type)?.category === "Power")) this.fail(new CodeError("Nothing here has power. Add an Arduino Uno to run code, or a battery to power a circuit by itself.", 1));
+      return;
+    }
     try { this.vm = new VM(compile(doc.files[0].content), this.hardware()); } catch (e) { this.fail(e); }
   }
 
-  get timeMs() { return (this.vm?.time ?? 0) / 1000; }
+  private get clock() { return this.vm?.time ?? this.idleClock; }
+  get timeMs() { return this.clock / 1000; }
   takeSerial() { const s = this.out; this.out = ""; return s; }
   sendSerial(text: string) { this.rx.push(...new TextEncoder().encode(text)); }
   interact(part: string, state: Interaction) { this.settle(); this.act[part] = { ...this.act[part], ...state }; this.solutions.clear(); }
   updateDoc(doc: ProjectDoc) { this.settle(); this.doc = doc; this.net = buildNetlist(doc); this.solutions.clear(); this.found.clear(); }
 
   advance(ms: number) {
-    const vm = this.vm;
-    if (!vm || this.halted) return;
-    const end = vm.time + ms * 1000;
-    while (vm.time < end && !this.halted) {
+    if (this.halted) return;
+    const end = this.clock + ms * 1000;
+    while (this.clock < end && !this.halted) {
       const stop = Math.min(end, this.windowStart + WINDOW_US);
-      try { vm.run(stop); } catch (e) { this.fail(e); }
+      try { if (this.vm) this.vm.run(stop); else this.idleClock = stop; } catch (e) { this.fail(e); }
       this.settle();
-      if (vm.time >= this.windowStart + WINDOW_US || vm.time >= end || this.halted) this.closeWindow();
+      if (this.clock >= this.windowStart + WINDOW_US || this.clock >= end || this.halted) this.closeWindow();
     }
   }
 
   snapshot(): Snapshot {
-    const pins: Snapshot["pins"] = {};
-    for (const [k, r] of Object.entries(this.regs)) pins[k] = this.pinState(r, r.level);
-    return { timeMs: this.timeMs, pins, leds: this.leds, findings: [...this.found.values()], halted: this.halted };
+    return { timeMs: this.timeMs, pins: this.pins(), leds: this.leds, findings: [...this.found.values()], halted: this.halted };
   }
 
   private fail(e: unknown) {
@@ -85,19 +90,15 @@ export class Simulation {
     return r.mode === 1 ? { mode: "output", level, ...(r.duty !== undefined && { duty: r.duty }) } : { mode: r.mode === 2 || level ? "input_pullup" : "input", level: 0 };
   }
 
-  private solveWith(high: (pin: string, duty: number) => boolean): Solution {
-    const pins: PinStates = {};
+  private pins(): PinStates { return Object.fromEntries(Object.entries(this.regs).map(([k, r]) => [k, this.pinState(r, r.level)])); }
+  private solveAt(pins: PinStates): Solution {
     let key = "";
-    for (const [name, r] of Object.entries(this.regs)) {
-      const level = r.duty === undefined ? r.level : high(name, r.duty) ? 1 : 0;
-      pins[name] = this.pinState({ mode: r.mode }, level);
-      key += `${name}${r.mode}${level}`;
-    }
+    for (const name in pins) key += `${name}${pins[name].mode}${pins[name].level}`;
     let s = this.solutions.get(key);
     if (!s) {
       const act: Record<string, Interaction> = { ...this.act };
       for (const id of this.burned) act[id] = { ...act[id], burned: true };
-      s = solveDoc(this.doc, { pins: { [this.board!]: pins }, act }, this.net);
+      s = solveDoc(this.doc, { pins: this.board ? { [this.board]: pins } : {}, act }, this.net);
       this.solutions.set(key, s);
     }
     return s;
@@ -105,26 +106,23 @@ export class Simulation {
 
   /** Accounts for the time since the last pin change, using the pin levels that held during it. */
   private settle() {
-    if (!this.vm || !this.board) return;
-    const dt = this.vm.time - this.chargedAt;
+    const dt = this.clock - this.chargedAt;
     if (dt <= 0) return;
-    this.chargedAt = this.vm.time;
-    // PWM pins switch on together, so sorting their duties splits a cycle into a few constant slices.
-    const duties = [...new Set([0, 1, ...Object.values(this.regs).flatMap((r) => (r.duty === undefined ? [] : [r.duty]))])].sort((a, b) => a - b);
-    for (let i = 1; i < duties.length; i++) {
-      const s = this.solveWith((_p, d) => d >= duties[i]);
+    this.chargedAt = this.clock;
+    pwmSlices(this.pins(), (levels, share) => {
+      const s = this.solveAt(levels);
       for (const f of inspect(this.doc, s)) { this.report(f); if (f.rule === "short-circuit") this.halted = true; }
       let blew = false;
       s.elements.forEach((e, k) => {
         if (e.el.kind !== "D") return;
-        this.charge[e.part] = (this.charge[e.part] ?? 0) + Math.max(0, s.amps[k]) * dt * (duties[i] - duties[i - 1]);
+        this.charge[e.part] = (this.charge[e.part] ?? 0) + Math.max(0, s.amps[k]) * dt * share;
         if (s.amps[k] > LED_BURN_A && !this.halted) { this.burned.add(e.part); blew = true; }
       });
       if (blew) this.solutions.clear();
-    }
+    });
   }
   private closeWindow() {
-    const span = this.vm!.time - this.windowStart;
+    const span = this.clock - this.windowStart;
     if (span <= 0) return;
     this.leds = {};
     for (const p of this.doc.parts) {
@@ -135,7 +133,7 @@ export class Simulation {
       this.leds[p.id] = { current, brightness: current < 1e-5 ? 0 : Math.min(1, Math.sqrt(current / 0.015)), burned };
     }
     this.charge = {};
-    this.windowStart = this.vm!.time;
+    this.windowStart = this.clock;
   }
 
   private pinName(n: number): string {
@@ -152,8 +150,9 @@ export class Simulation {
     Object.assign(r, to);
   }
   private now(): Solution {
-    const t = this.vm!.time / 1e6;
-    return this.solveWith((p, duty) => (t * (PWM_HZ[p] ?? 490)) % 1 < duty);
+    const t = this.vm!.time / 1e6, pins = this.pins();
+    for (const p in pins) { const { duty, mode } = pins[p]; if (duty !== undefined) pins[p] = { mode, level: (t * (PWM_HZ[p] ?? 490)) % 1 < duty ? 1 : 0 }; }
+    return this.solveAt(pins);
   }
   private noise() { // mulberry32: repeatable from run to run
     let t = (this.seed = (this.seed + 0x6d2b79f5) | 0);

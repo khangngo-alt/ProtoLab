@@ -1,4 +1,4 @@
-import { CreateProjectSchema, CredentialsSchema, UpdateProjectSchema, boardOf, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
+import { CreateCheckpointSchema, CreateProjectSchema, CredentialsSchema, MAX_CHECKPOINTS, UpdateProjectSchema, boardOf, type Checkpoint, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
 import bcrypt from "bcryptjs";
 import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -73,9 +73,12 @@ export function createApp({ db, jwtSecret, authLimit = 20, hashRounds = 12, secu
     res.locals.userId = user.id;
     next();
   });
-  type Row = { id: string; name: string; board: string | null; revision: number; updatedAt: Date };
-  const summary = (p: Row): ProjectSummary => ({ id: p.id, name: p.name, board: p.board, revision: p.revision, updatedAt: p.updatedAt.toISOString() });
-  const full = (p: Row & { doc: string }): Project => ({ ...summary(p), doc: JSON.parse(p.doc) as ProjectDoc });
+  type Row = { id: string; name: string; board: string | null; revision: number; updatedAt: Date; doc: string };
+  const summary = (p: Row): ProjectSummary => {
+    const { parts, wires } = JSON.parse(p.doc) as ProjectDoc;
+    return { id: p.id, name: p.name, board: p.board, revision: p.revision, updatedAt: p.updatedAt.toISOString(), preview: { parts, wires } };
+  };
+  const full = (p: Row): Project => ({ ...summary(p), doc: JSON.parse(p.doc) as ProjectDoc });
   const mine = async (req: Request<{ id: string }>, res: Response) => {
     const p = await db.project.findFirst({ where: { id: req.params.id, userId: res.locals.userId } });
     if (!p) throw new HttpError(404, "That project doesn't exist.");
@@ -83,7 +86,7 @@ export function createApp({ db, jwtSecret, authLimit = 20, hashRounds = 12, secu
   };
 
   projects.get("/", async (_req, res) => {
-    const rows = await db.project.findMany({ where: { userId: res.locals.userId }, orderBy: { updatedAt: "desc" }, omit: { doc: true } });
+    const rows = await db.project.findMany({ where: { userId: res.locals.userId }, orderBy: { updatedAt: "desc" } });
     res.json(rows.map(summary));
   });
   projects.post("/", async (req, res) => {
@@ -105,6 +108,29 @@ export function createApp({ db, jwtSecret, authLimit = 20, hashRounds = 12, secu
   projects.delete("/:id", async (req, res) => {
     await mine(req, res);
     await db.project.delete({ where: { id: req.params.id } });
+    res.status(204).end();
+  });
+
+  const checkpoint = (c: { id: string; name: string; createdAt: Date }): Checkpoint => ({ id: c.id, name: c.name, createdAt: c.createdAt.toISOString() });
+  projects.get("/:id/checkpoints", async (req, res) => {
+    const { id } = await mine(req, res);
+    res.json((await db.snapshot.findMany({ where: { projectId: id }, orderBy: { createdAt: "desc" }, omit: { doc: true } })).map(checkpoint));
+  });
+  projects.post("/:id/checkpoints", async (req, res) => {
+    const { id } = await mine(req, res);
+    const { name, doc } = CreateCheckpointSchema.parse(req.body);
+    if ((await db.snapshot.count({ where: { projectId: id } })) >= MAX_CHECKPOINTS) throw new HttpError(400, `A project can have ${MAX_CHECKPOINTS} checkpoints. Delete one to save another.`);
+    res.status(201).json(checkpoint(await db.snapshot.create({ data: { projectId: id, name, doc: JSON.stringify(doc) } })));
+  });
+  const saved = async (req: Request<{ id: string; checkpointId: string }>, res: Response) => {
+    const { id } = await mine(req, res);
+    const c = await db.snapshot.findFirst({ where: { id: req.params.checkpointId, projectId: id } });
+    if (!c) throw new HttpError(404, "That checkpoint doesn't exist.");
+    return c;
+  };
+  projects.get("/:id/checkpoints/:checkpointId", async (req, res) => { res.json(JSON.parse((await saved(req, res)).doc)); });
+  projects.delete("/:id/checkpoints/:checkpointId", async (req, res) => {
+    await db.snapshot.delete({ where: { id: (await saved(req, res)).id } });
     res.status(204).end();
   });
   app.use("/api/projects", projects);

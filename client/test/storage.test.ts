@@ -20,6 +20,21 @@ describe("guest storage", () => {
     await s.remove(p.id);
     expect(await s.list()).toEqual([]);
   });
+  test("checkpoints read back exactly, and go when the project does", async () => {
+    const m = memory(), s = new GuestStore(m), p = await s.create("P", blinkDoc());
+    const c = await s.addCheckpoint(p.id, "Works", blinkDoc());
+    await s.update(p.id, { revision: 0, doc: blinkDoc(1000) });
+    expect(await s.listCheckpoints(p.id)).toEqual([c]);
+    expect(await s.getCheckpoint(p.id, c.id)).toEqual(blinkDoc());
+    expect((await s.list())).toHaveLength(1);
+    await s.remove(p.id);
+    expect(m.length).toBe(0);
+  });
+  test("stops at 20 checkpoints", async () => {
+    const s = new GuestStore(memory()), p = await s.create("P", blinkDoc());
+    for (let i = 0; i < 20; i++) await s.addCheckpoint(p.id, `${i}`, blinkDoc());
+    await expect(s.addCheckpoint(p.id, "more", blinkDoc())).rejects.toThrow(/20/);
+  });
   test("refuses a stale save from another tab", async () => {
     const m = memory(), a = new GuestStore(m), b = new GuestStore(m);
     const p = await a.create("P", blinkDoc());

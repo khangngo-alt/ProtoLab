@@ -1,5 +1,5 @@
-import { boardOf } from "@protolab/shared";
-import { CircleAlert, Play, Square } from "lucide-react";
+import { boardOf, type ProjectDoc } from "@protolab/shared";
+import { CircleAlert, Download, FileUp, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -13,6 +13,8 @@ import { Logo, messageOf } from "../lib/Logo";
 import { useSim } from "../runtime/useSim";
 import { TaPanel } from "../ta/TaPanel";
 import { useCoach } from "../ta/useCoach";
+import { download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
+import { Checkpoints } from "./Checkpoints";
 import { Drawer } from "./Drawer";
 import { addPart } from "./edit";
 import { bounds } from "./Scene";
@@ -28,6 +30,7 @@ export default function Workspace() {
   const { doc, name, save, id: openId, open, close, rename, edit, setCode, select, keepMine } = useProject();
   const sim = useSim();
   const [error, setError] = useState("");
+  const [fileError, setFileError] = useState("");
   const [tab, setTab] = useState<"ta" | "serial">("ta");
 
   const load = useMemo(() => async () => { try { open(await store.get(id), store); } catch (e) { setError(messageOf(e)); } }, [id, open, store]);
@@ -90,9 +93,14 @@ export default function Workspace() {
     edit((d) => { const r = addPart(d, type, b.x + 4 + ((loose * 7) % 42), b.y + b.h + 5); made = r.id; return r.doc; });
     select(made);
   };
-  const apply = (m: Move) => {
-    if (m.doc.parts !== doc.parts || m.doc.wires !== doc.wires) edit((d) => ({ ...d, parts: m.doc.parts, wires: m.doc.wires }));
-    setCode(m.doc.files[0].content);
+  const replace = (next: ProjectDoc) => {
+    if (next.parts !== doc.parts || next.wires !== doc.wires) edit((d) => ({ ...d, parts: next.parts, wires: next.wires }));
+    setCode(next.files[0].content);
+  };
+  const apply = (m: Move) => replace(m.doc);
+  const importSketch = async (f: File | null | undefined) => {
+    if (!f) return;
+    try { setCode(await readSketch(f)); setFileError(""); } catch (e) { setFileError(messageOf(e)); }
   };
   const status = { saved: store.kind === "guest" ? "Saved in this browser" : "Saved to your account", unsaved: "Unsaved changes", saving: "Saving…", error: "Couldn't save. Retrying…", conflict: "Not saved" }[save];
 
@@ -106,6 +114,8 @@ export default function Workspace() {
           {running
             ? <button className="btn btn-quiet w-32 justify-center" onClick={sim.stop}><Square className="size-3.5 fill-current" />Stop</button>
             : <button className="btn btn-main w-32 justify-center" onClick={() => { if (tab === "ta" && !now) setTab("serial"); sim.start(doc); }}><Play className="size-3.5 fill-current" />Run</button>}
+          <Checkpoints store={store} id={id} doc={doc} restore={(d) => { sim.stop(); replace(d); }} />
+          <button className="btn btn-bare" title="Download this project as a file" onClick={() => download(fileName(name, "json"), exportProject(name.trim() || "Untitled project", doc))}><Download className="size-4" />Export</button>
           <button className="btn btn-bare" onClick={() => go("/")}>My projects</button>
           <AccountMenu beforeLeave={close} />
         </div>
@@ -125,8 +135,16 @@ export default function Workspace() {
         <Panel defaultSize={420} minSize={300}>
           <Group orientation="vertical">
             <Panel defaultSize="56%" minSize={120}>
-              <div className="flex h-full flex-col bg-[#1b2128]">
-                <div className="flex h-9 shrink-0 items-center border-b border-line px-3 font-mono text-xs text-mute">{doc.files[0].name}</div>
+              <div className="flex h-full flex-col bg-[#1b2128]"
+                onDragOverCapture={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); } }}
+                onDropCapture={(e) => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); e.stopPropagation(); void importSketch(f); } }}>
+                <div className="flex h-9 shrink-0 items-center border-b border-line pr-1 pl-3 font-mono text-xs text-mute">{doc.files[0].name}
+                  <span className="ml-auto flex font-sans">
+                    <button className="btn btn-bare h-7 px-2 text-xs" title="Replace the code with a .ino file. You can also drop one here." onClick={() => void pickFile(".ino,.cpp,.c,.h,.txt,.py").then(importSketch)}><FileUp className="size-3.5" />Import</button>
+                    <button className="btn btn-bare h-7 px-2 text-xs" title="Download the sketch" onClick={() => download(fileName(name, "ino"), doc.files[0].content)}><Download className="size-3.5" />Save .ino</button>
+                  </span>
+                </div>
+                {fileError && <p role="alert" className="flex items-center justify-between bg-danger/15 px-3 py-2 text-sm">{fileError}<button className="btn btn-bare h-6 px-2" onClick={() => setFileError("")}>Dismiss</button></p>}
                 <div className="min-h-0 flex-1"><CodeEditor value={doc.files[0].content} onChange={setCode} error={sim.error} /></div>
                 {sim.error && <p role="alert" data-testid="code-error" className="border-t border-line bg-danger/15 px-3 py-2 text-sm"><span className="font-medium text-danger">Line {sim.error.line}.</span> {sim.error.message}</p>}
               </div>

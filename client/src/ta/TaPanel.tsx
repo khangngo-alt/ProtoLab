@@ -4,18 +4,20 @@ import { useState } from "react";
 import type { Advice, Move, Topic } from "../circuit/coach";
 import type { Finding } from "../circuit/rules";
 import { LED_VF } from "../parts/led";
+import { formatOhms } from "../parts/resistor";
 import type { CoachView } from "./memory";
 
-function OhmsLaw({ doc, led }: { doc: ProjectDoc; led?: string }) {
+function OhmsLaw({ doc, led, volts = 5 }: { doc: ProjectDoc; led?: string; volts?: number }) {
   const color = String(doc.parts.find((p) => p.id === led)?.props.color ?? "red");
-  const vf = LED_VF[color] ?? 1.8, left = 5 - vf;
+  const vf = LED_VF[color] ?? 1.8, left = volts - vf, ohms = Math.round(left / 0.015);
+  const sizes = [220, 330, 470, 1000, 1500, 2200].filter((r) => r >= ohms).slice(0, 2).map(formatOhms).join(" and ");
   return (
     <>
       <p>Ohm's Law says resistance = voltage ÷ current.</p>
       <ol className="mt-1.5 list-decimal space-y-1 pl-5">
-        <li>The pin supplies 5 V. A {color} LED uses about {vf} V of it, so {left.toFixed(1)} V is left for the resistor.</li>
+        <li>The supply gives {volts} V. A {color} LED uses about {vf} V of it, so {left.toFixed(1)} V is left for the resistor.</li>
         <li>Aim for 15 mA (0.015 A), which is bright and safe.</li>
-        <li className="text-ink">{left.toFixed(1)} V ÷ 0.015 A = {Math.round(left / 0.015)} Ω. The nearest common sizes that work are 220 Ω and 330 Ω.</li>
+        <li className="text-ink">{left.toFixed(1)} V ÷ 0.015 A = {ohms} Ω. Round up to a common size: {sizes} both work.</li>
       </ol>
     </>
   );
@@ -29,6 +31,8 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   short: "A wire has almost no resistance. By Ohm's Law, 5 V across nearly nothing is a huge current, limited only by what the supply can push before something gets hot. Something that resists current always has to sit between power and GND.",
   button: "A pushbutton has four legs but only two sides. The legs on each side are always joined. Pressing joins one side to the other, so your two wires need to be on different sides.",
   code: "digitalWrite(13, HIGH) only changes the pin marked 13. The board has no idea what you wired where, so the number in the sketch has to match the hole the wire is in.",
+  supply: "Every pin has a highest voltage it can survive. The 5V pin skips the board's regulator and feeds the chip directly. VIN goes through the regulator first, so it can take 7-12 V.",
+  ground: "Voltage isn't a property of one wire. It's the difference between two points. Joining the GNDs gives both supplies the same zero to measure from.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 
@@ -38,7 +42,7 @@ interface Props {
 }
 export function TaPanel({ view, live, doc, paused, shown, onShow, onApply }: Props) {
   const { now, later, reply } = view;
-  const next = !doc.parts.some((p) => p.type === "arduino-uno") ? "Add an Arduino Uno from the parts list and we'll get going."
+  const next = !doc.parts.some((p) => p.type === "arduino-uno" || p.type === "battery-9v" || p.type === "bench-supply") ? "Add an Arduino Uno from the parts list and we'll get going."
     : !doc.parts.some((p) => p.type === "led" || p.type === "pushbutton") ? "Try adding an LED and a resistor, and push them into the breadboard. Two parts connect when their legs share a row."
     : !doc.wires.length ? "Now for the wires. Click a pin, then click the hole you want it to reach."
     : "I don't see a problem. Press Run and let's see what your code does.";
@@ -87,7 +91,7 @@ function Main({ a, doc, shown, onShow, onApply }: { a: Advice; doc: ProjectDoc; 
         {a.moves.map((m) => <button key={m.label} className="btn btn-quiet" onClick={() => onApply(m)}>{m.label}</button>)}
         <button className="btn btn-bare" aria-expanded={why} onClick={() => setWhy(!why)}>{a.topic === "ohms" ? (why ? "Hide Ohm's Law" : "Show me Ohm's Law") : why ? "Got it" : "Why?"}</button>
       </div>
-      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : WHY[a.topic]}</div>}
+      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} volts={a.volts} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : WHY[a.topic]}</div>}
     </article>
   );
 }
