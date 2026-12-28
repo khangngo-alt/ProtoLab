@@ -1,0 +1,111 @@
+# ProtoLab: build plan
+
+## Context
+
+Beginner engineering students learn hardware by making mistakes, and mistakes cost parts. ProtoLab is a browser lab where they wire boards and components, run real Arduino/Python-style code against the circuit, and get told *why* something is wrong before anything "burns".
+
+The local folder and `github.com/khangngo-alt/ProtoLab` are both empty, so everything here is new.
+
+**Your decisions**
+- **AI tutor:** runs inside the student's browser, with no API key. The rule-based TA always works without it.
+- **Delivery:** a working slice first. I stop there for you to try it, then expand.
+- **Git:** commit locally, push a branch at each milestone.
+
+## What "simulation" means here
+
+- Code runs in an **interpreter for a documented subset** of Arduino C++ and Python, not a chip emulator. Unsupported syntax or libraries give an error with a line number; they are never silently skipped.
+- Circuits are solved for voltage and current with simplified part models. This is good for teaching, not a replacement for SPICE.
+- The Raspberry Pi 4 is its GPIO header plus Python, not Linux.
+
+## Architecture
+
+npm workspaces, with one root `npm run dev` (`concurrently`).
+
+```
+shared/   project-file schema (Zod), API types
+server/   Express 5, Prisma + SQLite, auth, projects, snapshots, lab progress
+client/src/
+  parts/      one file per part: SVG, pins, electrical model, sim behaviour, explanation
+  circuit/    netlist, solver, rule checks       (pure TypeScript, no React)
+  runtime/    C++ and Python front ends, VM, hardware libraries (Web Worker)
+  workbench/  SVG canvas, wires, breadboard, multimeter
+  editor/     Monaco, serial monitor, plotter
+  ta/         TA panel, knowledge base, browser AI
+  labs/  planner/  auth/  dashboard/  storage/
+```
+
+| Area | Choice | Reason |
+|---|---|---|
+| Canvas | Custom SVG on a 0.1-inch grid | Exact pin snapping and per-hole highlighting; React Flow is made for node graphs |
+| Parts | One `PartDefinition` registry | Library, canvas, solver, TA and labs all read the same data |
+| Netlist | Union-find over wires, breadboard strips and part internals | Also drives continuity highlighting |
+| Solver | Nodal analysis, iterated for LEDs; time-stepped for capacitors | Yields real currents, so warnings come from numbers rather than wiring patterns |
+| Code | Own small C++ parser (and one for Python) lowered to one shared instruction form, run by a resumable VM. `@lezer/cpp` was tried and rejected: it parses `a = b ? 1 : 2` as `(a = b) ? 1 : 2` | One engine for both languages; `delay()` and infinite loops cannot freeze the page |
+| Time | Virtual clock with a seeded random source | Repeatable runs and tests |
+| Buses | I2C/SPI at transaction level, only if the pins are truly wired and the address matches | Miswired SDA/SCL fails as it would in life |
+| State | Zustand with undo/redo; simulation state kept separate | Running never dirties a saved project |
+| Storage | `ProjectStore` and `AuthProvider` interfaces: API, guest `localStorage`, Supabase | Guest mode and Supabase need no special cases elsewhere |
+
+**Version constraints found**
+- npm's latest `prisma` is 8.0.1, but `@prisma/client` and the SQLite adapter are at 7.10.1. Pin all three to **7.10.1**, with the URL in `prisma.config.ts`.
+- Confirm the adapter's `better-sqlite3` 12.x installs on your Node 26 first. If it doesn't, stop and tell you before changing the stack.
+- Bundle Monaco and fonts locally; Monaco's React wrapper loads from a CDN by default, which would break offline use.
+
+**Accounts and saving**
+- bcrypt password hashes; JWT in an `httpOnly`, `SameSite` cookie; login rate limiting; ownership checked on every project route. The JWT secret is generated into a git-ignored `.env` on first run.
+- Tables: `User`, `Project`, `Snapshot`, `LabProgress`.
+- Auto-save is debounced and carries a revision number, so a second tab gets a conflict prompt instead of overwriting work.
+- Creating an account offers to import guest projects.
+
+## Virtual Lab TA
+
+1. **Rule checks (always on).** Each finding has a severity, affected pins and wires, measured values, a plain explanation and, where safe, a one-click fix. Covers shorts, LED overcurrent, 5V into 3.3V pins, pin current limits, floating inputs, missing common ground, reversed polarity, and code using a pin that isn't wired. Shorts pause the simulation.
+2. **Explain This (always on).** Written content per part and pin: purpose, why it goes there, uses, pinout, starter code.
+3. **AI tutor (opt-in).** WebLLM (`@mlc-ai/web-llm`) in its own worker.
+   - "Enable AI tutor" shows the exact download size, then progress, cancel and delete-model controls.
+   - Each question is sent with the student's netlist, solved values, current findings, code, lab step and matching knowledge-base entries.
+   - The rule checks are the authority. The AI explains; it cannot edit the circuit or dismiss a warning. Answers are labelled as possibly wrong.
+   - Questions and circuits never leave the computer; only the model files are downloaded.
+   - Without WebGPU or enough memory, the chat box searches the knowledge base instead.
+   - Choose the model by testing candidates on about 30 fixed electronics questions on your M4, not by reputation.
+
+## Milestones
+
+Each ends with passing tests, a check in a real browser, and a pushed branch.
+
+**M1: Working slice, then stop for your review**
+- Scaffold, SQLite, register/login/guest, basic dashboard, auto-save.
+- Resizable three-pane workspace in the dark slate style.
+- Uno, half breadboard, resistor with live colour bands, LED, pushbutton.
+- Wiring with snapping, bend points and colours; continuity highlighting; pin tooltips.
+- Netlist, solver, and the short-circuit, LED-resistor and overcurrent warnings.
+- C++ core: `pinMode`, `digitalWrite`, `digitalRead`, `analogWrite`, `delay`, `millis`, `Serial`. Serial monitor and live pin highlighting.
+- *Done when:* a new user wires and runs Blink, removes the resistor and gets the warning, then reloads and finds everything saved.
+
+**M2: Full dashboard and tools.** Thumbnails, rename/duplicate/delete, templates, `.json`/`.ino`/`.py` import and export, named checkpoints and restore, undo/redo, multimeter, bench supply, 9V battery.
+
+**M3: Remaining Arduino parts.** Nano, full breadboard, potentiometer, slide switch, capacitor, RGB LED, 7-segment, buzzers, servo, DC motor + L298N, LCD (parallel and I2C), OLED, HC-SR04, DHT11/22, LDR, MPU6050, PIR. On-canvas sensor controls, matching libraries, serial plotter, logic analyzer.
+
+**M4: Python and 3.3V boards.** ESP32 (Arduino C++ and MicroPython), Pico, Raspberry Pi 4; `machine`, `RPi.GPIO`, `gpiozero`; voltage-mismatch rules.
+
+**M5: Teaching.** Explain This for every part, the five Guided Labs with steps verified against the actual circuit and code and saved per user, and the Project Planner (goal to parts list, wiring plan and steps). The planner uses written blueprints plus keyword matching, and says so when a goal has no match.
+
+**M6: Browser AI tutor.** As described above.
+
+**M7: Supabase option and polish.** Supabase implementation, SQL migration with row-level security, env switch; accessibility and performance pass; README with the supported code subset. Testing Supabase live needs a project from you; without one I will report it as untested.
+
+## Git
+
+- `git init`, add the remote, and push a small first commit to `main` to confirm your GitHub login works. Then one branch per milestone.
+- The repo is publicly viewable. Before the first commit I'll check which email git would publish, and ask you if it is a personal address.
+- `gh` isn't installed, so I'll give you the GitHub link for opening each pull request.
+- Save this design in the repo as `docs/design.md`.
+
+## Verification
+
+- **Unit (Vitest), written before the code:** breadboard continuity, netlist, solver against hand-calculated circuits (5V, 220Ω, red LED at about 2V gives about 14 mA), every rule with a triggering and a non-triggering circuit, VM timing, C++ integer behaviour, Python semantics.
+- **API:** auth, one user cannot read another's project, revision conflicts, snapshot restore.
+- **Lab fixtures:** each lab's reference solution must run and pass its own steps; each starter must not.
+- **End to end (Playwright, installed Chrome):** the M1 "done when" flow, guest-to-account import, auto-save, and each lab.
+- **AI tutor:** the fixed question set, a run with the network off after download, and the no-WebGPU fallback.
+- **By hand:** `npm install && npm run dev` from a fresh clone, plus screenshots reviewed at each milestone.
