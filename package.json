@@ -1,0 +1,27 @@
+{
+  "name": "protolab",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "npm run setup -w server && concurrently -k -n api,web -c cyan,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "test": "concurrently -g -n client,server \"npm run test -w client\" \"npm run test -w server\"",
+    "typecheck": "concurrently -g -n client,server \"npm run typecheck -w client\" \"npm run typecheck -w server\"",
+    "build": "npm run build -w client",
+    "e2e": "npm run e2e -w client"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "typescript": "^7.1.2"
+  },
+  "overrides": {
+    "dompurify": "^3.5.2"
+  }
+}

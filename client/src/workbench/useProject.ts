@@ -1,0 +1,68 @@
+import type { Project, ProjectDoc } from "@protolab/shared";
+import { create } from "zustand";
+import { AutoSaver, type SaveStatus } from "../storage/autosave";
+import type { ProjectStore } from "../storage/types";
+
+const HISTORY = 100;
+type Saved = { name: string; doc: ProjectDoc };
+interface ProjectState {
+  id: string | null; name: string; doc: ProjectDoc | null; save: SaveStatus; selected: string | null;
+  past: ProjectDoc[]; future: ProjectDoc[];
+  open(p: Project, store: ProjectStore): void;
+  close(): Promise<void>;
+  rename(name: string): void;
+  /** Applies an edit. Pass `step: false` for the in-between moves of a drag. */
+  edit(change: (d: ProjectDoc) => ProjectDoc, step?: boolean): void;
+  /** Marks the state before a drag as one undo step. */
+  checkpoint(): void;
+  setCode(content: string): void;
+  undo(): void; redo(): void;
+  select(id: string | null): void;
+  keepMine(): void;
+}
+let saver: AutoSaver<Saved> | null = null;
+
+export const useProject = create<ProjectState>((set, get) => {
+  const changed = () => { const { name, doc } = get(); if (doc) saver?.change({ name: name.trim() || "Untitled project", doc }); };
+  const travel = (from: "past" | "future", to: "past" | "future") => {
+    const s = get(), doc = s[from].at(-1);
+    if (!doc || !s.doc) return;
+    // Undo covers the workbench; the code editor keeps its own history.
+    set({ doc: { ...doc, files: s.doc.files }, [from]: s[from].slice(0, -1), [to]: [...s[to], s.doc], selected: null } as Partial<ProjectState>);
+    changed();
+  };
+  return {
+    id: null, name: "", doc: null, save: "saved", selected: null, past: [], future: [],
+    open(p, store) {
+      saver?.stop();
+      saver = new AutoSaver<Saved>({
+        revision: p.revision, delayMs: 1500,
+        save: async (v, revision) => (await store.update(p.id, { revision, ...v })).revision,
+        onStatus: (save) => set({ save }),
+      });
+      set({ id: p.id, name: p.name, doc: p.doc, save: "saved", selected: null, past: [], future: [] });
+    },
+    async close() { const s = saver; await s?.flush(); s?.stop(); if (saver === s) saver = null; },
+    rename(name) { set({ name }); changed(); },
+    edit(change, step = true) {
+      const { doc, past } = get();
+      if (!doc) return;
+      const next = change(doc);
+      if (next === doc) return;
+      set({ doc: next, ...(step && { past: [...past, doc].slice(-HISTORY) }), future: [] });
+      changed();
+    },
+    checkpoint() { const { doc, past } = get(); if (doc && past.at(-1) !== doc) set({ past: [...past, doc].slice(-HISTORY) }); },
+    setCode(content) {
+      const { doc } = get();
+      if (!doc || doc.files[0].content === content) return;
+      set({ doc: { ...doc, files: [{ ...doc.files[0], content }, ...doc.files.slice(1)] } });
+      changed();
+    },
+    undo: () => travel("past", "future"),
+    redo: () => travel("future", "past"),
+    select: (selected) => set({ selected }),
+    keepMine: () => saver?.overwrite(),
+  };
+});
+export const hasUnsaved = () => saver?.dirty ?? false;

@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --color-bench: #171c22;
+  --color-panel: #1f262e;
+  --color-raised: #29323c;
+  --color-line: #38434f;
+  --color-ink: #e8edf2;
+  --color-mute: #9dabb9;
+  --color-amber: #f5b83d;
+  --color-live: #3dd68c;
+  --color-danger: #ff6b6b;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { @apply bg-bench font-sans text-ink antialiased; }
+  :focus-visible { outline: 2px solid var(--color-amber); outline-offset: 2px; }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: 0.5; }
+}
+@layer components {
+  .btn { @apply inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap; }
+  .btn-main { @apply bg-amber text-bench hover:bg-[#ffc95c]; }
+  .btn-quiet { @apply bg-raised text-ink hover:bg-line; }
+  .btn-bare { @apply text-mute hover:bg-raised hover:text-ink; }
+  .field { @apply rounded-md border border-line bg-bench px-2.5 text-sm text-ink placeholder:text-mute/70; }
+}
+
+.dot-grid { background-color: var(--color-bench); }
+.wire-live { stroke-dasharray: 5 7; animation: flow 0.7s linear infinite; }
+.fault { animation: fault 0.9s ease-in-out infinite; }
+.smoke { animation: smoke 2.2s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@keyframes fault { 50% { opacity: 0.35; } }
+@keyframes smoke { from { opacity: 0.6; transform: translateY(0) scale(0.6); } to { opacity: 0; transform: translateY(-22px) scale(1.7); } }
+@media (prefers-reduced-motion: reduce) {
+  .wire-live, .fault, .smoke { animation: none; }
+}

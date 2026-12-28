@@ -1,0 +1,122 @@
+import { CreateProjectSchema, CredentialsSchema, UpdateProjectSchema, boardOf, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
+import bcrypt from "bcryptjs";
+import cookieParser from "cookie-parser";
+import express, { type NextFunction, type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
+import jwt from "jsonwebtoken";
+import { z } from "zod";
+import type { Db } from "./db";
+
+const COOKIE = "protolab_session";
+const WEEK_S = 7 * 24 * 3600;
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string, readonly extra: object = {}) { super(message); }
+}
+const isUniqueClash = (e: unknown) => (e as { code?: string })?.code === "P2002";
+
+export interface AppOptions { db: Db; jwtSecret: string; authLimit?: number; hashRounds?: number; secureCookies?: boolean }
+
+export function createApp({ db, jwtSecret, authLimit = 20, hashRounds = 12, secureCookies = false }: AppOptions) {
+  // Compared against when the email is unknown, so both failures take the same time.
+  const DUMMY_HASH = bcrypt.hashSync("no such account", hashRounds);
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "2mb" }));
+  app.use(cookieParser());
+
+  const cookie = { httpOnly: true, sameSite: "lax", secure: secureCookies, path: "/" } as const;
+  const signIn = (res: Response, user: { id: string; email: string }) => {
+    res.cookie(COOKIE, jwt.sign({ sub: user.id }, jwtSecret, { algorithm: "HS256", expiresIn: WEEK_S }), { ...cookie, maxAge: WEEK_S * 1000 });
+    return { user: { id: user.id, email: user.email } };
+  };
+  const sessionUser = async (req: Request) => {
+    try {
+      const { sub } = jwt.verify(req.cookies[COOKIE] ?? "", jwtSecret, { algorithms: ["HS256"] });
+      return typeof sub === "string" ? await db.user.findUnique({ where: { id: sub }, select: { id: true, email: true } }) : null;
+    } catch (e) {
+      if (e instanceof jwt.JsonWebTokenError) return null;
+      throw e;
+    }
+  };
+
+  const auth = express.Router();
+  const slowDown = rateLimit({
+    windowMs: 15 * 60_000, limit: authLimit, standardHeaders: true, legacyHeaders: false,
+    message: { error: "Too many attempts. Wait 15 minutes and try again." },
+  });
+  auth.post("/register", slowDown, async (req, res) => {
+    const { email, password } = CredentialsSchema.parse(req.body);
+    const passwordHash = await bcrypt.hash(password, hashRounds);
+    try {
+      res.status(201).json(signIn(res, await db.user.create({ data: { email, passwordHash } })));
+    } catch (e) {
+      if (isUniqueClash(e)) throw new HttpError(409, "That email already has an account. Log in instead.");
+      throw e;
+    }
+  });
+  auth.post("/login", slowDown, async (req, res) => {
+    const parsed = CredentialsSchema.safeParse(req.body);
+    const user = parsed.success ? await db.user.findUnique({ where: { email: parsed.data.email } }) : null;
+    const ok = await bcrypt.compare(parsed.data?.password ?? "", user?.passwordHash ?? DUMMY_HASH);
+    if (!user || !ok) throw new HttpError(401, "That email and password don't match an account.");
+    res.json(signIn(res, user));
+  });
+  auth.post("/logout", (_req, res) => { res.clearCookie(COOKIE, cookie).status(204).end(); });
+  auth.get("/me", async (req, res) => { res.json({ user: await sessionUser(req) }); });
+  app.use("/api/auth", auth);
+
+  const projects = express.Router();
+  projects.use(async (req, res, next) => {
+    const user = await sessionUser(req);
+    if (!user) throw new HttpError(401, "Log in to continue.");
+    res.locals.userId = user.id;
+    next();
+  });
+  type Row = { id: string; name: string; board: string | null; revision: number; updatedAt: Date };
+  const summary = (p: Row): ProjectSummary => ({ id: p.id, name: p.name, board: p.board, revision: p.revision, updatedAt: p.updatedAt.toISOString() });
+  const full = (p: Row & { doc: string }): Project => ({ ...summary(p), doc: JSON.parse(p.doc) as ProjectDoc });
+  const mine = async (req: Request<{ id: string }>, res: Response) => {
+    const p = await db.project.findFirst({ where: { id: req.params.id, userId: res.locals.userId } });
+    if (!p) throw new HttpError(404, "That project doesn't exist.");
+    return p;
+  };
+
+  projects.get("/", async (_req, res) => {
+    const rows = await db.project.findMany({ where: { userId: res.locals.userId }, orderBy: { updatedAt: "desc" }, omit: { doc: true } });
+    res.json(rows.map(summary));
+  });
+  projects.post("/", async (req, res) => {
+    const { name, doc } = CreateProjectSchema.parse(req.body);
+    res.status(201).json(full(await db.project.create({ data: { userId: res.locals.userId, name, board: boardOf(doc), doc: JSON.stringify(doc) } })));
+  });
+  projects.get("/:id", async (req, res) => { res.json(full(await mine(req, res))); });
+  projects.put("/:id", async (req, res) => {
+    const { revision, name, doc } = UpdateProjectSchema.parse(req.body);
+    // The revision is part of the WHERE clause, so two tabs saving at once can't both win.
+    const { count } = await db.project.updateMany({
+      where: { id: req.params.id, userId: res.locals.userId, revision },
+      data: { revision: { increment: 1 }, ...(name !== undefined && { name }), ...(doc && { doc: JSON.stringify(doc), board: boardOf(doc) }) },
+    });
+    const now = await mine(req, res);
+    if (!count) throw new HttpError(409, "This project was changed in another tab.", { revision: now.revision });
+    res.json(summary(now));
+  });
+  projects.delete("/:id", async (req, res) => {
+    await mine(req, res);
+    await db.project.delete({ where: { id: req.params.id } });
+    res.status(204).end();
+  });
+  app.use("/api/projects", projects);
+
+  app.use("/api", () => { throw new HttpError(404, "Not found"); });
+  app.use((e: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (e instanceof HttpError) { res.status(e.status).json({ error: e.message, ...e.extra }); return; }
+    if (e instanceof z.ZodError) { res.status(400).json({ error: e.issues[0]?.message ?? "Invalid request" }); return; }
+    const status = (e as { status?: number }).status;
+    if (status && status >= 400 && status < 500) { res.status(status).json({ error: status === 413 ? "This project is too large to save." : "Invalid request" }); return; }
+    console.error(e);
+    res.status(500).json({ error: "Something went wrong on the server." });
+  });
+  return app;
+}

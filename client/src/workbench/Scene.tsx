@@ -1,0 +1,171 @@
+import type { Part, ProjectDoc } from "@protolab/shared";
+import { memo } from "react";
+import { placePin, type Netlist } from "../circuit/netlist";
+import { RAILS, ROWS, breadboardHalf } from "../parts/breadboard";
+import { defOf } from "../parts/registry";
+import { resistorBands } from "../parts/resistor";
+import { uno } from "../parts/uno";
+import type { LedState, Snapshot } from "../runtime/simulation";
+import { stacked, wirePath } from "./edit";
+
+/** Drawing units per breadboard hole. */
+export const U = 10;
+
+const Uno = memo(function Uno({ on, l }: { on: boolean; l: number }) {
+  const label = (name: string) => name.replace(/^D/, "").replace(/^GND\d$/, "GND").replace("RESET", "RST").replace("IOREF", "IO");
+  return (
+    <g>
+      <path d="M6 0H254L262 8V26L270 34V176L262 184V210H6A6 6 0 0 1 0 204V6A6 6 0 0 1 6 0Z" fill="#0d7680" stroke="#0a5b63" strokeWidth="1.5" />
+      <rect x="-24" y="34" width="62" height="46" rx="2" fill="#b9c2ca" stroke="#8d98a3" />
+      <rect x="-24" y="42" width="54" height="30" fill="#a4aeb8" />
+      <rect x="-7" y="150" width="54" height="36" rx="2" fill="#20262c" />
+      <rect x="90" y="4" width="98" height="12" rx="1.5" fill="#15191d" /><rect x="176" y="4" width="79" height="12" rx="1.5" fill="#15191d" />
+      <rect x="114" y="194" width="72" height="12" rx="1.5" fill="#15191d" /><rect x="194" y="194" width="62" height="12" rx="1.5" fill="#15191d" />
+      <rect x="116" y="134" width="138" height="32" rx="2" fill="#1b2025" /><circle cx="124" cy="150" r="3" fill="#0f1316" />
+      <text x="185" y="153" fontSize="8" fill="#7d8a96" textAnchor="middle" fontFamily="var(--font-mono)">ATMEGA328P</text>
+      <text x="160" y="92" fontSize="23" fontWeight="600" fill="#e8f6f7" textAnchor="middle">UNO</text>
+      <text x="160" y="106" fontSize="8" fill="#bfe3e6" textAnchor="middle">R3</text>
+      <circle cx="16" cy="16" r="6" fill="#c6ced6" /><circle cx="16" cy="16" r="3" fill="#8a2f2f" />
+      <rect x="72" y="58" width="9" height="5" rx="1" fill={l > 0.02 ? "#ffd25c" : "#c9d3d6"} />
+      {l > 0.02 && <circle cx="76.5" cy="60.5" r="11" fill="#ffd25c" opacity={0.4 * l} />}
+      <text x="68" y="64" fontSize="7" fill="#e8f6f7" textAnchor="end">L</text>
+      <rect x="226" y="58" width="9" height="5" rx="1" fill={on ? "#5cf0a4" : "#c9d3d6"} />
+      {on && <circle cx="230.5" cy="60.5" r="9" fill="#5cf0a4" opacity=".35" />}
+      <text x="222" y="64" fontSize="7" fill="#e8f6f7" textAnchor="end">ON</text>
+      {uno.pins.map((p) => {
+        const top = p.y < 5, x = p.x * U, y = p.y * U;
+        return (
+          <g key={p.name}>
+            <rect x={x - 2.6} y={y - 2.6} width="5.2" height="5.2" fill="#050607" stroke="#4a545e" strokeWidth=".7" />
+            <text x={x} y={top ? 20 : 190} fontSize="6.6" fill="#e8f6f7" fontFamily="var(--font-mono)" transform={`rotate(-90 ${x} ${top ? 20 : 190})`} dy="2.3" textAnchor={top ? "end" : "start"}>{label(p.name)}</text>
+          </g>
+        );
+      })}
+    </g>
+  );
+});
+
+const Breadboard = memo(function Breadboard() {
+  return (
+    <g>
+      <rect width="330" height="210" rx="5" fill="#e4e2dc" stroke="#b9b6ae" />
+      <rect x="0" y="100" width="330" height="10" fill="#cfccc4" />
+      {RAILS.map((r) => (
+        <g key={r.id}>
+          <path d={`M20 ${(r.y + (r.y < 10 ? (r.sign === "-" ? -0.55 : 0.55) : r.sign === "-" ? -0.55 : 0.55)) * U}H312`} stroke={r.sign === "+" ? "#d8434a" : "#2f6fc4"} strokeWidth="1" />
+          {[11, 320].map((x) => <text key={x} x={x} y={r.y * U + 3.5} fontSize="11" fontWeight="600" textAnchor="middle" fill={r.sign === "+" ? "#c2353c" : "#245ba6"}>{r.sign === "+" ? "+" : "−"}</text>)}
+        </g>
+      ))}
+      {Object.entries(ROWS).map(([row, y]) => [10, 322].map((x) => <text key={row + x} x={x} y={y * U + 2.4} fontSize="7" textAnchor="middle" fill="#77736a" fontFamily="var(--font-mono)">{row}</text>))}
+      {Array.from({ length: 30 }, (_, i) => i + 1).filter((c) => c === 1 || c % 5 === 0).map((c) =>
+        [42, 172].map((y) => <text key={`${c}-${y}`} x={(1 + c) * U} y={y} fontSize="6.5" textAnchor="middle" fill="#77736a" fontFamily="var(--font-mono)">{c}</text>))}
+      {breadboardHalf.pins.map((p) => <rect key={p.name} x={p.x * U - 2.3} y={p.y * U - 2.3} width="4.6" height="4.6" rx=".8" fill="#3a3a38" />)}
+    </g>
+  );
+});
+
+const BANDS: Record<string, string> = { black: "#1d1d1d", brown: "#7a4320", red: "#d0312d", orange: "#ec7a1c", yellow: "#f2cf1d", green: "#2f9e4f", blue: "#2a62c9", violet: "#8746b8", grey: "#8b8f94", white: "#f5f5f5", gold: "#b98a2f", silver: "#b7bcc1" };
+const Resistor = ({ ohms }: { ohms: number }) => (
+  <g>
+    <path d="M0 0H40" stroke="#aab3bb" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M8 -3.6C8 -5.4 13 -5.2 14 -4H26C27 -5.2 32 -5.4 32 -3.6V3.6C32 5.4 27 5.2 26 4H14C13 5.2 8 5.4 8 3.6Z" fill="#dcc39a" stroke="#ad956b" strokeWidth=".6" />
+    {resistorBands(ohms).map((b, i) => <rect key={i} x={[11, 15.6, 19.8, 27][i]} y={i === 0 || i === 3 ? -4.6 : -4} width="2.3" height={i === 0 || i === 3 ? 9.2 : 8} fill={BANDS[b]} />)}
+  </g>
+);
+
+const LENS: Record<string, [string, string]> = { red: ["#a92f33", "#ff5a4f"], yellow: ["#a98a22", "#ffe14a"], green: ["#2c8048", "#52f58c"], blue: ["#2c55a8", "#5c9dff"] };
+function Led({ color, state }: { color: string; state?: LedState }) {
+  const [off, lit] = LENS[color] ?? LENS.red;
+  const b = state?.brightness ?? 0;
+  return (
+    <g data-brightness={b.toFixed(2)} data-burned={state?.burned || undefined}>
+      <path d="M0 0V-7L2 -10M10 0V-10" stroke="#aab3bb" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+      {b > 0 && <circle cx="5" cy="-17" r="30" fill={`url(#glow-${color})`} opacity={b} />}
+      <path d="M-5 -17A10 10 0 0 1 13.5 -22.3V-11.7A10 10 0 0 1 -5 -17Z" fill={state?.burned ? "#2b2523" : off} stroke="#0007" strokeWidth=".6" />
+      {!state?.burned && <path d="M-5 -17A10 10 0 0 1 13.5 -22.3V-11.7A10 10 0 0 1 -5 -17Z" fill={lit} opacity={b} />}
+      <path d="M-1 -20A7 7 0 0 1 4 -24" stroke="#fff" strokeOpacity=".55" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+      {state?.burned && [0, 0.7, 1.4].map((d) => <circle key={d} className="smoke" style={{ animationDelay: `${d}s` }} cx={5 + d * 3} cy="-26" r="6" fill="#c8ced4" opacity=".5" />)}
+    </g>
+  );
+}
+const Button = ({ pressed }: { pressed: boolean }) => (
+  <g>
+    <rect x="-3" y="-2" width="26" height="34" rx="2.5" fill="#333b43" stroke="#1a1f24" />
+    {[[0, 0], [20, 0], [0, 30], [20, 30]].map(([x, y]) => <circle key={`${x}${y}`} cx={x} cy={y} r="2" fill="#c3cbd2" />)}
+    <circle cx="10" cy="15" r="8.5" fill={pressed ? "#a8323a" : "#d64550"} stroke="#0005" />
+    {!pressed && <path d="M4.5 12A6 6 0 0 1 10 8.5" stroke="#fff" strokeOpacity=".5" strokeWidth="1.5" fill="none" strokeLinecap="round" />}
+  </g>
+);
+
+export function PartArt({ part, snap, running, pressed }: { part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean }) {
+  switch (part.type) {
+    case "arduino-uno": { const d13 = snap?.pins.D13; return <Uno on={!!running} l={d13?.mode === "output" ? (d13.duty ?? d13.level) : 0} />; }
+    case "breadboard-half": return <Breadboard />;
+    case "resistor": return <Resistor ohms={Number(part.props.ohms) || 220} />;
+    case "led": return <Led color={String(part.props.color)} state={snap?.leds[part.id]} />;
+    case "pushbutton": return <Button pressed={!!pressed} />;
+    default: return null;
+  }
+}
+
+export interface Marks { parts: Set<string>; wires: Set<string> }
+interface Props {
+  doc: ProjectDoc; net: Netlist; snap?: Snapshot | null; running?: boolean; pressed?: string | null;
+  selected?: string | null; fault?: Marks;
+}
+/** Everything on the bench. Pure drawing: input handling lives in Workbench. */
+export function Scene({ doc, net, snap, running, pressed, selected, fault }: Props) {
+  const liveNets = new Set<number>();
+  const board = doc.parts.find((p) => p.type === "arduino-uno");
+  if (running && snap && board) for (const [name, s] of Object.entries(snap.pins)) if (s.mode === "output" && s.level) liveNets.add(net.netOf(board.id, name));
+  return (
+    <>
+      <defs>
+        {Object.entries(LENS).map(([c, [, lit]]) => (
+          <radialGradient key={c} id={`glow-${c}`}><stop offset="0" stopColor={lit} stopOpacity=".85" /><stop offset=".35" stopColor={lit} stopOpacity=".4" /><stop offset="1" stopColor={lit} stopOpacity="0" /></radialGradient>
+        ))}
+      </defs>
+      {stacked(doc).map((p) => {
+        const b = defOf(p.type).box;
+        const ring = fault?.parts.has(p.id) ? "#ff6b6b" : selected === p.id ? "#f5b83d" : null;
+        return (
+          <g key={p.id} data-part={p.id} data-type={p.type} transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}>
+            <PartArt part={p} snap={snap} running={running} pressed={pressed === p.id} />
+            {ring && <rect className={fault?.parts.has(p.id) ? "fault" : ""} x={b.x * U - 3} y={b.y * U - 3} width={b.w * U + 6} height={b.h * U + 6} rx="5" fill="none" stroke={ring} strokeWidth="1.8" />}
+          </g>
+        );
+      })}
+      {doc.wires.map((w) => {
+        const a = net.pin(w.from.part, w.from.pin), z = net.pin(w.to.part, w.to.pin);
+        if (!a || !z) return null;
+        const d = wirePath([a, ...w.bends, z].map((p) => ({ x: p.x * U, y: p.y * U })));
+        const bad = fault?.wires.has(w.id), live = liveNets.has(a.net);
+        return (
+          <g key={w.id} data-wire={w.id} data-live={live || undefined} fill="none" strokeLinecap="round">
+            <path d={d} stroke="transparent" strokeWidth="10" />
+            <path d={d} stroke={bad ? "#ff3b3b" : selected === w.id ? "#f5b83d" : w.color === "#24282d" ? "#75828f" : "#0b0e11"} strokeWidth={bad || selected === w.id ? 6.4 : 4.6} className={bad ? "fault" : ""} />
+            <path d={d} stroke={bad ? "#ff6b6b" : w.color} strokeWidth="3.2" />
+            {live && <path d={d} stroke="#fff" strokeOpacity=".8" strokeWidth="1.3" className="wire-live" />}
+            {[a, z].map((p, i) => <circle key={i} cx={p.x * U} cy={p.y * U} r="2.5" fill={w.color} stroke="#0b0e11" strokeWidth=".8" />)}
+          </g>
+        );
+      })}
+      {running && snap && board && Object.entries(snap.pins).map(([name, s]) => {
+        const pin = net.pin(board.id, name);
+        return pin && s.mode === "output" && s.level ? <circle key={name} data-live-pin={name} cx={pin.x * U} cy={pin.y * U} r="5" fill="none" stroke="#3dd68c" strokeWidth="2" /> : null;
+      })}
+    </>
+  );
+}
+
+export function bounds(doc: ProjectDoc) {
+  if (!doc.parts.length) return { x: 0, y: 0, w: 60, h: 30 };
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x: number, y: number) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+  for (const p of doc.parts) {
+    const b = defOf(p.type).box;
+    for (const [x, y] of [[b.x, b.y], [b.x + b.w, b.y + b.h]]) { const q = placePin(p, { x, y, name: "", about: "" }); grow(q.x, q.y); }
+  }
+  for (const w of doc.wires) for (const b of w.bends) grow(b.x, b.y);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
