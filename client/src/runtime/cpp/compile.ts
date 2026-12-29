@@ -1,5 +1,6 @@
 import { CodeError } from "../errors";
 import { CONSTANTS, NATIVES, SERIAL, STRING_METHODS, type Native } from "../natives";
+import { isLibraryType, LIBRARIES, libraryOf } from "../libraries";
 import { arith, sizeOf, wrap } from "../ops";
 import type { Compiled, CompiledFn, Instr } from "../vm";
 import { parse, type Decl, type Expr, type Fn, type Init, type Scalar, type Stmt, type Type } from "./parser";
@@ -13,7 +14,7 @@ const isNum = (t: Type): t is Num => typeof t === "string" && t in RANK;
 const isText = (t: Type): t is "String" | "cstr" => t === "String" || t === "cstr";
 const promote = (t: Scalar): Scalar => (RANK[t] === 0 ? "i16" : t);
 const common = (a: Scalar, b: Scalar): Scalar => { const [x, y] = [promote(a), promote(b)]; return RANK[x]! >= RANK[y]! ? x : y; };
-const SHOWN: Record<Scalar, string> = { void: "void", bool: "bool", char: "char", i8: "int8_t", u8: "byte", i16: "int", u16: "unsigned int", i32: "long", u32: "unsigned long", float: "float", String: "String", cstr: "text" };
+const SHOWN: Record<Scalar, string> = { void: "void", bool: "bool", char: "char", i8: "int8_t", u8: "byte", i16: "int", u16: "unsigned int", i32: "long", u32: "unsigned long", float: "float", String: "String", cstr: "text", Servo: "a Servo", DHT: "a DHT sensor" };
 const typeName = (t: Type): string => (typeof t === "object" ? `an array of ${typeName(t.of)}` : SHOWN[t]);
 
 function distance(a: string, b: string): number {
@@ -263,13 +264,15 @@ export function compile(src: string): Compiled {
 
     /** Remembers which pin a call uses, so the Lab TA can compare the code with the wiring. */
     notePin(name: string, args: Expr[]) {
-      if (!["pinMode", "digitalWrite", "analogWrite", "digitalRead", "analogRead", "tone"].includes(name) || !args[0]) return;
+      if (!["pinMode", "digitalWrite", "analogWrite", "digitalRead", "analogRead", "tone", "pulseIn"].includes(name) || !args[0]) return;
       const mode = name === "pinMode" && args[1] ? this.constant(args[1]) : undefined;
-      const sym = args[0].k === "id" ? this.find(args[0].name) : undefined;
-      const fixed = this.constant(args[0]);
-      uses.push({ out: name.endsWith("Write") || name === "tone" || mode === 1, value: () => {
+      this.usesPin(args[0], name.endsWith("Write") || name === "tone" || mode === 1, name === "analogRead");
+    }
+    usesPin(pin: Expr, out: boolean, analog = false) {
+      const sym = pin.k === "id" ? this.find(pin.name) : undefined, fixed = this.constant(pin);
+      uses.push({ out, value: () => {
         const v = fixed ?? (sym && !sym.changed ? sym.start : undefined);
-        return v !== undefined && name === "analogRead" && v < 8 ? v + 14 : v;
+        return v !== undefined && analog && v < 8 ? v + 14 : v;
       } });
     }
     native(name: string, n: Native, args: Expr[], line: number): Type {
@@ -338,7 +341,19 @@ export function compile(src: string): Compiled {
         if (Object.hasOwn(SERIAL, name)) return this.native(`Serial.${name}`, SERIAL[name], args, line);
         throw new CodeError(`Serial.${name}() isn't available in ProtoLab yet`, line);
       }
-      const t = this.expr(obj);
+      const t = this.expr(obj), lib = libraryOf(t);
+      if (lib) {
+        if (!Object.hasOwn(lib.methods, name)) {
+          const near = Object.keys(lib.methods).find((m) => m.toLowerCase() === name.toLowerCase());
+          throw new CodeError(near ? `Did you mean .${near}()? C++ cares about capital letters.` : `.${name}() isn't something ProtoLab's ${lib.type} can do. It has ${Object.keys(lib.methods).join(", ")}.`, line);
+        }
+        const m = lib.methods[name];
+        this.args(name, m, args, line);
+        if (lib.pin.in === name && args[0]) this.usesPin(args[0], lib.pin.out);
+        this.emit(line, { op: "native", fn: m, argc: args.length + 1 });
+        if (isNum(m.ret)) this.emit(line, { op: "conv", t: m.ret });
+        return m.ret;
+      }
       if (t !== "String") throw new CodeError(`.${name}() doesn't work on ${typeName(t)}`, line);
       if (!Object.hasOwn(STRING_METHODS, name)) throw new CodeError(`String.${name}() isn't available in ProtoLab yet`, line);
       const m = STRING_METHODS[name];
@@ -352,6 +367,17 @@ export function compile(src: string): Compiled {
     declare(d: Decl) {
       const scope = this.atGlobal ? globals : this.scopes[this.scopes.length - 1];
       if (scope.has(d.name) || (this.atGlobal && fnIndex.has(d.name))) throw new CodeError(`${d.name} is declared twice`, d.line);
+      if (isLibraryType(d.base)) {
+        const lib = libraryOf(d.base)!;
+        if (!this.atGlobal) throw new CodeError(`Create the ${d.base} above setup(), so it lasts for the whole sketch: ${lib.example}`, d.line);
+        this.args(d.name, lib.create, d.args!, d.line);
+        if (lib.pin.in === "create" && d.args![0]) this.usesPin(d.args![0], lib.pin.out);
+        this.emit(d.line, { op: "native", fn: lib.create, argc: d.args!.length });
+        const slot = newGlobal();
+        this.emit(d.line, { op: "store", global: true, slot });
+        scope.set(d.name, { global: true, slot, type: d.base, isConst: true });
+        return;
+      }
       let type: Type = d.base;
       if (d.dims.length) {
         const lens = d.dims.map((e, i) => {
@@ -507,6 +533,13 @@ export function compile(src: string): Compiled {
   const strip = (t: Type): unknown => (typeof t === "object" ? [strip(t.of)] : t);
 
   const main = new FnCompiler("void", true);
+  const fixedValue = (name: string, v: number, line: number) => {
+    const slot = newGlobal();
+    main.emit(line, { op: "const", v });
+    main.emit(line, { op: "store", global: true, slot });
+    globals.set(name, { global: true, slot, type: "i16", isConst: true, value: v });
+  };
+  for (const h of new Set(prog.headers)) for (const [name, v] of Object.entries(LIBRARIES[h]?.constants ?? {})) fixedValue(name, v, 1);
   let nextEnum = 0;
   for (const o of prog.order) {
     if ("decl" in o) { main.declare(o.decl); continue; }
@@ -514,10 +547,7 @@ export function compile(src: string): Compiled {
     const v = e.v ? main.constant(e.v) : o.enumIndex > 0 ? nextEnum : 0;
     if (v === undefined) throw new CodeError("An enum value must be a fixed number", e.line);
     if (globals.has(e.name)) throw new CodeError(`${e.name} is declared twice`, e.line);
-    const slot = newGlobal();
-    main.emit(e.line, { op: "const", v });
-    main.emit(e.line, { op: "store", global: true, slot });
-    globals.set(e.name, { global: true, slot, type: "i16", isConst: true, value: v });
+    fixedValue(e.name, v, e.line);
     nextEnum = v + 1;
   }
 

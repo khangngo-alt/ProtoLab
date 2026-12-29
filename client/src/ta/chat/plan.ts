@@ -16,7 +16,7 @@ export interface Task {
   act: Action;
   otherwise?: Action;
 }
-export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit";
+export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion";
 /** One whole job for a knob, sensor, buzzer, RGB LED or display. `button` may be a pushbutton or a slide switch. */
 export type Gadget =
   | { do: "dim"; lamps: string[]; dial: string; kind: "knob" | "ldr" }
@@ -27,8 +27,22 @@ export type Gadget =
   | { do: "color"; rgb: string; name: string; mix: [number, number, number] }
   | { do: "count"; digit: string; from: number; to: number; ms: number }
   | { do: "digit"; digit: string; n: number };
+/** One whole job for a servo, a motor, or a distance, temperature or motion sensor. */
+export type Motion =
+  /** `ms` is the time from one end to the other. */
+  | { do: "sweep"; servo: string; from: number; to: number; ms: number }
+  | { do: "angle"; servo: string; angle: number }
+  | { do: "steer"; servo: string; dial: string; kind: "knob" | "ldr" }
+  | { do: "measure"; sonar: string; every: number }
+  | { do: "weather"; climate: string; what: "temperature" | "humidity" | "both"; every: number }
+  /** Percent of full speed. Below zero is backwards. */
+  | { do: "spin"; motor: string; speed: number }
+  | { do: "throttle"; motor: string; dial: string; kind: "knob" | "ldr" }
+  /** Switches things on when a sensor notices something, or off if `off` is set. */
+  | { do: "react"; sensor: string; on: "near" | "hot" | "cold" | "moved" | "pressed"; limit: number; off: boolean; lamps: string[]; buzzer?: string; motor?: string };
+export type Job = Gadget | Motion;
 /** Either ordinary LED and button tasks, or one gadget job. */
-export interface Plan { tasks: Task[]; gadget?: Gadget }
+export interface Plan { tasks: Task[]; gadget?: Job }
 
 export const lampsOf = (a?: Action): string[] => !a ? [] : a.do === "chase" ? [...new Set(a.steps.flatMap((s) => s.lamps))] : "lamps" in a ? a.lamps : [];
 export const runsOnce = (a: Action) => a.do === "blink" && a.times !== undefined && a.rest === undefined;

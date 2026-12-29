@@ -17,6 +17,18 @@ export interface Hardware {
   serialRead(): number;
   random(): number;
   seed(n: number): void;
+  /** Waits for the pin to reach `level`, then times how long it stays there. 0 if `timeout` microseconds pass first. */
+  pulseIn(pin: number, level: number, timeout: number): void;
+  servoNew(): number;
+  servoAttach(servo: number, pin: number, min: number, max: number): number;
+  servoWrite(servo: number, value: number): void;
+  servoPulse(servo: number, us: number): void;
+  servoRead(servo: number): number;
+  servoAttached(servo: number): number;
+  servoDetach(servo: number): void;
+  dhtNew(pin: number, type: number): number;
+  dhtBegin(dht: number): void;
+  dhtRead(dht: number, what: "temp" | "humid"): number;
   now(): number;
   sleep(us: number): void;
 }
@@ -40,6 +52,8 @@ export const NATIVES: Record<string, Native> = {
   analogWrite: { args: ["u8", "i16"], ret: "void", us: 6, run: (h, [p, v]) => h.analogWrite(n(p), n(v)) },
   tone: { args: ["u8", "u16", "u32"], optional: 1, ret: "void", us: 10, run: (h, [p, f, ms]) => h.tone(n(p), n(f), ms === undefined ? 0 : n(ms)) },
   noTone: { args: ["u8"], ret: "void", us: 5, run: (h, [p]) => h.noTone(n(p)) },
+  pulseIn: { args: ["u8", "u8", "u32"], optional: 1, ret: "u32", us: 5, run: (h, [p, v, t]) => h.pulseIn(n(p), n(v), t === undefined ? 1_000_000 : n(t)) },
+  isnan: { args: ["float"], ret: "bool", us: 2, run: (_h, [x]) => (Number.isNaN(n(x)) ? 1 : 0) },
   delay: { args: ["u32"], ret: "void", run: (h, [ms]) => h.sleep(n(ms) * 1000) },
   delayMicroseconds: { args: ["u16"], ret: "void", run: (h, [us]) => h.sleep(n(us)) },
   millis: { args: [], ret: "u32", run: (h) => Math.floor(h.now() / 1000) >>> 0 },

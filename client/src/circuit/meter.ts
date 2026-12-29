@@ -2,7 +2,7 @@ import type { PinRef, ProjectDoc } from "@protolab/shared";
 import type { PinState, PinStates } from "../parts/types";
 import { buildNetlist, type Netlist } from "./netlist";
 import { solveDoc, type CircuitState } from "./solveDoc";
-import { solve } from "./solver";
+import { solve, type NetElement } from "./solver";
 
 export interface Reading { value: number; note?: string }
 
@@ -33,7 +33,7 @@ export function measure(doc: ProjectDoc, mode: "volts" | "ohms", red: PinRef, bl
     return { value };
   }
   if (a === b) return { value: 0, note: "Directly connected." };
-  const passive = solveDoc(doc, { act: state.act }, net).elements.filter((e) => e.el.kind === "R" && !e.el.leak);
+  const passive = solveDoc(doc, { act: state.act }, net).elements.flatMap((e): NetElement[] => (e.el.kind === "M" ? [{ ...e, el: { kind: "R", a: e.el.a, b: e.el.b, ohms: e.el.ohms } }] : e.el.kind === "R" && !e.el.leak ? [e] : []));
   const seen = new Set([a]);
   for (const n of seen) for (const e of passive) { if (e.i === n) seen.add(e.j); else if (e.j === n) seen.add(e.i); }
   if (!seen.has(b)) return { value: Infinity, note: "No path between these points." };

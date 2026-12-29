@@ -5,14 +5,14 @@ import { formatOhms } from "../parts/resistor";
 import { codePins } from "./codePins";
 import { addWire, colorName, editWire, hitTest, removeItems, setProp } from "../workbench/edit";
 import { bridgeResistor, insertResistor, protectLegs } from "./fixes";
-import { analogOn, isJoined } from "./partChecks";
+import { analogOn, isJoined, pinOn } from "./partChecks";
 import { ioName, ioNumber, LIT_A, pinsFeeling } from "./hardware";
 import { buildNetlist, type Netlist, type PlacedPin } from "./netlist";
 import { checkCircuit, pinLabel, sourceName, tryPins, type Finding, type Trial } from "./rules";
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
-export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer";
+export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver";
 export interface Advice {
   /** Changes when the advice does. */
   id: string;
@@ -41,9 +41,9 @@ interface Candidate { doc: ProjectDoc; cost: number; change: Change }
 
 const REACH = 4;
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
-const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck"]);
+const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board"]);
 /** Unfinished rather than wrong. */
-const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open"]);
+const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered"]);
 const isDanger = (f: Finding) => !MILD.has(f.rule) && !UNFINISHED.has(f.rule);
 
 interface State {
@@ -394,6 +394,15 @@ function forFinding(s: State, f: Finding): Advice {
       const board = boardPart(s.doc)!, src = s.doc.parts.find((p) => p.id === part)!;
       const joined = addWire(s.doc, { part, pin: "-" }, { part: board.id, pin: "GND1" }, []), source = sourceName(src.type, "+");
       return { ...base, topic: "ground", title: `${upperFirst(source)} and the board don't share a GND`, message: `Until their GNDs are joined, the board has nothing to compare ${source}'s voltage with, so signals between them mean nothing. Run a wire from the - terminal to any GND pin.`, moves: gone(evaluate(joined)) ? [{ label: "Add it for me", doc: joined }] : [] };
+    }
+    case "supply-overload": case "motor-on-pin": case "motor-on-board": return { ...base, topic: "motor" };
+    case "part-unpowered": case "part-undervolt": case "part-overvolt": case "part-backwards": return { ...base, topic: "power" };
+    case "ground-apart": return { ...base, topic: "ground", praise: "Giving it its own supply is a good idea.", moves: cure("Add it for me", addWire(s.doc, { part, pin: "GND" }, { part: boardPart(s.doc)!.id, pin: "GND1" }, [])) };
+    case "jumper-on": return { ...base, topic: "driver", moves: cure("Take the jumper off", setProp(s.doc, part, f.title.includes("ENA") ? "ena" : "enb", "off")) };
+    case "echo-swapped": {
+      const board = boardPart(s.doc)!.id, trig = pinOn(s.doc, s.net, part, "TRIG"), echo = pinOn(s.doc, s.net, part, "ECHO");
+      const other = (r: PinRef): PinRef => (r.part !== board ? r : r.pin === trig ? { ...r, pin: echo! } : r.pin === echo ? { ...r, pin: trig! } : r);
+      return { ...base, topic: "sonar", moves: cure("Swap them for me", { ...s.doc, wires: s.doc.wires.map((w) => ({ ...w, from: other(w.from), to: other(w.to) })) }) };
     }
     default: return base;
   }

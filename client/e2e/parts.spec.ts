@@ -44,7 +44,7 @@ test("turning the knob dims the LED, draws on the plotter, and is still there af
 test("the night light reacts to the slider on the bench", async ({ page }) => {
   await template(page, "Night light");
   await run(page);
-  await expect(page.locator("[data-light]")).toBeVisible();
+  await expect(page.locator("[data-control]")).toBeVisible();
   await page.waitForTimeout(300);
   expect(await brightness(page)).toBe(0);
   const [x, y] = hole(20, 8 - 4);
@@ -75,6 +75,7 @@ test("every new part can be placed, and a switch slides on a click", async ({ pa
   await page.getByRole("button", { name: "Fit to screen" }).click();
   await shot(page, "all-parts");
   const knob = page.locator("[data-part] [data-slide] rect").nth(2), before = await knob.getAttribute("x");
+  await page.keyboard.press("Escape"); // closes the last part's panel
   await page.locator("[data-part] [data-slide]").click();
   await expect(knob).not.toHaveAttribute("x", before!);
   await page.getByRole("button", { name: "Undo" }).click();

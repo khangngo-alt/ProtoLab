@@ -10,7 +10,9 @@ import { boardPart, defOf } from "../parts/registry";
 import { resistorBands } from "../parts/resistor";
 import { uno } from "../parts/uno";
 import type { LedState, Snapshot } from "../runtime/simulation";
-import { Knob, LightSensor, LightSlider, Slide } from "./art/inputs";
+import { Controls, hasControls, HEADROOM } from "./art/controls";
+import { Climate, Driver, Eye, Motor, Restarting, Servo, Sonar } from "./art/motion";
+import { Knob, LightSensor, Slide } from "./art/inputs";
 import { Nano } from "./art/nano";
 import { Buzzer, Capacitor, RgbLed, SevenSegment } from "./art/outputs";
 import { stacked, wirePath } from "./edit";
@@ -143,9 +145,16 @@ const Button = ({ pressed }: { pressed: boolean }) => (
 
 export function PartArt({ part, snap, running, pressed, lite, act }: { lite?: boolean; part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean; act?: Interaction}) {
   const d13 = snap?.pins.D13, l = d13?.mode === "output" ? (d13.duty ?? d13.level) : 0;
+  const live = snap?.live[part.id], on = !!running && !snap?.starting;
   switch (part.type) {
-    case "arduino-uno": return <Uno on={!!running} l={l} />;
-    case "arduino-nano": return <Nano on={!!running} l={l} />;
+    case "arduino-uno": return <><Uno on={on} l={l} />{running && snap?.starting && <Restarting w={270} />}</>;
+    case "arduino-nano": return <><Nano on={on} l={l} />{running && snap?.starting && <g transform="translate(0 -110)"><Restarting w={146} /></g>}</>;
+    case "servo": return <Servo live={live} />;
+    case "dc-motor": return <Motor live={live} />;
+    case "l298n": return <Driver part={part} live={live} />;
+    case "hc-sr04": return <Sonar live={live} now={snap?.timeMs ?? 0} />;
+    case "dht": return <Climate part={part} />;
+    case "pir": return <Eye live={live} />;
     case "breadboard-half": return lite ? <BreadboardLite /> : <Breadboard />;
     case "breadboard-full": return lite ? <BreadboardLite w={660} /> : <Breadboard full />;
     case "potentiometer": return <Knob turn={turnOf(part, act)} />;
@@ -210,8 +219,8 @@ export function Scene({ doc, net, snap, running, pressed, act, selected, fault, 
         const pin = net.pin(board.id, name);
         return pin && s.mode === "output" && s.level ? <circle key={name} data-live-pin={name} cx={pin.x * U} cy={pin.y * U} r="5" fill="none" stroke="#3dd68c" strokeWidth="2" /> : null;
       })}
-      {!lite && act && doc.parts.filter((p) => p.type === "ldr" && (running || selected === p.id)).map((p) => (
-        <g key={p.id} transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}><LightSlider id={p.id} light={Number(act[p.id]?.light ?? ROOM_LIGHT)} /></g>
+      {!lite && act && doc.parts.filter((p) => hasControls(p.type) && (running || selected === p.id)).sort((a, b) => Number(a.id === selected) - Number(b.id === selected)).map((p) => (
+        <g key={p.id} transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}><Controls part={p} act={act[p.id]} live={snap?.live[p.id]} /></g>
       ))}
     </>
   );
@@ -246,13 +255,14 @@ export function Ghost({ doc, next }: { doc: ProjectDoc; next: ProjectDoc }) {
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function bounds(doc: Preview) {
+/** `controls` leaves room for the sliders and objects around sensors. */
+export function bounds(doc: Preview, controls = false) {
   if (!doc.parts.length) return { x: 0, y: 0, w: 60, h: 30 };
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x: number, y: number) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
   for (const p of doc.parts) {
     const b = defOf(p.type).box;
-    for (const [x, y] of [[b.x, b.y], [b.x + b.w, b.y + b.h]]) { const q = placePin(p, { x, y, name: "", about: "" }); grow(q.x, q.y); }
+    for (const [x, y] of [[b.x, controls ? Math.min(b.y, -(HEADROOM[p.type] ?? 0)) : b.y], [b.x + b.w, b.y + b.h]]) { const q = placePin(p, { x, y, name: "", about: "" }); grow(q.x, q.y); }
   }
   for (const w of doc.wires) for (const b of w.bends) grow(b.x, b.y);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };

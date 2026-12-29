@@ -117,7 +117,7 @@ describe("phrasings that were once misread", () => {
 describe("never guesses", () => {
   test.each([
     ["blink the LED", "ask lamp"], ["blink the purple LED", "missing"], ["blink the blue LED", "missing"],
-    ["spin the servo", "unknown"], ["play a song", "unknown"], ["blink red randomly", "unknown"], ["don't blink red", "unknown"],
+    ["spin the servo", "missing"], ["play a song", "unknown"], ["blink red randomly", "unknown"], ["don't blink red", "unknown"],
     ["blink red unless the button is pressed", "unknown"], ["blink red twice then blink green twice", "unknown"], ["blink red and fade red", "unknown"],
     ["blink red every 5 minutes", "unknown"], ["asdfgh", "unknown"], ["", "unknown"], ["why do I need a resistor?", "unknown"], ["blink", "ask lamp"],
     ["turn the red LED to the right", "unknown"],

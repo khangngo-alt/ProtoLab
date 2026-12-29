@@ -29,6 +29,7 @@ export function Meter({ doc, net, probes, placing, pressed, place, close }: Prop
     const board = boardPart(doc);
     const act: Record<string, Interaction> = { ...doing };
     for (const [id, a] of Object.entries(burnedAct(Object.entries(snapshot?.leds ?? {}).flatMap(([key, l]) => (l.burned ? [key] : []))))) act[id] = { ...act[id], ...a };
+    for (const [id, a] of Object.entries(snapshot?.state ?? {})) act[id] = { ...act[id], ...a };
     if (pressed) act[pressed] = { ...act[pressed], pressed: true };
     return measure(doc, mode, red, black, { act, caps: snapshot?.caps ?? {}, pins: board && snapshot ? { [board.id]: snapshot.pins } : {} }, net);
   }, [ready, mode, live, doc, net, red, black, snapshot, pressed, doing]);

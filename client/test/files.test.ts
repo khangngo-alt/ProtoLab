@@ -26,16 +26,18 @@ describe("project files", () => {
 
 describe.each(TEMPLATES)("template: $name", ({ doc }) => {
   test("is wired so well the TA has nothing to say", () => expect(coach(doc())).toEqual([]));
-  test("runs cleanly and lights something", () => {
+  test("runs cleanly and does something you can see or hear", () => {
     const d = doc(), s = new Simulation(d);
     let lit = false;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 90; i++) {
       s.advance(100);
       const b = d.parts.find((p) => p.type === "pushbutton");
       if (b && i === 5) s.interact(b.id, { pressed: true });
       const sensor = d.parts.find((p) => p.type === "ldr");
       if (sensor && i === 5) s.interact(sensor.id, { light: 0.05 });
-      lit ||= Object.values(s.snapshot().leds).some((l) => l.brightness > 0.3);
+      for (const p of d.parts) if (i === 55) s.interact(p.id, { wave: true, temp: 40 });
+      const now = s.snapshot();
+      lit ||= Object.values(now.leds).some((l) => l.brightness > 0.3) || Object.keys(now.sounds).length > 0 || Object.values(now.live).some((l) => Math.abs(l.speed ?? 0) > 0.3 || (l.angle ?? 90) !== 90);
     }
     expect(s.error).toBeNull();
     expect(s.snapshot().findings).toEqual([]);

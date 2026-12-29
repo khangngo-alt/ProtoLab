@@ -4,7 +4,7 @@ import { readRig } from "../src/circuit/hardware";
 import { TEMPLATES } from "../src/lib/templates";
 import { compile } from "../src/runtime/cpp/compile";
 import { respond, type ChatMemory } from "../src/ta/chat/respond";
-import type { Gadget } from "../src/ta/chat/plan";
+import type { Gadget, Job } from "../src/ta/chat/plan";
 import { doc, part, wire } from "./fixtures";
 
 const ask = (d: ProjectDoc, ...lines: string[]) => { let memory: ChatMemory = { past: [] }, r!: ReturnType<typeof respond>; for (const l of lines) { r = respond(l, d, memory); memory = r.memory; } return r; };
@@ -36,7 +36,7 @@ test("reads every part and which way round it is wired", () => {
   expect(readRig(counter).digits).toEqual([{ id: "digit1", pins: { a: 2, b: 3, c: 4, d: 5, e: 6, f: 7, g: 8 }, on: 1 }]);
 });
 
-const brief = (g?: Gadget) => !g ? "none" : g.do === "dim" ? `dim ${g.kind}` : g.do === "readout" ? `print ${g.kind} ${g.every}` : g.do === "sense" ? `on when ${g.on}` : g.do === "follow" ? "switch" : g.do === "beep" ? `beep${g.button ? ` ${g.button}` : ""}${g.every ? ` every ${g.every}` : ""}${g.times ? ` x${g.times}` : ""}`
+const brief = (job?: Job, g = job as Gadget | undefined) => !g ? "none" : g.do === "dim" ? `dim ${g.kind}` : g.do === "readout" ? `print ${g.kind} ${g.every}` : g.do === "sense" ? `on when ${g.on}` : g.do === "follow" ? "switch" : g.do === "beep" ? `beep${g.button ? ` ${g.button}` : ""}${g.every ? ` every ${g.every}` : ""}${g.times ? ` x${g.times}` : ""}`
   : g.do === "color" ? g.name : g.do === "count" ? `count ${g.from}-${g.to} ${g.ms}` : `show ${g.n}`;
 const cases: [string, string][] = [
   ["dim the light with the knob", "dim knob"], ["dim the LED with the potentiometer", "dim knob"], ["use the knob to control the brightness of the red LED", "dim knob"], ["the knob should set the LED brightness", "dim knob"],

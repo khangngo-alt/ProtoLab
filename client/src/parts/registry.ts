@@ -7,6 +7,8 @@ import { led } from "./led";
 import { rgbLed, sevenSegment } from "./lights";
 import { potentiometer } from "./potentiometer";
 import { slideSwitch } from "./slideSwitch";
+import { dcMotor, l298n, servo } from "./motors";
+import { dht, pir, ultrasonic } from "./sensors";
 import { battery9v, benchSupply } from "./power";
 import { resistor } from "./resistor";
 import type { Part } from "@protolab/shared";
@@ -14,7 +16,7 @@ import { nano } from "./nano";
 import type { Board, PartDefinition } from "./types";
 import { uno } from "./uno";
 
-export const PARTS: PartDefinition[] = [uno, nano, battery9v, benchSupply, breadboardHalf, breadboardFull, resistor, capacitor, pushbutton, slideSwitch, potentiometer, ldr, led, rgbLed, sevenSegment, activeBuzzer, passiveBuzzer];
+export const PARTS: PartDefinition[] = [uno, nano, battery9v, benchSupply, breadboardHalf, breadboardFull, resistor, capacitor, pushbutton, slideSwitch, potentiometer, ldr, ultrasonic, dht, pir, led, rgbLed, sevenSegment, activeBuzzer, passiveBuzzer, servo, dcMotor, l298n];
 const byType = new Map(PARTS.map((p) => [p.type, p]));
 export const findDef = (type: string): PartDefinition | undefined => byType.get(type);
 export function defOf(type: string): PartDefinition {

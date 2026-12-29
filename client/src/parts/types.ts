@@ -18,8 +18,10 @@ export type Interaction = Record<string, number | boolean>;
 
 /** Electrical primitives. `a`, `b`, `p`, `n`, `k` are pin names on the same part. */
 export type Element =
-  | { kind: "R"; a: string; b: string; ohms: number; leak?: boolean }
-  | { kind: "V"; p: string; n: string; volts: number; rs: number; role: "supply" | "io"; pin: string; /** Holds this current by lowering its voltage, like a bench supply. */ limit?: number }
+  | { kind: "R"; a: string; b: string; ohms: number; leak?: boolean; /** A motor inside, which pulls a lot of current. */ load?: boolean }
+  /** A motor: its winding, and the voltage it makes against its supply while it spins. */
+  | { kind: "M"; a: string; b: string; ohms: number; emf: number }
+  | { kind: "V"; p: string; n: string; volts: number; rs: number; role: "supply" | "io" | /** Driven by a sensor or driver chip. */ "signal"; pin: string; /** Holds this current by lowering its voltage, like a bench supply. */ limit?: number }
   /** `name` tells apart the lights in one part, such as an RGB LED's three. `silent` marks a diode that isn't a light. */
   | { kind: "D"; a: string; k: string; vf: number; rs: number; name?: string; silent?: boolean }
   | { kind: "C"; a: string; b: string; farads: number };
@@ -36,7 +38,10 @@ export interface Board {
   vcc: number;
 }
 
-export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number" | "range"; /** What the student is doing right now, so it is never saved. */ live?: boolean; choices?: string[]; min?: number; max?: number; step?: number; unit?: string }
+/** What a chip can tell about its own pins. `drivenWith` is true when something sets this pin's voltage relative to the other. */
+export interface Senses { volts(pin: string): number; drivenWith(pin: string, ref: string): boolean }
+
+export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number" | "range" | /** A button that does something once. */ "press"; /** What the student is doing right now, so it is never saved. */ live?: boolean; choices?: string[]; min?: number; max?: number; step?: number; unit?: string; /** Where a live setting begins. */ start?: number }
 
 export interface PartDefinition {
   type: string;
@@ -58,5 +63,9 @@ export interface PartDefinition {
   isBreadboard?: boolean;
   defaults: Part["props"];
   fields: PropField[];
+  /** Where its power goes in, for parts that need some. */
+  power?: { plus: string; minus: string; min: number; max: number; signals: string[] };
+  /** For chips whose outputs depend on their inputs. The answer is handed to `elements` until it stops changing. */
+  logic?(part: Part, act: Interaction, see: Senses): Interaction;
   elements(part: Part, pins: PinStates, act: Interaction): Element[];
 }

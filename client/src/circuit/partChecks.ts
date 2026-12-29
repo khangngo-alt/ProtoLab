@@ -3,7 +3,8 @@ import { isAnode } from "../parts/lights";
 import { sideOf } from "../parts/slideSwitch";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Netlist } from "./netlist";
-import type { Finding } from "./rules";
+import { codePins } from "./codePins";
+import { ioNumber, pinLabel, type Finding } from "./rules";
 import { solveDoc, type CircuitState } from "./solveDoc";
 
 /** Whether anything besides breadboard holes shares this leg's row. */
@@ -22,12 +23,64 @@ export function readAt(doc: ProjectDoc, net: Netlist, pin: string, act: CircuitS
   return s.isFloating(board.id, pin) ? null : s.voltage(board.id, pin) / boardSpec(board.type)!.vcc;
 }
 
+/** The board pin a sketch could use to reach this leg, if it is wired straight to one. */
+export function pinOn(doc: ProjectDoc, net: Netlist, part: string, pin: string): string | undefined {
+  const board = boardPart(doc);
+  return board && net.pinsOnNet(net.netOf(part, pin)).find((p) => p.ref.part === board.id && /^[DA]\d+$/.test(p.ref.pin))?.ref.pin;
+}
+
+/** Whether each powered part gets the voltage it needs, and measures from the same GND as the board. */
+function checkPower(doc: ProjectDoc, net: Netlist, out: Finding[]) {
+  const needy = doc.parts.filter((p) => defOf(p.type).power);
+  if (!needy.length) return;
+  const s = solveDoc(doc, {}, net), board = boardPart(doc);
+  for (const p of needy) {
+    const def = defOf(p.type), { plus, minus, min, max, signals } = def.power!, what = def.spoken!;
+    const label = (pin: string) => (def.pins.find((x) => x.name === pin)!.label ?? pin).replace(/ \(.*/, "");
+    const joined = (pin: string) => isJoined(doc, net, p.id, pin), used = signals.filter(joined);
+    const add = (rule: Finding["rule"], severity: Finding["severity"], title: string, message: string, measured?: string) => out.push({ rule, severity, parts: [p.id], wires: [], title, message, measured });
+    if (pinOn(doc, net, p.id, plus)) continue; // powered by a pin, which the current check judges
+    const fed = joined(plus) && joined(minus), v = fed ? s.voltage(p.id, plus) - s.voltage(p.id, minus) : 0;
+    const source = def.type === "l298n" ? "a battery's + terminal" : "5V";
+    if (!fed || Math.abs(v) < 0.5) {
+      if (!used.length) continue;
+      const missing = !joined(plus) ? plus : !joined(minus) ? minus : null;
+      add("part-unpowered", "warning", `The ${what} has no power yet`, missing
+        ? `The signal wire only carries information. It also needs ${label(plus)} on ${source} and ${minus} on GND to run, and ${label(missing)} isn't connected.`
+        : `${label(plus)} and ${minus} are wired, but no voltage reaches them. If they go to the breadboard's rails, check that the rails are wired to ${source} and GND.`);
+    } else if (v < 0) add("part-backwards", "danger", `Stop! The ${what}'s power is backwards`, `${label(plus)} is on the negative side and ${minus} on the positive one. That can destroy it within seconds. Swap those two wires.`, `${v.toFixed(1)} V across it.`);
+    else if (v > max) add("part-overvolt", "danger", `${v.toFixed(0)} V is too much for this ${what}`, `It is made for ${min < 4.5 ? "about " : ""}${def.type === "servo" ? "4.8 to 6 V" : "5 V"}, and more can burn it out. ${board ? "Use the board's 5V, or a supply set to 5 V." : "Use a supply set to 5 V."}`, `${v.toFixed(1)} V across it.`);
+    else if (v < min) add("part-undervolt", "warning", `The ${what} needs more voltage`, `It gets ${v.toFixed(1)} V and needs about ${def.type === "l298n" ? "5 V or more" : "5 V"}, so it won't work reliably. Move ${label(plus)} to ${source}.`);
+    else if (board && signals.some((x) => pinOn(doc, net, p.id, x)) && !s.island(net.netOf(p.id, minus)).has(net.netOf(board.id, "GND1"))) add("ground-apart", "warning", `The ${what} and the board don't share a GND`, `The ${what} has its own supply, so a signal from the board has nothing to be measured against. Run a wire from its GND to any GND on the board. The + sides stay apart.`);
+  }
+}
+
 /** Mistakes that are particular to one kind of part. None of these are dangerous. */
 export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
   const out: Finding[] = [];
   const joined = (p: Part, pin: string) => isJoined(doc, net, p.id, pin);
   const say = (rule: Finding["rule"], p: Part, title: string, message: string) => out.push({ rule, severity: "warning", parts: [p.id], wires: [], title, message });
+  checkPower(doc, net, out);
   for (const p of doc.parts) switch (p.type) {
+    case "hc-sr04": {
+      const board = boardPart(doc), uses = codePins(doc.files[0].content);
+      const trig = board && pinOn(doc, net, p.id, "TRIG"), echo = board && pinOn(doc, net, p.id, "ECHO");
+      if (!trig || !echo || !uses?.outputs.includes(ioNumber(echo)) || !uses.inputs.includes(ioNumber(trig))) break;
+      say("echo-swapped", p, "Trig and Echo are swapped", `Your code sends the ping on ${pinLabel(echo)} and listens on ${pinLabel(trig)}, but the wires are the other way round. The sensor never hears the signal to start, so there is nothing to time. Swap the two wires, or swap the two numbers in the code.`);
+      break;
+    }
+    case "l298n": {
+      const uses = codePins(doc.files[0].content);
+      for (const side of ["A", "B"] as const) {
+        const pin = pinOn(doc, net, p.id, `EN${side}`);
+        if (p.props[`en${side.toLowerCase()}`] === "off" || !pin || !uses?.outputs.includes(ioNumber(pin))) continue;
+        say("jumper-on", p, `The EN${side} jumper is still on`, `Your code sets motor ${side}'s speed on ${pinLabel(pin)}, but the jumper holds EN${side} at 5V, so the motor always gets full speed and the pin fights against 5V. Pull that jumper off so the pin is in charge.`);
+        break;
+      }
+      const board = boardPart(doc);
+      if (board && net.netOf(p.id, "12V") === net.netOf(board.id, "5V")) say("motor-on-board", p, "The motors are running from the board's 5V", "The driver uses up about 2 V by itself, which leaves the motor only 3 V, and the motor shares the board's small supply. Wire the driver's 12V pin to a battery instead, and keep the battery's - terminal, the driver's GND and the board's GND together.");
+      break;
+    }
     case "potentiometer": {
       const [l, w, r] = ["1", "W", "2"].map((pin) => joined(p, pin));
       if (l && r && !w) say("knob-middle", p, "The knob's middle leg isn't connected yet", "The two outer legs get power, but the voltage that follows the knob comes out of the middle leg. Run a wire from its row to an analog pin such as A0.");

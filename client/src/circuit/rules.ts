@@ -9,7 +9,8 @@ import { solveDoc, type CircuitState, type Solution } from "./solveDoc";
 
 export interface Finding {
   rule: "short-circuit" | "led-no-resistor" | "led-overcurrent" | "led-reversed" | "pin-overcurrent" | "floating-input" | "overvoltage" | "no-common-ground" | "serial-not-started"
-    | "analog-only" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady";
+    | "analog-only" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady"
+    | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;
@@ -54,9 +55,14 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
   const supplies = s.elements.flatMap((e, k) => (e.el.kind === "V" && e.el.role === "supply" ? [{ ...e, el: e.el, amps: s.amps[k] }] : []));
   const outside = supplies.filter((e) => !isBoard(e.part));
 
+  // Motors are meant to draw a lot, so what they take isn't a short.
+  const isLoad = (e: (typeof s.elements)[number]) => e.el.kind === "M" || (e.el.kind === "R" && !!e.el.load);
+  const loads = s.elements.flatMap((e, k) => (isLoad(e) && Math.abs(s.amps[k]) > 0.02 ? [{ part: e.part, amps: Math.abs(s.amps[k]) }] : []));
+  const pulled = loads.reduce((a, l) => a + l.amps, 0);
+
   for (const e of supplies) {
     const across = s.voltage(e.part, e.el.p) - s.voltage(e.part, e.el.n);
-    const shorted = e.el.volts > 0.5 && (e.el.limit !== undefined ? across < 0.3 && e.amps > e.el.limit * 0.99 : isBoard(e.part) ? e.amps > USB_MAX_A : across < e.el.volts * 0.3);
+    const shorted = e.el.volts > 0.5 && (e.el.limit !== undefined ? across < 0.3 && e.amps > e.el.limit * 0.99 : isBoard(e.part) ? e.amps - pulled > USB_MAX_A : across < e.el.volts * 0.3);
     if (!shorted) continue;
     const bridges = s.elements.flatMap((x) => {
       if (x.el.kind !== "R" || x.el.ohms >= 1) return [];
@@ -73,6 +79,17 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
     });
   }
   if (found.length) return found; // every other reading is meaningless during a short
+
+  const strained = supplies.find((e) => isBoard(e.part) && e.amps > USB_MAX_A);
+  if (strained && pulled) {
+    const ids = [...new Set(loads.map((l) => l.part))], what = defOf(typeOf(ids[0])!).spoken!, many = ids.length > 1;
+    found.push({
+      rule: "supply-overload", severity: "danger", parts: ids, wires: [], volts: strained.el.volts,
+      title: many ? "These motors need more than the board can give" : `This ${what} needs more than the board can give`,
+      message: `The 5V pin shares what comes in over USB, about 500 mA for everything. A motor pulls the most just as it starts. That drags the 5V down, the board loses power for a moment and starts your sketch over. Give ${many ? "them" : "it"} a separate supply and join its GND to the board's GND.`,
+      measured: `About ${mA(strained.amps)} asked for; about 500 mA available.`,
+    });
+  }
 
   for (const board of doc.parts.filter((p) => isBoard(p.id))) {
     const ground = s.island(net.netOf(board.id, "GND1"));
@@ -140,7 +157,17 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
     const amps = Math.abs(s.amps[k]);
     if (e.el.kind !== "V" || e.el.role !== "io" || amps <= PIN_MAX_A) return;
     const danger = amps > PIN_ABS_MAX_A;
-    const pin = pinLabel(e.el.pin);
+    const pin = pinLabel(e.el.pin), load = loads.find((l) => l.amps > amps / 2);
+    if (load) {
+      const what = defOf(typeOf(load.part)!).spoken!, isServo = what === "servo";
+      found.push({
+        rule: "motor-on-pin", severity: "danger", parts: [load.part], wires: [], title: `${upper(pin)} can't power a ${what}`,
+        message: isServo ? "A pin can only send the servo its signal. The red wire needs real power, so move it to 5V. The orange wire is the one that goes to a pin."
+          : "A motor wants hundreds of milliamps and a pin is damaged above 40. A driver such as the L298N takes the pin's small signal and switches a battery for the motor.",
+        measured: `The ${what} tries to pull ${mA(amps)} through ${pin}; 40 mA is the absolute maximum.`,
+      });
+      return;
+    }
     found.push({
       rule: "pin-overcurrent", severity: danger ? "danger" : "warning", parts: [e.part], wires: [],
       title: `Too much current through ${pin}`,

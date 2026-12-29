@@ -1,0 +1,84 @@
+import type { Part } from "@protolab/shared";
+import { ROOM_LIGHT } from "../../parts/ldr";
+import { CLIMATE, RANGE } from "../../parts/sensors";
+import type { Interaction } from "../../parts/types";
+
+type Pt = { x: number; y: number };
+/** A slider beside a sensor. Drawn above everything, so no part can cover it. Positions are in drawing units from the part's origin. */
+interface Slider { key: string; x: number; y: number; w: number; min: number; max: number; start: number; step: number; icon: "light" | "temp" | "humid"; show?(v: number): string }
+const SLIDERS: Record<string, Slider[]> = {
+  ldr: [{ key: "light", x: -14, y: -40, w: 48, min: 0, max: 1, start: ROOM_LIGHT, step: 0.001, icon: "light" }],
+  dht: [
+    { key: "temp", x: -20, y: -90, w: 56, min: -10, max: 50, start: CLIMATE.temp, step: 1, icon: "temp", show: (v) => `${v}°C` },
+    { key: "humid", x: -20, y: -114, w: 56, min: 0, max: 100, start: CLIMATE.humid, step: 1, icon: "humid", show: (v) => `${v}%` },
+  ],
+};
+/** Where the object in front of a distance sensor can go. Close distances get more room, since that is where the interesting ones are. */
+const FAR = { x: 15, near: -94, far: -206, none: -222 };
+const LOG = Math.log(RANGE.max / RANGE.min);
+const objectY = (cm: number) => (cm > RANGE.max ? FAR.none : FAR.near + (FAR.far - FAR.near) * (Math.log(Math.max(RANGE.min, cm) / RANGE.min) / LOG));
+export const distanceText = (cm: number) => (cm > RANGE.max ? "Nothing" : `${cm} cm`);
+/** How far controls reach above a part, in grid units. */
+export const HEADROOM: Record<string, number> = { "hc-sr04": 24.5, dht: 12.8, pir: 11.6, ldr: 5.2 };
+export const hasControls = (type: string) => type in HEADROOM;
+
+/** What moving a control to this spot sets. `p` is in drawing units, as the part sees it before rotation. */
+export function setControl(type: string, key: string, p: Pt): Interaction {
+  if (key === "wave") return { wave: true };
+  if (key === "cm") {
+    const t = (p.y - FAR.near) / (FAR.far - FAR.near);
+    return { cm: t > 1.05 ? RANGE.none : Math.round(RANGE.min * Math.exp(LOG * Math.min(1, Math.max(0, t)))) };
+  }
+  const s = SLIDERS[type].find((x) => x.key === key)!, t = Math.min(1, Math.max(0, (p.x - s.x) / s.w));
+  return { [key]: Number((Math.round((s.min + t * (s.max - s.min)) / s.step) * s.step).toFixed(3)) };
+}
+
+const Icon = ({ kind, x, y }: { kind: Slider["icon"]; x: number; y: number }) => kind === "light"
+  ? <path d={`M${x + 1.6} ${y - 4.2}A4.6 4.6 0 1 0 ${x + 3.4} ${y + 2.4}A5.2 5.2 0 0 1 ${x + 1.6} ${y - 4.2}Z`} fill="#9dabb9" />
+  : kind === "temp" ? <g><path d={`M${x} ${y - 5}V${y + 2}`} stroke="#ff8b6b" strokeWidth="3" strokeLinecap="round" /><circle cx={x} cy={y + 3.4} r="3" fill="#ff8b6b" /></g>
+  : <path d={`M${x} ${y - 6}C${x + 5} ${y} ${x + 4} ${y + 5} ${x} ${y + 5}C${x - 4} ${y + 5} ${x - 5} ${y} ${x} ${y - 6}Z`} fill="#5aa9f0" />;
+
+export function Controls({ part, act, live }: { part: Part; act: Interaction | undefined; live: Record<string, number> | undefined }) {
+  // Text stays readable whichever way the part is turned.
+  const level = (x: number, y: number) => `rotate(${-part.rotation} ${x} ${y})`;
+  const on = (key: string) => ({ "data-control": part.id, "data-key": key });
+  if (part.type === "hc-sr04") {
+    const cm = Number(act?.cm ?? RANGE.start), y = objectY(cm), none = cm > RANGE.max;
+    return (
+      <g>
+        <path d={`M${FAR.x} -78V${FAR.none}`} stroke="#9dabb9" strokeWidth="1.2" strokeDasharray="2 5" pointerEvents="none" />
+        {!none && <path d={`M${FAR.x - 22} -78L${FAR.x - 26} ${y + 8}M${FAR.x + 22} -78L${FAR.x + 26} ${y + 8}`} stroke="#f5b83d" strokeOpacity=".55" strokeWidth="1.2" pointerEvents="none" />}
+        <g {...on("cm")} style={{ cursor: "ns-resize" }}>
+          <rect x={FAR.x - 34} y={y - 10} width="68" height="20" rx="4" fill={none ? "#1f262e" : "#b98a57"} stroke={none ? "#5a6672" : "#6f4d28"} strokeWidth="1.4" strokeDasharray={none ? "4 3" : undefined} />
+          <text x={FAR.x} y={y + 4} transform={level(FAR.x, y)} fontSize="11" fontWeight="600" fill={none ? "#9dabb9" : "#1d1206"} textAnchor="middle">{distanceText(cm)}</text>
+        </g>
+      </g>
+    );
+  }
+  if (part.type === "pir") {
+    const warm = live?.warm ?? 0;
+    return (
+      <g {...on("wave")} style={{ cursor: warm ? "default" : "pointer" }}>
+        <rect x="-32" y="-112" width="84" height="20" rx="10" fill={warm ? "#1f262e" : "#f5b83d"} stroke={warm ? "#5a6672" : "#a87613"} />
+        <text x="10" y="-98" transform={level(10, -102)} fontSize="10.5" fontWeight="600" fill={warm ? "#9dabb9" : "#171c22"} textAnchor="middle">{warm ? `Warming up ${Math.ceil(warm)}` : live?.out ? "Seen!" : "Wave at it"}</text>
+      </g>
+    );
+  }
+  return (
+    <>
+      {(SLIDERS[part.type] ?? []).map((s) => {
+        const v = Number(act?.[s.key] ?? s.start), at = s.x + (s.w * (v - s.min)) / (s.max - s.min), tail = s.show ? 40 : 18;
+        return (
+          <g key={s.key} {...on(s.key)} style={{ cursor: "ew-resize" }}>
+            <rect x={s.x - 18} y={s.y - 10} width={s.w + 18 + tail} height="20" rx="10" fill="#1f262e" stroke="#38434f" />
+            <path d={`M${s.x} ${s.y}h${s.w}`} stroke="#38434f" strokeWidth="3" strokeLinecap="round" /><path d={`M${s.x} ${s.y}H${at}`} stroke="#f5b83d" strokeWidth="3" strokeLinecap="round" />
+            <Icon kind={s.icon} x={s.x - 10} y={s.y} />
+            {s.show ? <text x={s.x + s.w + 23} y={s.y + 3.6} transform={level(s.x + s.w + 23, s.y)} fontSize="10" fill="#e8edf2" fontFamily="var(--font-mono)" textAnchor="middle">{s.show(v)}</text>
+              : <g stroke="#f5b83d" strokeWidth="1.2" strokeLinecap="round"><circle cx={s.x + s.w + 9} cy={s.y} r="2.8" fill="#f5b83d" stroke="none" />{Array.from({ length: 8 }, (_, i) => <path key={i} d={`M${s.x + s.w + 9} ${s.y - 4.4}v-1.6`} transform={`rotate(${i * 45} ${s.x + s.w + 9} ${s.y})`} />)}</g>}
+            <circle cx={at} cy={s.y} r="5.5" fill="#f2f5f7" stroke="#0b0e11" />
+          </g>
+        );
+      })}
+    </>
+  );
+}

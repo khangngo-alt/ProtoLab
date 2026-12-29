@@ -84,10 +84,12 @@ export interface Seen { error?: { line: number; message: string }; lamps: Map<st
 export function watch(doc: ProjectDoc, rig: Rig, span: (ms: number) => string, ms = 6000): Seen {
   const run = (hold: boolean) => {
     const sim = new Simulation(doc), tracks = new Map(rig.lamps.map((l) => [l.id, [] as number[]]));
-    const heard = new Set<string>(), lit = new Set<string>(), digits = new Map<string, number[]>(), showing = new Map<string, number>();
+    const heard = new Set<string>(), lit = new Set<string>(), digits = new Map<string, number[]>(), showing = new Map<string, number>(), arms = new Map<string, number[]>(), spins = new Map<string, number[]>();
     if (hold) for (const b of rig.buttons) sim.interact(b.id, { pressed: true });
     for (let t = 0; t < ms && !sim.halted; t += STEP) { sim.advance(STEP); 
-      const { leds, sounds } = sim.snapshot();
+      const { leds, sounds, live } = sim.snapshot();
+      for (const x of rig.servos) if (t >= 500) arms.set(x.id, [...(arms.get(x.id) ?? []), Math.round(live[x.id]?.angle ?? 90)]);
+      for (const x of rig.motors) spins.set(x.id, [...(spins.get(x.id) ?? []), live[x.id]?.speed ?? 0]);
       for (const [id, track] of tracks) track.push(leds[id]?.brightness ?? 0);
       for (const id in sounds) heard.add(id);
       for (const c of rig.rgbs) if (["red", "green", "blue"].some((n) => leds[`${c.id}.${n}`]?.brightness > LIT)) lit.add(c.id);
@@ -99,6 +101,8 @@ export function watch(doc: ProjectDoc, rig: Rig, span: (ms: number) => string, m
       }
     }
     const others = [
+      ...[...arms.values()].map((a) => { const [low, high] = [Math.min(...a), Math.max(...a)]; return high - low < 4 ? `The servo sits at ${a.at(-1)} degrees.` : `The servo moves between ${low} and ${high} degrees.`; }),
+      ...[...spins.values()].map((v) => { const run = v.filter((x) => Math.abs(x) > 0.05).length; return `The motor ${!run ? "stays still" : run > v.length * 0.8 ? (v.at(-1)! < 0 ? "spins backwards" : "spins") : "starts and stops"}.`; }),
       ...(heard.size ? [`The buzzer sounds${hold ? " while you hold the button" : ""}.`] : []), ...(lit.size ? ["The RGB LED lights up."] : []),
       ...[...digits.values()].map((n) => `The display shows ${n.length > 1 ? `${n.slice(0, 5).join(", ")}${n.length > 5 ? " and so on" : ""}` : n[0]}.`),
     ];
