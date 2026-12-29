@@ -4,7 +4,8 @@ const about = "The two legs in the same column are always joined. Pressing conne
 export const pushbutton: PartDefinition = {
   type: "pushbutton",
   name: "Pushbutton",
-  category: "Basic components",
+  spoken: "button",
+  category: "Inputs",
   summary: "Connects its two sides while held down. Place it across the breadboard's centre gap.",
   keywords: ["switch", "tactile", "input"],
   pins: [

@@ -1,4 +1,4 @@
-import type { Part, ProjectDoc, Wire } from "@protolab/shared";
+import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { findDef } from "../parts/registry";
 import { buildNetlist } from "./netlist";
 import { checkCircuit } from "./rules";
@@ -9,13 +9,13 @@ export const freshId = (prefix: string) => `${prefix}-${crypto.randomUUID().slic
  * Splices a resistor into one of the wires feeding an LED. Every candidate is re-checked,
  * so the fix is only offered when it really solves the problem. Returns null if none does.
  */
-export function insertResistor(doc: ProjectDoc, ledId: string, ohms: number): ProjectDoc | null {
+export function insertResistor(doc: ProjectDoc, ledId: string, ohms: number, legs = ["A", "K"], cured = (next: ProjectDoc) => !checkCircuit(next).some((f) => f.parts.includes(ledId))): ProjectDoc | null {
   const net = buildNetlist(doc);
-  if (!net.pin(ledId, "A")) return null;
-  const nets = new Set([net.netOf(ledId, "A"), net.netOf(ledId, "K")]);
+  if (!net.pin(ledId, legs[0])) return null;
+  const nets = new Set(legs.map((l) => net.netOf(ledId, l)));
   for (const w of doc.wires) {
     const from = net.pin(w.from.part, w.from.pin), to = net.pin(w.to.part, w.to.pin);
-    if (!from || !to || !nets.has(from.net)) continue;
+    if (!from || !to || !nets.has(from.net) || w.from.part === ledId && w.to.part === ledId) continue;
     const spot = freeSpot(doc, (from.x + to.x) / 2, (from.y + to.y) / 2);
     const r: Part = { id: freshId("resistor"), type: "resistor", ...spot, rotation: 0, props: { ohms } };
     const near = from.x <= to.x ? (["1", "2"] as const) : (["2", "1"] as const);
@@ -24,9 +24,28 @@ export function insertResistor(doc: ProjectDoc, ledId: string, ohms: number): Pr
       { ...w, id: freshId("wire"), from: { part: r.id, pin: near[1] }, bends: [] },
     ];
     const next = { ...doc, parts: [...doc.parts, r], wires: doc.wires.flatMap((x) => (x.id === w.id ? split : [x])) };
-    if (!checkCircuit(next).some((f) => f.parts.includes(ledId))) return next;
+    if (cured(next)) return next;
   }
   return null;
+}
+
+const exposed = (doc: ProjectDoc, id: string) => checkCircuit(doc).filter((f) => f.rule === "led-no-resistor" && f.parts.includes(id)).flatMap((f) => f.leg ?? []);
+/** Gives every unprotected colour or segment its own resistor. Null unless that settles all of them. */
+export function protectLegs(doc: ProjectDoc, id: string): ProjectDoc | null {
+  for (let left = exposed(doc, id); left.length; ) {
+    const leg = left[0], next = insertResistor(doc, id, 220, [leg], (d) => !exposed(d, id).includes(leg));
+    if (!next) return null;
+    doc = next; left = exposed(doc, id);
+  }
+  return doc;
+}
+/** Adds a resistor between two places, off to the side with a wire to each end. */
+export function bridgeResistor(doc: ProjectDoc, a: PinRef, b: PinRef, ohms: number): ProjectDoc | null {
+  const net = buildNetlist(doc), from = net.pin(a.part, a.pin), to = net.pin(b.part, b.pin);
+  if (!from || !to) return null;
+  const r: Part = { id: freshId("resistor"), type: "resistor", ...freeSpot(doc, (from.x + to.x) / 2, Math.max(from.y, to.y) + 3), rotation: 0, props: { ohms } };
+  const wire = (end: PinRef, pin: string, color: string): Wire => ({ id: freshId("wire"), from: end, to: { part: r.id, pin }, color, bends: [] });
+  return { ...doc, parts: [...doc.parts, r], wires: [...doc.wires, wire(a, "1", "#f5b83d"), wire(b, "2", /^GND/.test(b.pin) ? "#24282d" : "#e5484d")] };
 }
 
 /** Nearest grid position where a horizontal resistor touches nothing, so it can't plug in by accident. */

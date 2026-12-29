@@ -7,24 +7,34 @@ const LED_OFF_S = 1e-9;
 /** A current-limited source is a current source with a very large parallel resistance. */
 const LIMIT_S = 1e-7;
 
+const CAP_OPEN_S = 1e-12;
+/** Moves a circuit with capacitors forward: by how many seconds, and the volts each element had stored (0 for other kinds). */
+export interface Step { dt: number; stored: number[] }
+
 /**
  * DC operating point by nodal analysis. Every source has series resistance, so the matrix is never
  * singular, even with a supply shorted to itself. LEDs are piecewise linear and iterated to a steady on/off state.
+ * Without a `step`, capacitors are settled and pass nothing. With one they follow backward Euler, which can't blow up.
  * Element current is positive from i to j (through a source: out of its + terminal).
  */
-export function solve(elements: NetElement[], ground: number) {
+export function solve(elements: NetElement[], ground: number, step?: Step) {
   const index = new Map<number, number>();
-  for (const e of elements) for (const n of [e.i, e.j]) if (n !== ground && !index.has(n)) index.set(n, index.size);
+  // An unconnected input is a node by itself, sitting at 0 V. Leaving those out keeps the matrix small.
+  const uses = new Map<number, number>();
+  for (const e of elements) for (const n of [e.i, e.j]) uses.set(n, (uses.get(n) ?? 0) + 1);
+  const idle = elements.map((e) => e.el.kind === "R" && !!e.el.leak && uses.get(e.i) === 1);
+  elements.forEach((e, k) => { if (!idle[k]) for (const n of [e.i, e.j]) if (n !== ground && !index.has(n)) index.set(n, index.size); });
   const size = index.size;
   const on = elements.map(() => false);
   let volts: Float64Array = new Float64Array(size);
   const at = (n: number) => { const k = index.get(n); return k === undefined ? 0 : volts[k]; };
 
   // For a source, `on` means it is limiting current; for an LED, that it is conducting.
-  const linear = (e: NetElement, isOn: boolean): { g: number; emf: number } => {
+  const linear = (e: NetElement, isOn: boolean, k: number): { g: number; emf: number } => {
     switch (e.el.kind) {
       case "R": return { g: 1 / e.el.ohms, emf: 0 };
       case "V": return isOn ? { g: LIMIT_S, emf: e.el.limit! / LIMIT_S } : { g: 1 / e.el.rs, emf: e.el.volts };
+      case "C": return step ? { g: e.el.farads / step.dt, emf: -step.stored[k] } : { g: CAP_OPEN_S, emf: 0 };
       case "D": return isOn ? { g: 1 / e.el.rs, emf: -e.el.vf } : { g: LED_OFF_S, emf: 0 };
     }
   };
@@ -34,8 +44,8 @@ export function solve(elements: NetElement[], ground: number) {
     const m = Array.from({ length: size }, () => new Float64Array(size + 1));
     for (let k = 0; k < size; k++) m[k][k] = GMIN;
     elements.forEach((e, k) => {
-      if (e.i === e.j) return;
-      const { g, emf } = linear(e, on[k]);
+      if (e.i === e.j || idle[k]) return;
+      const { g, emf } = linear(e, on[k], k);
       // Branch current i->j is g*(Vi - Vj + emf) for passives; a source pushes emf out of i.
       const inject = e.el.kind === "V" ? g * emf : -g * emf;
       const a = index.get(e.i), b = index.get(e.j);
@@ -60,7 +70,7 @@ export function solve(elements: NetElement[], ground: number) {
   }
 
   const amps = elements.map((e, k) => {
-    const { g, emf } = linear(e, on[k]);
+    const { g, emf } = linear(e, on[k], k);
     const v = at(e.i) - at(e.j);
     return e.el.kind === "V" ? g * (emf - v) : g * (v + emf);
   });

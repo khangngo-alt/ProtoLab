@@ -10,3 +10,13 @@ test("a busy sketch simulates faster than real time", () => {
   expect(s.error).toBeNull();
   expect(performance.now() - t).toBeLessThan(700);
 });
+
+test("PWM smoothed by a capacitor keeps up with real time", () => {
+  const s = new Simulation(doc([part("uno", "arduino-uno", 0, 0), part("r", "resistor", 40, 0, { ohms: 1000 }), part("c", "capacitor", 50, 0, { uf: 1, volts: 16 }), part("r2", "resistor", 60, 0, { ohms: 220 }), part("led", "led", 70, 0)],
+    [wire("1", "uno.D6", "r.1"), wire("2", "r.2", "c.P"), wire("3", "c.N", "uno.GND1"), wire("4", "uno.D9", "r2.1"), wire("5", "r2.2", "led.A"), wire("6", "led.K", "uno.GND1"), wire("7", "c.P", "uno.A0")],
+    "void setup(){ analogWrite(6, 100); analogWrite(9, 60); } void loop(){ analogRead(A0); delay(1); }"));
+  const t = performance.now();
+  s.advance(1000);
+  expect(s.error).toBeNull();
+  expect(performance.now() - t).toBeLessThan(700);
+});

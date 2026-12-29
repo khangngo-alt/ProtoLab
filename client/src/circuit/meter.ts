@@ -27,7 +27,7 @@ export function measure(doc: ProjectDoc, mode: "volts" | "ohms", red: PinRef, bl
     let value = 0;
     const [board, pins] = Object.entries(state.pins ?? {})[0] ?? ["", {}];
     pwmSlices(pins, (levels, share) => {
-      const s = solveDoc(doc, { act: state.act, pins: { [board]: levels } }, net);
+      const s = solveDoc(doc, { act: state.act, caps: state.caps, pins: board ? { [board]: levels } : {} }, net);
       value += share * (s.voltage(red.part, red.pin) - s.voltage(black.part, black.pin));
     });
     return { value };

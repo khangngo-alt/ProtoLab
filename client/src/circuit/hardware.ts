@@ -1,22 +1,21 @@
 import type { ProjectDoc } from "@protolab/shared";
 import type { PinState } from "../parts/types";
-import { IO_PINS } from "../parts/uno";
+import { boardPart, boardSpec } from "../parts/registry";
 import { buildNetlist, type Netlist } from "./netlist";
-import { tryPins } from "./rules";
+import { ioName, ioNumber, netsInUse, tryPins } from "./rules";
 import { solveDoc } from "./solveDoc";
 
 /** Current above which an LED visibly lights. */
 export const LIT_A = 1e-3;
-export const ioName = (n: number) => (n > 13 ? `A${n - 14}` : `D${n}`);
-export const ioNumber = (name: string) => (name[0] === "A" ? 14 : 0) + Number(name.slice(1));
+export { ioName, ioNumber };
 
 type InputMode = "input_pullup" | "input";
 export interface Felt { name: string; mode: InputMode; /** What digitalRead gives while the button is held. */ pressed: 0 | 1 }
 /** Board pins whose voltage changes when this button is pressed. */
 export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button: string): Felt[] {
-  const ends = new Set(doc.wires.flatMap((w) => [w.from, w.to]).map((r) => net.pin(r.part, r.pin)?.net));
+  const ends = netsInUse(doc, net), io = boardSpec(doc.parts.find((p) => p.id === board)?.type)?.io ?? [];
   const hold = { [button]: { pressed: true } }, felt: Felt[] = [];
-  for (const name of IO_PINS) {
+  for (const name of io) {
     if (!ends.has(net.netOf(board, name))) continue;
     for (const mode of ["input_pullup", "input"] as const) {
       const pins = { [board]: { [name]: { mode, level: 0 } as PinState } };
@@ -33,7 +32,7 @@ export interface Rig { lamps: Lamp[]; buttons: Button[] }
 
 /** What a sketch could control on this bench. Parts no pin can switch or sense are left out. */
 export function readRig(doc: ProjectDoc): Rig {
-  const board = doc.parts.find((p) => p.type === "arduino-uno")?.id, rig: Rig = { lamps: [], buttons: [] };
+  const board = boardPart(doc)?.id, rig: Rig = { lamps: [], buttons: [] };
   if (!board) return rig;
   const net = buildNetlist(doc);
   const lit = new Map<string, Set<0 | 1>>();
