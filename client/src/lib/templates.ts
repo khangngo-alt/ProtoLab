@@ -79,6 +79,30 @@ void loop() {
 `, [["r1", "resistor", "a9", { ohms: 220 }], ["led1", "led", "e13", { color: "blue" }]], [["uno.D9 > c9", BLUE], ["b14 > uno.GND3", BLACK]]),
   },
   {
+    name: "PWM explorer", level: "Beginner", about: "One LED at four brightnesses. Open the Signals tab to see how the pin does it.",
+    doc: () => build(`// The LED gets brighter in four steps.
+// Run it, then open the Signals tab and zoom in on pin 9.
+const int LED = 9;
+
+void setup() {
+  pinMode(LED, OUTPUT);
+}
+
+void loop() {
+  // The pin is only ever HIGH or LOW. It switches 490 times a
+  // second, and the longer it stays HIGH, the brighter it looks.
+  analogWrite(LED, 64);   // HIGH 25% of the time
+  delay(2000);
+  analogWrite(LED, 128);  // 50%
+  delay(2000);
+  analogWrite(LED, 191);  // 75%
+  delay(2000);
+  analogWrite(LED, 255);  // 100%, so it never goes LOW
+  delay(2000);
+}
+`, [["r1", "resistor", "a9", { ohms: 220 }], ["led1", "led", "e13", { color: "yellow" }]], [["uno.D9 > c9", GREEN], ["b14 > uno.GND3", BLACK]]),
+  },
+  {
     name: "Traffic light", level: "Beginner", about: "Three LEDs and a repeating sequence of states.",
     doc: () => build(`// Green, yellow, red, repeat.
 const int RED = 12;
@@ -474,6 +498,61 @@ void loop() {
 }
 `, [["sensor1", "mpu6050", "b4"], ["screen1", "oled", "b21", { address: "0x3C" }]],
     [["e4 > bp2", RED], ["e5 > bn3", BLACK], ["e21 > bn17", BLACK], ["e22 > bp18", RED], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)], ["uno.A4 > e24", BLUE, around(24, 0.7)], ["uno.A5 > e23", YELLOW, around(25, 0)], ["c24 > c7", BLUE], ["d23 > d6", YELLOW]]),
+  },
+  {
+    name: "I2C detective", level: "Advanced", about: "Finds every part on the two I2C wires, then puts one's readings on the other. Watch them talk in the Signals tab.",
+    doc: () => build(`// Finds the parts on the I2C wires, then puts them to work.
+// Open the Signals tab and zoom in on A4 to read the messages.
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+Adafruit_MPU6050 mpu;  // 0x68
+
+// Calls every address in turn. A part that hears its own answers.
+void findParts() {
+  Serial.println("Looking for parts...");
+  for (int address = 1; address < 127; address++) {
+    Wire.beginTransmission(address);
+    if (Wire.endTransmission() == 0) {
+      Serial.print("Found one at 0x");
+      Serial.println(address, HEX);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(9600);
+  Wire.begin();
+  findParts();
+  lcd.init();
+  lcd.backlight();
+  mpu.begin();
+}
+
+// Writes over the old number, so the screen never has to be cleared.
+void show(int row, const char* name, float degrees) {
+  lcd.setCursor(0, row);
+  lcd.print(name);
+  lcd.print(degrees, 0);
+  lcd.print((char)223);  // the degree sign on this screen
+  lcd.print("   ");
+}
+
+void loop() {
+  sensors_event_t a, g, temp;
+  mpu.getEvent(&a, &g, &temp);
+  show(0, "Right: ", atan2(a.acceleration.x, a.acceleration.z) * 57.3);
+  show(1, "Back:  ", atan2(a.acceleration.y, a.acceleration.z) * 57.3);
+  delay(200);
+}
+`, [["sensor1", "mpu6050", "b20"], ["lcd1", "lcd-i2c", "35,4", { address: "0x27", contrast: 0.6 }]],
+    [["e20 > bp16", RED], ["e21 > bn17", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)],
+      ["bn25 > lcd1.GND", BLACK, [{ x: 32.6, y: -7 }, { x: 32.6, y: 4 }]], ["bp25 > lcd1.VCC", RED, [{ x: 31.8, y: -6 }, { x: 31.8, y: 5 }]],
+      ["uno.A4 > lcd1.SDA", BLUE, [{ x: 24, y: 22.3 }, { x: 31, y: 22.3 }, { x: 31, y: 6 }]], ["uno.A5 > lcd1.SCL", YELLOW, [{ x: 25, y: 21.6 }, { x: 30.2, y: 21.6 }, { x: 30.2, y: 7 }]],
+      ["e23 > lcd1.SDA", BLUE, [{ x: 31, y: -17 }, { x: 31, y: 6 }]], ["d22 > lcd1.SCL", YELLOW, [{ x: 30.2, y: -18 }, { x: 30.2, y: 7 }]]]),
   },
   {
     name: "Reaction game", level: "Advanced", about: "Press the button as soon as the screen says NOW, and see your time. The knob sets the screen's contrast.",

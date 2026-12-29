@@ -75,3 +75,13 @@ test("every template has a level that matches how much there is to wire", () => 
   for (const { level } of LEVELS) expect(wires(level).length).toBeGreaterThanOrEqual(3);
   expect(Math.max(...wires("Beginner"))).toBeLessThanOrEqual(7); expect(mean(wires("Beginner"))).toBeLessThan(mean(wires("Intermediate"))); expect(mean(wires("Intermediate"))).toBeLessThan(mean(wires("Advanced")));
 });
+
+test("the PWM explorer steps through four widths", () => {
+  const s = start("PWM explorer"); s.record(); s.advance(8000);
+  expect(s.recorder!.pins.D9.flatMap((e) => (e.k === "pwm" ? [Math.round(e.duty * 100)] : e.k === "level" && e.v === 1 ? [100] : []))).toEqual([25, 50, 75, 100]);
+});
+test("the I2C detective finds both parts, then shows the tilt", () => {
+  const s = start("I2C detective"); s.advance(1500);
+  expect(s.takeSerial()).toBe("Looking for parts...\r\nFound one at 0x27\r\nFound one at 0x68\r\n"); expect(screen(s, "lcd1")).toBe("Right: 0°\nBack:  0°");
+  s.interact("sensor1", { tiltX: 30, tiltY: 0 }); s.advance(600); expect(screen(s, "lcd1")).toBe("Right: 30°\nBack:  0°");
+});

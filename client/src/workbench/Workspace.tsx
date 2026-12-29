@@ -5,14 +5,16 @@ import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resiz
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import type { Move } from "../circuit/coach";
+import { pinNames } from "../circuit/pinNames";
 import { buildNetlist } from "../circuit/netlist";
 import { CodeEditor } from "../editor/CodeEditor";
 import { SerialMonitor } from "../editor/SerialMonitor";
+import { SignalPanel } from "../editor/SignalPanel";
 import { SerialPlotter } from "../editor/SerialPlotter";
 import { emptyPlot } from "../editor/plot";
 import { AccountMenu } from "../lib/AccountMenu";
 import { Logo, messageOf } from "../lib/Logo";
-import { useSim } from "../runtime/useSim";
+import { noSignals, useSim } from "../runtime/useSim";
 import { TaPanel } from "../ta/TaPanel";
 import { TerminalPanel } from "../ta/TerminalPanel";
 import { useCoach } from "../ta/useCoach";
@@ -34,7 +36,9 @@ export default function Workspace() {
   const sim = useSim();
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
-  const [tab, setTab] = useState<"ta" | "chat" | "serial" | "plot">("ta");
+  const [tab, setTab] = useState<"ta" | "chat" | "serial" | "plot" | "signals">("ta");
+  /** The pin picked in the Signals tab, ringed on the bench. */
+  const [marked, setMarked] = useState<string | null>(null);
   const codePanel = useRef<PanelImperativeHandle | null>(null);
   const [hidden, setHidden] = useState(() => localStorage.getItem(HIDE_CODE) === "1");
   const showCode = (show: boolean) => { if (show) codePanel.current?.resize("56%"); else codePanel.current?.collapse(); };
@@ -42,7 +46,7 @@ export default function Workspace() {
   const load = useMemo(() => async () => { try { open(await store.get(id), store); } catch (e) { setError(messageOf(e)); } }, [id, open, store]);
   useEffect(() => {
     void load();
-    return () => { useSim.getState().stop(); useSim.setState({ act: {}, serial: "", plot: emptyPlot, error: null }); void close(); };
+    return () => { useSim.getState().stop(); useSim.setState({ act: {}, serial: "", plot: emptyPlot, signals: noSignals, error: null }); void close(); };
   }, [load, close]);
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (hasUnsaved()) e.preventDefault(); };
@@ -55,6 +59,7 @@ export default function Workspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [doc?.parts, doc?.wires]);
 
+  const names = useMemo(() => (doc && net ? pinNames(doc, net) : {}), [doc?.parts, net]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = sim.status === "running";
   // A paused run describes the old wiring, so any rewiring clears it.
   const paused = sim.status === "paused";
@@ -134,7 +139,7 @@ export default function Workspace() {
       <Group orientation="horizontal" className="min-h-0 flex-1">
         <Panel defaultSize={230} minSize={180} maxSize={360}><Drawer add={add} hasBoard={boardOf(doc) !== null} /></Panel>
         <Handle />
-        <Panel minSize={320}><Workbench key={id} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} /></Panel>
+        <Panel minSize={320}><Workbench key={id} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Panel>
         <Handle />
         <Panel defaultSize={420} minSize={300}>
           <Group orientation="vertical">
@@ -158,16 +163,16 @@ export default function Workspace() {
             <Handle vertical />
             <Panel minSize={120}>
               <div className="flex h-full flex-col bg-panel">
-                <div role="tablist" className="flex h-9 shrink-0 border-b border-line text-sm">
-                  {([["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"]] as const).map(([k, label]) => (
-                    <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-2 border-b-2 px-3 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
+                <div role="tablist" className="flex h-9 shrink-0 overflow-x-auto overflow-y-hidden border-b border-line text-sm">
+                  {([["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"], ["signals", "Signals"]] as const).map(([k, label]) => (
+                    <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 border-b-2 px-2.5 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
                       {label}{k === "ta" && count > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${danger ? "bg-danger" : "bg-amber"}`}>{count}</span>}
                     </button>
                   ))}
                   {hidden && <button className="btn btn-bare my-auto mr-1 ml-auto h-7 px-2 text-xs" onClick={() => showCode(true)}><Code className="size-3.5" />Show code</button>}
                 </div>
                 {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></p>}
-                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} /> : tab === "plot" ? <SerialPlotter /> : <SerialMonitor />}</div>
+                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>

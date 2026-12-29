@@ -38,7 +38,7 @@ export function pulseAt(entries: Entry[], t: number, now: number): Pulse | null 
   return best;
 }
 
-export interface Said { t: number; end: number; text: string; /** Nobody answered, or the byte makes no sense. */ bad?: boolean; /** Where it stands in an I2C message. */ role?: "to" | "from" | "byte" }
+export interface Said { t: number; end: number; text: string; /** Nobody answered, or the byte makes no sense. */ bad?: boolean; /** Where it stands in an I2C message. */ role?: "to" | "from" | "byte"; byte?: number }
 const hex = (n: number) => `0x${n.toString(16).toUpperCase().padStart(2, "0")}`;
 const letter = (b: number) => (b === 10 ? "\\n" : b === 13 ? "\\r" : b === 32 ? "space" : b > 32 && b < 127 ? String.fromCharCode(b) : hex(b));
 /** The level at each of a rising list of moments. */
@@ -88,10 +88,15 @@ export function bitAt(entries: Entry[], from: number, to: number): { k: "serial"
   for (let i = Math.max(0, entryAt(entries, from)); i < entries.length && entries[i].t < to; i++) { const e = entries[i]; if ((e.k === "serial" || e.k === "i2c") && e.end > from) return { k: e.k, bit: e.bit }; }
   return null;
 }
-/** Where the bytes sent between two moments sit, taken from what is stored. For views too wide to read each byte. */
-export function bursts(entries: Entry[], from: number, to: number): { t: number; end: number; bad: boolean }[] {
-  const out: { t: number; end: number; bad: boolean }[] = [];
-  for (let i = Math.max(0, entryAt(entries, from)); i < entries.length && entries[i].t < to; i++) { const e = entries[i]; if ((e.k === "serial" || e.k === "i2c") && e.end > from) out.push({ t: e.t, end: e.end, bad: e.k === "i2c" && !e.heard }); }
+/** The messages sent between two moments, taken from what is stored. For views too wide to read each byte. */
+export function bursts(entries: Entry[], from: number, to: number): Said[] {
+  const out: Said[] = [];
+  for (let i = Math.max(0, entryAt(entries, from)); i < entries.length && entries[i].t < to; i++) {
+    const e = entries[i];
+    if (!("end" in e) || e.end <= from) continue;
+    if (e.k === "i2c") out.push({ t: e.t, end: e.end, text: `${hex(e.bytes[0] >> 1)}${e.heard ? "" : " no answer"}`, ...(!e.heard && { bad: true }) });
+    else out.push({ t: e.t, end: e.end, text: e.bytes.slice(0, 60).map((b) => (b === 32 ? " " : b === 13 || b === 10 ? "" : letter(b))).join("") });
+  }
   return out;
 }
 /** Everything readable on a pin between two moments. SDA needs its clock to make sense. */
@@ -107,4 +112,21 @@ export function decode(pins: Record<string, Entry[]>, pin: string, from: number,
   }
   if (pin !== "A4" || !pins.A5) return [];
   return readI2c(edges(own, start, to), edges(pins.A5, start, to)).filter((s) => s.end > from);
+}
+
+/** Everything there is to say about one moment on one pin, in a sentence. */
+export function sayAt(pins: Record<string, Entry[]>, pin: string, t: number, now: number): string {
+  const list = pins[pin], e = list?.[entryAt(list, t)], p = list && pulseAt(list, t, now);
+  if (!p) return "Nothing recorded here";
+  if (p.v === -1) return "Nothing holds this pin HIGH or LOW";
+  if (p.v === 0.5) return "Between LOW and HIGH, so it could read as either";
+  const word = p.v ? "HIGH" : "LOW", byte = "end" in e && t < e.end ? decode(pins, pin, t, t + 0.01)[0] : undefined;
+  if (byte) return `${byte.text === "\\n" ? "new line" : byte.text}${byte.role ? "" : `, byte ${byte.byte}`}, ${word} for ${time(p.to - p.from)}`;
+  return `${word} for ${time(p.to - p.from)}${p.to >= now ? " so far" : ""}${p.hz ? `, ${hertz(p.hz)}, HIGH ${Math.round(p.duty! * 100)}% of the time` : ""}`;
+}
+/** Where to start a live view so that a repeating signal seems to stand still: at a moment the pin goes HIGH. */
+export function steady(entries: Entry[], now: number, span: number): number | null {
+  const list = edges(entries, Math.max(0, now - span * 3), now - span * 0.9);
+  for (let i = list.length - 1; i > 0; i--) if (list[i].v === 1) return list[i].t - span * 0.1;
+  return null;
 }
