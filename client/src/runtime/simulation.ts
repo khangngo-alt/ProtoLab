@@ -13,6 +13,7 @@ import type { Board, Interaction, PinState, PinStates } from "../parts/types";
 import { compile } from "./cpp/compile";
 import { CodeError } from "./errors";
 import type { Hardware } from "./natives";
+import { Recorder, restsAt, type Level } from "./signals";
 import { VM, type Compiled } from "./vm";
 
 export interface LedState { current: number; brightness: number; burned: boolean }
@@ -101,6 +102,12 @@ export class Simulation {
     act: (id) => sim.act[id],
     wait: (us) => { const vm = sim.vm!; vm.wakeAt = Math.max(vm.wakeAt, vm.time) + us; },
     now: () => sim.clock,
+    bits: (pin, make) => {
+      const rec = sim.recorder, vm = sim.vm!, name = sim.pinName(pin);
+      if (!rec) return;
+      sim.mark();
+      make(rec, name, Math.max(vm.wakeAt, vm.time));
+    },
     output: (pin) => { const name = sim.pinName(pin); if (!sim.analogOnly(name)) sim.set(name, { mode: 1, level: 0 }); },
     release: (pin) => sim.set(sim.pinName(pin), { mode: 2, level: 1 }),
     report: (f) => sim.report({ parts: [], wires: [], ...f }),
@@ -136,6 +143,12 @@ export class Simulation {
   private windowStart = 0;
   private leds: Record<string, LedState> = {};
   private seed = 1;
+  /** Set while someone wants to see the signals. It only watches, so a sketch runs the same with or without it. */
+  recorder: Recorder | null = null;
+  /** The board's pins that lead somewhere. */
+  private wired: string[] = [];
+  private unmarked = true;
+  private readonly inputs = new WeakMap<Solution, Map<string, Level>>();
   private out = "";
   private readonly rx: number[] = [];
   private byteUs = 0;
@@ -149,6 +162,7 @@ export class Simulation {
     this.spec = boardSpec(board?.type);
     this.trackCaps();
     this.trackParts();
+    this.trackWires();
     if (!this.board) {
       if (!doc.parts.some((p) => findDef(p.type)?.category === "Power")) this.fail(new CodeError("Nothing here has power. Add an Arduino board to run code, or a battery to power a circuit by itself.", 1));
       return;
@@ -159,12 +173,66 @@ export class Simulation {
   private get clock() { return this.vm?.time ?? this.idleClock; }
   get timeMs() { return this.clock / 1000; }
   takeSerial() { const s = this.out; this.out = ""; return s; }
-  sendSerial(text: string) { this.rx.push(...new TextEncoder().encode(text)); }
-  interact(part: string, state: Interaction) { this.settle(); this.act[part] = { ...this.act[part], ...state }; this.solutions.clear(); this.stepS = MIN_STEP_S;
+  sendSerial(text: string) {
+    const bytes = [...new TextEncoder().encode(text)];
+    this.rx.push(...bytes);
+    if (this.byteUs && bytes.length) this.recorder?.put("D0", { t: this.clock, k: "serial", end: this.clock + bytes.length * this.byteUs, bit: this.byteUs / 10, bytes });
+  }
+  interact(part: string, state: Interaction) { this.settle(); this.act[part] = { ...this.act[part], ...state }; this.solutions.clear(); this.unmarked = true; this.stepS = MIN_STEP_S;
     const eye = state.wave ? this.pirs.get(part) : undefined;
     if (eye && this.clock - eye.on > PIR_WARM_S * 1e6) eye.until = this.clock + PIR_HOLD_S * 1e6;
   }
-  updateDoc(doc: ProjectDoc) { this.settle(); this.doc = doc; this.net = buildNetlist(doc); this.trackCaps(); this.solutions.clear(); this.found.clear(); this.trackParts(); }
+  updateDoc(doc: ProjectDoc) { this.settle(); this.doc = doc; this.net = buildNetlist(doc); this.trackCaps(); this.solutions.clear(); this.found.clear(); this.trackParts(); this.trackWires(); }
+  /** Starts keeping the history of every pin. */
+  record() { this.recorder ??= new Recorder(); this.unmarked = true; return this.recorder; }
+  /** Forgets the history so far. */
+  forget() {
+    if (!this.recorder) return;
+    const was = this.recorder;
+    this.recorder = null;
+    const now = this.record();
+    for (const pin in was.pins) if (was.owns(pin)) now.own(pin, this.clock, restsAt(was.pins[pin].at(-1)!));
+  }
+  private trackWires() {
+    this.unmarked = true;
+    if (!this.spec) return;
+    const holes = new Set(this.doc.parts.filter((p) => findDef(p.type)?.isBreadboard).map((p) => p.id));
+    const busy = new Set(this.net.pins.filter((p) => p.ref.part !== this.board && !holes.has(p.ref.part)).map((p) => p.net));
+    for (const w of this.doc.wires) if (w.from.part === this.board && w.to.part === this.board) busy.add(this.net.netOf(this.board, w.from.pin));
+    this.wired = this.spec.io.filter((name) => busy.has(this.net.netOf(this.board!, name)));
+  }
+  /** How the board reads a pin that isn't an output. */
+  private levelOf(name: string, s: Solution, v = s.voltage(this.board!, name)): Level {
+    const { vcc } = this.spec!;
+    return s.isFloating(this.board!, name) ? -1 : v >= 0.6 * vcc ? 1 : v <= 0.3 * vcc ? 0 : 0.5;
+  }
+  private listening(pins: PinStates) { return [...new Set([...this.wired, ...Object.keys(pins)])].filter((name) => pins[name]?.mode !== "output"); }
+  /** Writes down what every pin has done since its last change, if there was one. */
+  private mark() {
+    const rec = this.recorder, at = this.chargedAt;
+    if (!rec || !this.unmarked || !this.board) return;
+    this.unmarked = false;
+    const pins = this.pins(), movers = Object.keys(pins).filter((n) => pins[n].duty !== undefined);
+    for (const name in pins) {
+      const p = pins[name];
+      if (p.mode === "output") { if (p.duty === undefined) rec.level(name, at, p.level); else rec.pwm(name, at, this.hzOf(name, p), p.duty); }
+    }
+    // With capacitors, inputs follow a curve. settleTimed() writes those down as it goes.
+    if (this.timed) return;
+    const still = (up?: string) => { const l = { ...pins }; for (const m of movers) l[m] = { mode: l[m].mode, level: m === up ? 1 : 0 }; return this.solveAt(l); };
+    const read = (s: Solution, name: string) => {
+      const seen = this.inputs.get(s) ?? this.inputs.set(s, new Map()).get(s)!;
+      let v = seen.get(name);
+      if (v === undefined) seen.set(name, (v = this.levelOf(name, s)));
+      return v;
+    };
+    const base = still();
+    for (const name of this.listening(pins)) {
+      const v = read(base, name), by = movers.find((m) => read(still(m), name) !== v);
+      if (by === undefined || v === -1) rec.level(name, at, v);
+      else rec.pwm(name, at, this.hzOf(by, pins[by]), pins[by].duty!, v === 1);
+    }
+  }
   /** Keeps the charge of capacitors that are still here. New ones start empty. */
   private trackCaps() { this.caps = Object.fromEntries(this.doc.parts.filter((p) => p.type === "capacitor").map((p) => [p.id, this.caps[p.id] ?? 0])); this.stepS = MIN_STEP_S; }
   /** Gives new moving parts and sensors a starting state, and forgets the ones that are gone. */
@@ -187,8 +255,9 @@ export class Simulation {
     this.state = { ...this.state, [part]: { ...was, ...next } };
     this.stateKey = JSON.stringify(this.state);
     this.stepS = MIN_STEP_S;
+    this.unmarked = true;
   }
-  private at(time: number, run: () => void) { let k = this.events.length; while (k && this.events[k - 1].at > time) k--; this.events.splice(k, 0, { at: time, run }); }
+  private at(time: number, run: () => void) { let k = this.events.length; while (k && this.events[k - 1].at > time) k--; this.events.splice(k, 0, { at: time, run }); if (this.vm) this.vm.stop = Math.min(this.vm.stop, time); }
   private due() { while (this.events.length && this.events[0].at <= this.clock) this.events.shift()!.run(); }
   /** True when a part has the voltage it needs and shares the board's GND. */
   private powered(part: string, s: Solution): boolean {
@@ -265,6 +334,8 @@ export class Simulation {
     this.vm = new VM(this.program!, this.hardware(), this.clock);
     this.vm.wakeAt = this.bootAt;
     this.restarts++;
+    this.unmarked = true;
+    this.recorder?.restart(this.clock);
     this.stepS = MIN_STEP_S;
   }
   private get timed() { for (const _ in this.caps) return true; return false; }
@@ -320,6 +391,7 @@ export class Simulation {
     const dt = this.clock - this.chargedAt;
     if (dt <= 0) return;
     const from = this.chargedAt, pins = this.pins();
+    this.mark();
     this.chargedAt = this.clock;
     if (this.timed) this.settleTimed(pins, from, this.clock);
     else pwmSlices(pins, (levels, share) => { const s = this.solveAt(levels); this.check(s); this.collect(s, dt * share); });
@@ -333,7 +405,7 @@ export class Simulation {
       if (e.el.kind !== "D" || e.el.silent || s.amps[k] <= LED_BURN_A || this.halted) return;
       this.burned.add(lightKey(e.part, e.el.name)); blew = true;
     });
-    if (blew) this.solutions.clear();
+    if (blew) { this.solutions.clear(); this.unmarked = true; }
   }
   /** Adds up the charge through every light and buzzer. */
   private collect(s: Solution, us: number) {
@@ -348,6 +420,7 @@ export class Simulation {
   /** With capacitors, voltages depend on history: follow every PWM edge and take steps small enough to draw the curve. */
   private settleTimed(pins: PinStates, from: number, to: number) {
     const moving = Object.entries(pins).filter(([, p]) => p.duty !== undefined).map(([name, p]) => ({ name, duty: p.duty!, period: 1e6 / this.hzOf(name, p) }));
+    const watch = this.recorder && this.board ? this.listening(pins) : [];
     for (let t = from; t < to && !this.halted;) {
       let next = to;
       const levels = { ...pins };
@@ -359,11 +432,13 @@ export class Simulation {
       const base = this.solveAt(levels);
       this.check(base);
       if (moving.length) this.stepS = Math.min(this.stepS, 1e-4);
+      const loose = new Set(watch.filter((name) => this.levelOf(name, base) === -1));
       for (let left = (next - t) / 1e6; left > 1e-12;) {
         let h = Math.min(this.stepS, left), s = base.after(h, this.caps), moved = this.furthest(s);
         while (moved > STEP_V && h > MIN_STEP_S) { h = Math.max(MIN_STEP_S, h / 2); s = base.after(h, this.caps); moved = this.furthest(s); }
         for (const id in this.caps) this.caps[id] = s.voltage(id, "P") - s.voltage(id, "N");
         this.collect(s, h * 1e6);
+        for (const name of watch) this.recorder!.level(name, next - left * 1e6, loose.has(name) ? -1 : this.levelOf(name, s));
         left -= h;
         this.stepS = moved < STEP_V / 3 ? h * 2 : h;
       }
@@ -452,6 +527,7 @@ export class Simulation {
     if (to.mode === r.mode && to.level === r.level && to.duty === r.duty && to.hz === r.hz) return;
     this.settle();
     Object.assign(r, to);
+    this.unmarked = true;
     this.stepS = MIN_STEP_S;
     this.triggers();
   }
@@ -508,11 +584,18 @@ export class Simulation {
     const part = this.doc.parts.find((p) => p.type === "dht" && this.net.netOf(p.id, "DATA") === pin && this.powered(p.id, s));
     Object.assign(d, { at: this.clock, temp: NaN, humid: NaN, asked: { temp: 0, humid: 0 } });
     d.asked[what] = 1;
+    const began = this.vm!.time, line = (v: 0 | 1, at: number) => this.recorder?.put(d.pin, { t: began + at, k: "level", v });
+    this.mark();
+    // The board asks by holding the wire LOW. A sensor that hears it answers with 40 bits, and a longer HIGH is a 1.
+    line(0, 0); line(1, 18_000);
     this.vm!.wakeAt = this.vm!.time + 23_000;
     if (!part) return NaN;
     const kind = dhtKind(part), { step, ...limits } = DHT_LIMITS[kind], act = this.act[part.id];
     const [temp, humid] = (["temp", "humid"] as const).map((k) => { const [lo, hi] = limits[k]; return Math.round(Math.min(hi, Math.max(lo, Number(act?.[k] ?? CLIMATE[k]))) / step); });
     const bytes = kind === "DHT11" ? [humid, 0, temp, 0] : [humid >> 8, humid & 255, (Math.abs(temp) >> 8) | (temp < 0 ? 128 : 0), Math.abs(temp) & 255];
+    let at = 18_040, low = false;
+    for (const us of [80, 80, ...[...bytes, bytes.reduce((a, b) => a + b, 0) & 255].flatMap((b) => [7, 6, 5, 4, 3, 2, 1, 0].flatMap((n) => [50, (b >> n) & 1 ? 70 : 26])), 50]) { line(low ? 1 : 0, at); low = !low; at += us; }
+    line(1, at);
     const old = d.type === 11 || d.type === 12;
     d.humid = old ? bytes[0] + (bytes[1] & 15) * 0.1 : (bytes[0] * 256 + bytes[1]) * 0.1;
     d.temp = old ? bytes[2] + (bytes[3] & 15) * 0.1 : ((bytes[2] & 127) * 256 + bytes[3]) * 0.1 * (bytes[2] & 128 ? -1 : 1);
@@ -535,7 +618,13 @@ export class Simulation {
         if (mode === 1 && this.analogOnly(name)) return;
         this.set(name, { mode, level: mode === 2 ? 1 : mode === 0 ? 0 : this.reg(name).level });
       },
-      digitalWrite: (p, v) => { const name = this.pinName(p); if (!this.analogOnly(name)) this.set(name, { level: v ? 1 : 0 }); },
+      digitalWrite: (p, v) => {
+        const name = this.pinName(p);
+        if (this.analogOnly(name)) return;
+        // Serial keeps its two pins, whatever the sketch writes to them.
+        if (!(this.byteUs && p < 2)) this.recorder?.free(name);
+        this.set(name, { level: v ? 1 : 0 });
+      },
       analogWrite: (p, v) => {
         const name = this.pinName(p);
         if (this.analogOnly(name)) return;
@@ -579,9 +668,10 @@ export class Simulation {
         if (hz < 31) throw new CodeError("tone() can't play notes below 31 Hz. Use noTone() to stop the sound.", 0);
         this.set(name, { mode: 1, level: 1, duty: 0.5, hz });
         this.toning = { pin: name, until: ms ? this.clock + ms * 1000 : Infinity };
+        this.vm!.stop = Math.min(this.vm!.stop, this.toning.until);
       },
       noTone: (p) => { if (this.toning?.pin === this.pinName(p)) this.silence(); },
-      serialBegin: (baud) => { if (baud < 300) throw new CodeError("Use a standard speed such as Serial.begin(9600)", 0); this.byteUs = 10e6 / baud; },
+      serialBegin: (baud) => { if (baud < 300) throw new CodeError("Use a standard speed such as Serial.begin(9600)", 0); this.byteUs = 10e6 / baud; this.mark(); for (const pin of ["D0", "D1"]) this.recorder?.own(pin, this.clock, 1); },
       serialWrite: (text) => {
         if (!this.byteUs) {
           this.report({
@@ -590,8 +680,9 @@ export class Simulation {
           });
           return;
         }
-        const t = this.vm!.time;
-        this.txEnd = Math.max(this.txEnd, t) + new TextEncoder().encode(text).length * this.byteUs;
+        const t = this.vm!.time, bytes = [...new TextEncoder().encode(text)], start = Math.max(this.txEnd, t);
+        this.txEnd = start + bytes.length * this.byteUs;
+        if (bytes.length) this.recorder?.put("D1", { t: start, k: "serial", end: this.txEnd, bit: this.byteUs / 10, bytes });
         if (this.txEnd - t > TX_BUFFER * this.byteUs) this.vm!.wakeAt = this.txEnd - TX_BUFFER * this.byteUs;
         this.out += text;
       },
