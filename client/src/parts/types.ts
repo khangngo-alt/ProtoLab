@@ -41,7 +41,7 @@ export interface Board {
 /** What a chip can tell about its own pins. `drivenWith` is true when something sets this pin's voltage relative to the other. */
 export interface Senses { volts(pin: string): number; drivenWith(pin: string, ref: string): boolean }
 
-export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number" | "range"; /** What the student is doing right now, so it is never saved. */ live?: boolean; choices?: string[]; min?: number; max?: number; step?: number; unit?: string; /** Where a live setting begins. */ start?: number }
+export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number" | "range" | /** A button that does something once. */ "press"; /** What the student is doing right now, so it is never saved. */ live?: boolean; choices?: string[]; min?: number; max?: number; step?: number; unit?: string; /** Where a live setting begins. */ start?: number }
 
 export interface PartDefinition {
   type: string;

@@ -29,8 +29,6 @@ export const Slide = ({ side }: { side: 0 | 1 }) => (
   </g>
 );
 
-/** Travel of the light slider, in drawing units from the part's origin. */
-export const LIGHT_TRACK = { x: -14, w: 48, y: -40 };
 export const LightSensor = ({ light }: { light: number }) => (
   <g>
     <path d="M0 0L6 -8M20 0L14 -8" stroke="#aab3bb" strokeWidth="1.8" strokeLinecap="round" />
@@ -38,16 +36,4 @@ export const LightSensor = ({ light }: { light: number }) => (
     <path d="M4 -19H16C18 -19 18 -16 16 -16H4C2 -16 2 -13 4 -13H16C18 -13 18 -10 16 -10H5" fill="none" stroke="#b5432f" strokeWidth="1.6" strokeLinecap="round" />
     <circle cx="10" cy="-14" r="10.5" fill="#0b1016" opacity={0.6 * (1 - light)} />
   </g>
-);
-/** Sets how bright it is around a sensor. Drawn above everything, so no part can cover it. */
-export const LightSlider = ({ id, light }: { id: string; light: number }) => (
-  <g data-light={id} style={{ cursor: "ew-resize" }}>
-      <rect x={LIGHT_TRACK.x - 18} y={LIGHT_TRACK.y - 10} width={LIGHT_TRACK.w + 36} height="20" rx="10" fill="#1f262e" stroke="#38434f" />
-      <path d={`M${LIGHT_TRACK.x} ${LIGHT_TRACK.y}h${LIGHT_TRACK.w}`} stroke="#38434f" strokeWidth="3" strokeLinecap="round" />
-      <path d={`M${LIGHT_TRACK.x} ${LIGHT_TRACK.y}h${LIGHT_TRACK.w * light}`} stroke="#f5b83d" strokeWidth="3" strokeLinecap="round" />
-      <path d="M-22.4 -44.2A4.6 4.6 0 1 0 -20.6 -37.6A5.2 5.2 0 0 1 -22.4 -44.2Z" fill="#9dabb9" />
-      <circle cx="43" cy="-40" r="2.8" fill="#f5b83d" />
-      {Array.from({ length: 8 }, (_, i) => <path key={i} d="M43 -44.4V-46" transform={`rotate(${i * 45} 43 -40)`} stroke="#f5b83d" strokeWidth="1.2" strokeLinecap="round" />)}
-      <circle cx={LIGHT_TRACK.x + LIGHT_TRACK.w * light} cy={LIGHT_TRACK.y} r="5.5" fill="#f2f5f7" stroke="#0b0e11" />
-    </g>
 );

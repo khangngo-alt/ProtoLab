@@ -215,7 +215,9 @@ export class Simulation {
         let emf = now + (goal - now) * (1 - Math.exp(-span / MOTOR_LAG_US));
         if (Math.abs(goal - emf) < 0.03) emf = goal;
         this.spin.set(p.id, emf);
-        this.live[p.id] = { speed: Math.max(-1.5, Math.min(1.5, emf / MOTOR_FULL_V)) };
+        const speed = Math.max(-1.5, Math.min(1.5, emf / MOTOR_FULL_V));
+        // Drawn at two turns a second at most. Any faster and the eye sees it going backwards.
+        this.live[p.id] = { speed, turn: ((this.live[p.id]?.turn ?? 0) + (speed * 720 * span) / 1e6) % 360 };
         // Coarse steps, so that a motor at a steady speed keeps using the same solution.
         if (Math.abs(emf - Number(this.state[p.id].emf)) >= 0.05 || (!emf && this.state[p.id].emf)) this.change(p.id, { emf: Math.round(emf * 20) / 20 });
         break;

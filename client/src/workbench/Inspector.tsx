@@ -4,6 +4,7 @@ import type { PropField } from "../parts/types";
 import { defOf } from "../parts/registry";
 import { formatOhms, parseOhms } from "../parts/resistor";
 import { editWire, removeItems, rotatePart, setProp, COLOR_NAMES, WIRE_COLORS } from "./edit";
+import { distanceText } from "./art/controls";
 import { ROOM_LIGHT } from "../parts/ldr";
 import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
@@ -31,6 +32,7 @@ export function Inspector() {
       <p className="text-xs text-mute">{def.summary}</p>
       {def.fields.map((f) => f.kind === "ohms"
         ? <OhmsField key={id + f.key} label={f.label} ohms={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
+        : f.kind === "press" ? <PressField key={id + f.key} f={f} id={id} />
         : f.kind === "range" ? <RangeField key={id + f.key} f={f} id={id} />
         : f.kind === "number"
         ? <NumberField key={id + f.key} f={f} value={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
@@ -50,9 +52,14 @@ const Shell = ({ title, actions, children }: { title: string; actions: React.Rea
     {children}
   </section>
 );
+function PressField({ f, id }: { f: PropField; id: string }) {
+  const { status, interact } = useSim();
+  return <button className="btn btn-quiet h-8 justify-center" disabled={status !== "running"} onClick={() => interact(id, { [f.key]: true })}>{f.label}</button>;
+}
 function RangeField({ f, id }: { f: PropField; id: string }) {
   const { doc, edit, checkpoint } = useProject(), { act, interact } = useSim();
-  const saved = Number(doc!.parts.find((p) => p.id === id)?.props[f.key] ?? 0.5), value = f.live ? Number(act[id]?.[f.key] ?? ROOM_LIGHT) : saved;
+  const saved = Number(doc!.parts.find((p) => p.id === id)?.props[f.key] ?? 0.5), value = f.live ? Number(act[id]?.[f.key] ?? f.start ?? ROOM_LIGHT) : saved;
+  const text = f.key === "cm" ? distanceText(value) : f.unit ? `${value}${f.unit}` : `${Math.round(value * 100)}%`;
   // One drag, or one key press, is one step to undo.
   const fresh = useRef(true), begin = () => { fresh.current = true; };
   const change = (v: number) => {
@@ -62,8 +69,8 @@ function RangeField({ f, id }: { f: PropField; id: string }) {
   };
   return (
     <label className="flex items-center gap-3 text-sm">{f.label}
-      <input type="range" className="min-w-0 flex-1 accent-amber" min={f.min} max={f.max} step={f.step} value={value} onPointerDown={begin} onKeyDown={begin} onChange={(e) => change(Number(e.target.value))} />
-      <span className="w-10 text-right font-mono text-xs text-mute">{Math.round(value * 100)}%</span>
+      <input type="range" className="min-w-0 flex-1 accent-amber" min={f.min} max={f.max} step={f.step} value={value} aria-valuetext={text} onPointerDown={begin} onKeyDown={begin} onChange={(e) => change(Number(e.target.value))} />
+      <span className={`${f.key === "cm" ? "w-14" : "w-10"} text-right font-mono text-xs text-mute`}>{text}</span>
     </label>
   );
 }

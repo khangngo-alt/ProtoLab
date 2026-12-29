@@ -19,8 +19,7 @@ import { useCoach } from "../ta/useCoach";
 import { download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
 import { Checkpoints } from "./Checkpoints";
 import { Drawer } from "./Drawer";
-import { addPart } from "./edit";
-import { bounds } from "./Scene";
+import { freeSpot, addPart } from "./edit";
 import { hasUnsaved, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
 
@@ -94,11 +93,8 @@ export default function Workspace() {
   if (!doc || !net || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
 
   const add = (type: string) => {
-    const b = bounds(doc);
-    // New parts appear below the circuit, each beside the last, so they never plug in by accident.
-    const loose = doc.parts.length;
     let made = "";
-    edit((d) => { const r = addPart(d, type, b.x + 4 + ((loose * 7) % 42), b.y + b.h + 5); made = r.id; return r.doc; });
+    edit((d) => { const at = freeSpot(d, type), r = addPart(d, type, at.x, at.y); made = r.id; return r.doc; });
     select(made);
   };
   const replace = (next: ProjectDoc) => {

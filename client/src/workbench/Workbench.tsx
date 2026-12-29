@@ -7,7 +7,8 @@ import { turnOf } from "../parts/potentiometer";
 import { sideOf } from "../parts/slideSwitch";
 import { useSound } from "../runtime/sound";
 import { useSim } from "../runtime/useSim";
-import { DIAL, LIGHT_TRACK, SWEEP } from "./art/inputs";
+import { DIAL, SWEEP } from "./art/inputs";
+import { setControl } from "./art/controls";
 import { addPart, addWire, editWire, hitTest, movePart, moveWireEnd, pinAt, removeItems, rotatePart, setProp, wireEndAt, wirePath, type WireEnd } from "./edit";
 import { Inspector } from "./Inspector";
 import { Meter, PROBE_COLOR, type Probe, type Probes } from "./Meter";
@@ -22,7 +23,7 @@ type Drag =
   | { kind: "bend"; wire: string; index: number; moved: boolean }
   | { kind: "press"; id: string }
   | { kind: "turn"; id: string; angle: number; turn: number; moved: boolean }
-  | { kind: "light"; id: string }
+  | { kind: "control"; id: string; key: string }
   /** Pressed on a plugged-in wire. A click starts a new wire here; a drag moves this one. */
   | { kind: "end"; at: WireEnd; pin: PinRef | null; sx: number; sy: number; moved: boolean }
   | { kind: "draw"; from: PinRef; sx: number; sy: number; moved: boolean };
@@ -59,7 +60,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
   const fit = useCallback(() => {
     const el = box.current, d = useProject.getState().doc;
     if (!el || !d) return;
-    const b = bounds(d), pad = 48;
+    const b = bounds(d, true), pad = 48;
     const k = Math.min(2.5, Math.max(0.2, Math.min((el.clientWidth - pad * 2) / (b.w * U), (el.clientHeight - pad * 2) / (b.h * U))));
     setView({ k, x: (el.clientWidth - b.w * U * k) / 2 - b.x * U * k, y: (el.clientHeight - b.h * U * k) / 2 - b.y * U * k });
   }, []);
@@ -107,7 +108,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
   /** This point as the part sees it, before rotation. */
   const within = (part: Part, p: Pt) => rotate(p.x - part.x, p.y - part.y, (360 - part.rotation) % 360);
   const angleOn = (part: Part, p: Pt) => { const q = within(part, p); return (Math.atan2(q.y - DIAL.y, q.x - DIAL.x) * 180) / Math.PI; };
-  const setLight = (part: Part, p: Pt) => interact(part.id, { light: Math.min(1, Math.max(0, (within(part, p).x * U - LIGHT_TRACK.x) / LIGHT_TRACK.w)) });
+  const control = (part: Part, key: string, p: Pt) => { const q = within(part, p); interact(part.id, setControl(part.type, key, { x: q.x * U, y: q.y * U })); };
   const down = (e: RPointerEvent<SVGSVGElement>) => {
     if (e.button === 1) { drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
     if (e.button !== 0) return;
@@ -123,10 +124,11 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       drag.current = { kind: "bend", wire: selected, index, moved: false };
       return;
     }
-    const slider = !draft && !placing && target.closest<SVGElement>("[data-light]");
+    const slider = !draft && !placing && target.closest<SVGElement>("[data-control]");
     if (slider) {
-      const part = doc.parts.find((x) => x.id === slider.dataset.light)!;
-      drag.current = { kind: "light", id: part.id }; setLight(part, p);
+      const part = doc.parts.find((x) => x.id === slider.dataset.control)!, key = slider.dataset.key!;
+      if (key !== "wave") drag.current = { kind: "control", id: part.id, key };
+      control(part, key, p);
       return;
     }
     const hit = hitTest(doc, net, p.x, p.y);
@@ -168,7 +170,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       setHover(pinAt(doc, net, p.x, p.y));
       return;
     }
-    if (g.kind === "light") { const part = doc.parts.find((x) => x.id === g.id); if (part) setLight(part, p); return; }
+    if (g.kind === "control") { const part = doc.parts.find((x) => x.id === g.id); if (part) control(part, g.key, p); return; }
     if (g.kind === "turn") {
       const part = doc.parts.find((x) => x.id === g.id);
       if (!part) return;

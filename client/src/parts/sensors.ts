@@ -26,7 +26,7 @@ export const ultrasonic: PartDefinition = {
 };
 
 export const CLIMATE = { temp: 22, humid: 45 };
-export const DHT_LIMITS = { DHT11: { temp: [0, 50], humid: [20, 90], step: 1 }, DHT22: { temp: [-40, 80], humid: [0, 100], step: 0.1 } } as const;
+export const DHT_LIMITS = { DHT11: { temp: [0, 50], humid: [20, 80], step: 1 }, DHT22: { temp: [-40, 80], humid: [0, 100], step: 0.1 } } as const;
 export const dhtKind = (p: { props: Record<string, unknown> }): "DHT11" | "DHT22" => (p.props.kind === "DHT22" ? "DHT22" : "DHT11");
 export const dht: PartDefinition = {
   type: "dht", name: "Temperature sensor (DHT11/22)", category: "Inputs", spoken: "temperature sensor",
@@ -55,7 +55,7 @@ export const pir: PartDefinition = {
   keywords: ["pir", "motion", "movement", "hc-sr501", "infrared", "alarm", "sensor"],
   pins: [VCC("5-12V"), { name: "OUT", x: 1, y: 0, label: "Out", rating: "3.3V signal", about: "HIGH after movement, LOW otherwise. Read it with digitalRead()." }, { name: "GND", x: 2, y: 0, rating: "0V", about: "Wire it to GND." }],
   box: { x: -3, y: -8.4, w: 8, h: 8.8 },
-  joined: [], pluggable: true, defaults: {}, fields: [],
+  joined: [], pluggable: true, defaults: {}, fields: [{ key: "wave", label: "Wave at it", kind: "press", live: true }],
   power: { plus: "VCC", minus: "GND", min: 4.5, max: 20, signals: ["OUT"] },
   elements: (_p, _pins, act) => [uses(0.001), output("OUT", act.off ? undefined : act.out ? 3.3 : 0)],
 };
