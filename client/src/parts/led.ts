@@ -9,6 +9,7 @@ export const LED_BURN_A = 0.05;
 export const led: PartDefinition = {
   type: "led",
   name: "LED",
+  spoken: "LED",
   category: "Outputs",
   summary: "Lights up when current flows from its long leg to its short leg. Always needs a resistor.",
   keywords: ["light", "diode", "red", "green", "blue", "yellow"],

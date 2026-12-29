@@ -36,7 +36,7 @@ export class VM {
   }
 
   private enter(index: number, argc: number, line: number) {
-    if (this.frames.length >= MAX_DEPTH) throw new CodeError("Too many functions calling each other. A real Uno would run out of memory and restart.", line);
+    if (this.frames.length >= MAX_DEPTH) throw new CodeError("Too many functions calling each other. A real board would run out of memory and restart.", line);
     const fn = this.prog.fns[index];
     const locals: Value[] = new Array(fn.locals).fill(0);
     for (let i = argc - 1; i >= 0; i--) locals[i] = this.stack.pop()!;

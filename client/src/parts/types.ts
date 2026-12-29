@@ -11,7 +11,7 @@ export interface PinDef {
   about: string;
 }
 
-export interface PinState { mode: "input" | "input_pullup" | "output"; level: 0 | 1; /** 0..1 while PWM is active */ duty?: number }
+export interface PinState { mode: "input" | "input_pullup" | "output"; level: 0 | 1; /** 0..1 while the pin is switching by itself, from PWM or tone() */ duty?: number; /** How often it switches, for tone(). PWM uses the board's own rate. */ hz?: number }
 export type PinStates = Record<string, PinState>;
 /** What the student is doing to the part right now, e.g. holding a button. Never saved. */
 export type Interaction = Record<string, number | boolean>;
@@ -20,14 +20,32 @@ export type Interaction = Record<string, number | boolean>;
 export type Element =
   | { kind: "R"; a: string; b: string; ohms: number; leak?: boolean }
   | { kind: "V"; p: string; n: string; volts: number; rs: number; role: "supply" | "io"; pin: string; /** Holds this current by lowering its voltage, like a bench supply. */ limit?: number }
-  | { kind: "D"; a: string; k: string; vf: number; rs: number };
+  /** `name` tells apart the lights in one part, such as an RGB LED's three. `silent` marks a diode that isn't a light. */
+  | { kind: "D"; a: string; k: string; vf: number; rs: number; name?: string; silent?: boolean }
+  | { kind: "C"; a: string; b: string; farads: number };
 
-export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number"; choices?: string[]; min?: number; max?: number; step?: number; unit?: string }
+export interface Board {
+  /** How messages refer to it: "Uno". */
+  short: string;
+  /** Pins a sketch can use, digital first. */
+  io: string[];
+  /** Pins that only work with analogRead(). */
+  analogOnly: string[];
+  /** PWM pins and how many times a second each one switches. */
+  pwm: Record<string, number>;
+  vcc: number;
+}
+
+export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number" | "range"; /** What the student is doing right now, so it is never saved. */ live?: boolean; choices?: string[]; min?: number; max?: number; step?: number; unit?: string }
 
 export interface PartDefinition {
   type: string;
   name: string;
-  category: "Boards" | "Power" | "Prototyping" | "Basic components" | "Outputs";
+  category: "Boards" | "Power" | "Prototyping" | "Basic components" | "Inputs" | "Outputs";
+  /** Set on parts that run a sketch. */
+  board?: Board;
+  /** What the Lab TA calls it in a sentence: "knob", "RGB LED". Defaults to the name. */
+  spoken?: string;
   summary: string;
   keywords: string[];
   pins: PinDef[];

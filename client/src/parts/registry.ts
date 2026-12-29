@@ -1,12 +1,20 @@
-import { breadboardHalf } from "./breadboard";
+import { breadboardFull, breadboardHalf } from "./breadboard";
+import { activeBuzzer, passiveBuzzer } from "./buzzers";
 import { pushbutton } from "./button";
+import { capacitor } from "./capacitor";
+import { ldr } from "./ldr";
 import { led } from "./led";
+import { rgbLed, sevenSegment } from "./lights";
+import { potentiometer } from "./potentiometer";
+import { slideSwitch } from "./slideSwitch";
 import { battery9v, benchSupply } from "./power";
 import { resistor } from "./resistor";
-import type { PartDefinition } from "./types";
+import type { Part } from "@protolab/shared";
+import { nano } from "./nano";
+import type { Board, PartDefinition } from "./types";
 import { uno } from "./uno";
 
-export const PARTS: PartDefinition[] = [uno, battery9v, benchSupply, breadboardHalf, resistor, pushbutton, led];
+export const PARTS: PartDefinition[] = [uno, nano, battery9v, benchSupply, breadboardHalf, breadboardFull, resistor, capacitor, pushbutton, slideSwitch, potentiometer, ldr, led, rgbLed, sevenSegment, activeBuzzer, passiveBuzzer];
 const byType = new Map(PARTS.map((p) => [p.type, p]));
 export const findDef = (type: string): PartDefinition | undefined => byType.get(type);
 export function defOf(type: string): PartDefinition {
@@ -14,3 +22,8 @@ export function defOf(type: string): PartDefinition {
   if (!d) throw new Error(`Unknown part type "${type}"`);
   return d;
 }
+export const boardSpec = (type: string | undefined): Board | undefined => findDef(type ?? "")?.board;
+/** The part that runs the sketch. A project has one at most. */
+export const boardPart = (doc: { parts: Part[] }): Part | undefined => doc.parts.find((p) => boardSpec(p.type));
+/** Pushes into a breadboard and belongs to the circuit, unlike a controller board that merely plugs in. */
+export const isSmall = (type: string | undefined): boolean => { const d = findDef(type ?? ""); return !!d?.pluggable && !d.board; };

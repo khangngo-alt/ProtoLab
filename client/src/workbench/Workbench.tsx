@@ -1,10 +1,14 @@
-import type { PinRef, ProjectDoc, Wire } from "@protolab/shared";
-import { Gauge, Maximize, Minus, Plus, Redo2, Undo2 } from "lucide-react";
+import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
+import { Gauge, Maximize, Minus, Plus, Redo2, Undo2, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import type { Netlist, PlacedPin } from "../circuit/netlist";
+import { rotate, type Netlist, type PlacedPin } from "../circuit/netlist";
 import { defOf } from "../parts/registry";
+import { turnOf } from "../parts/potentiometer";
+import { sideOf } from "../parts/slideSwitch";
+import { useSound } from "../runtime/sound";
 import { useSim } from "../runtime/useSim";
-import { addPart, addWire, editWire, hitTest, movePart, moveWireEnd, pinAt, removeItems, rotatePart, wireEndAt, wirePath, type WireEnd } from "./edit";
+import { DIAL, LIGHT_TRACK, SWEEP } from "./art/inputs";
+import { addPart, addWire, editWire, hitTest, movePart, moveWireEnd, pinAt, removeItems, rotatePart, setProp, wireEndAt, wirePath, type WireEnd } from "./edit";
 import { Inspector } from "./Inspector";
 import { Meter, PROBE_COLOR, type Probe, type Probes } from "./Meter";
 import { bounds, Ghost, Scene, U, type Marks } from "./Scene";
@@ -14,9 +18,11 @@ export const PART_MIME = "application/x-protolab-part";
 type Pt = { x: number; y: number };
 type Drag =
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
-  | { kind: "part"; id: string; grab: Pt; moved: boolean }
+  | { kind: "part"; id: string; grab: Pt; moved: boolean; /** Slides on a click, if this part is a switch. */ flip?: boolean }
   | { kind: "bend"; wire: string; index: number; moved: boolean }
   | { kind: "press"; id: string }
+  | { kind: "turn"; id: string; angle: number; turn: number; moved: boolean }
+  | { kind: "light"; id: string }
   /** Pressed on a plugged-in wire. A click starts a new wire here; a drag moves this one. */
   | { kind: "end"; at: WireEnd; pin: PinRef | null; sx: number; sy: number; moved: boolean }
   | { kind: "draw"; from: PinRef; sx: number; sy: number; moved: boolean };
@@ -28,7 +34,8 @@ const showLabel = (p: PlacedPin) => p.def.label ?? p.def.name;
 export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Marks; hint: Marks; ghost: ProjectDoc | null }) {
   const { doc: maybeDoc, selected, select, edit, checkpoint, undo, redo, past, future } = useProject();
   const doc = maybeDoc!;
-  const { status, snapshot, interact } = useSim();
+  const { status, snapshot, act, interact } = useSim();
+  const { muted, toggle: toggleMute } = useSound();
   const running = status === "running";
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
@@ -97,6 +104,10 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
     return () => removeEventListener("keydown", onKey);
   }, [draft, edit, moving, placing, redo, select, undo]);
 
+  /** This point as the part sees it, before rotation. */
+  const within = (part: Part, p: Pt) => rotate(p.x - part.x, p.y - part.y, (360 - part.rotation) % 360);
+  const angleOn = (part: Part, p: Pt) => { const q = within(part, p); return (Math.atan2(q.y - DIAL.y, q.x - DIAL.x) * 180) / Math.PI; };
+  const setLight = (part: Part, p: Pt) => interact(part.id, { light: Math.min(1, Math.max(0, (within(part, p).x * U - LIGHT_TRACK.x) / LIGHT_TRACK.w)) });
   const down = (e: RPointerEvent<SVGSVGElement>) => {
     if (e.button === 1) { drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
     if (e.button !== 0) return;
@@ -110,6 +121,12 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       checkpoint();
       if (bend.dataset.ghost) edit((d) => editWire(d, selected, { bends: d.wires.find((w) => w.id === selected)!.bends.toSpliced(index, 0, p) }), false);
       drag.current = { kind: "bend", wire: selected, index, moved: false };
+      return;
+    }
+    const slider = !draft && !placing && target.closest<SVGElement>("[data-light]");
+    if (slider) {
+      const part = doc.parts.find((x) => x.id === slider.dataset.light)!;
+      drag.current = { kind: "light", id: part.id }; setLight(part, p);
       return;
     }
     const hit = hitTest(doc, net, p.x, p.y);
@@ -133,7 +150,8 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
     if (wire) { select(wire.dataset.wire!); return; }
     if (part) {
       select(part.id);
-      drag.current = { kind: "part", id: part.id, grab: { x: p.x - part.x, y: p.y - part.y }, moved: false };
+      if (part.type === "potentiometer" && target.closest("[data-dial]")) { drag.current = { kind: "turn", id: part.id, angle: angleOn(part, p), turn: turnOf(part), moved: false }; return; }
+      drag.current = { kind: "part", id: part.id, grab: { x: p.x - part.x, y: p.y - part.y }, moved: false, flip: !!target.closest("[data-slide]") };
       return;
     }
     select(null);
@@ -150,10 +168,22 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       setHover(pinAt(doc, net, p.x, p.y));
       return;
     }
+    if (g.kind === "light") { const part = doc.parts.find((x) => x.id === g.id); if (part) setLight(part, p); return; }
+    if (g.kind === "turn") {
+      const part = doc.parts.find((x) => x.id === g.id);
+      if (!part) return;
+      const now = angleOn(part, p), by = ((now - g.angle + 540) % 360) - 180;
+      g.angle = now; g.turn = Math.min(1, Math.max(0, g.turn + by / SWEEP));
+      if (!g.moved) { checkpoint(); g.moved = true; setHover(null); }
+      edit((d) => setProp(d, g.id, "turn", Math.round(g.turn * 1000) / 1000), false);
+      return;
+    }
     if (g.kind === "pan") setView((v) => ({ ...v, x: g.vx + e.clientX - g.sx, y: g.vy + e.clientY - g.sy }));
     else if (g.kind === "part") {
+      const to = movePart(doc, g.id, p.x - g.grab.x, p.y - g.grab.y);
+      if (to === doc) return;
       if (!g.moved) { checkpoint(); g.moved = true; setHover(null); }
-      edit((d) => movePart(d, g.id, p.x - g.grab.x, p.y - g.grab.y), false);
+      edit(() => to, false);
     } else if (g.kind === "bend") edit((d) => editWire(d, g.wire, { bends: d.wires.find((w) => w.id === g.wire)!.bends.with(g.index, p) }), false);
   };
   const release = () => {
@@ -173,7 +203,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       const to = pinAt(doc, net, p.x, p.y);
       if (to) edit((d) => addWire(d, g.from, to.ref, []));
       setDraft(null);
-    }
+    } else if (g?.kind === "part" && g.flip && !g.moved) edit((d) => setProp(d, g.id, "side", 1 - sideOf(d.parts.find((x) => x.id === g.id)!)));
     release();
   };
   const drop = (type: string, at: Pt) => {
@@ -205,7 +235,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       <svg className="size-full touch-none select-none" style={{ cursor: moving ? "grabbing" : overEnd && !draft && !placing ? "grab" : hover || draft || placing ? "crosshair" : overPart ? "grab" : "default" }}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { if (drag.current?.kind === "draw") setDraft(null); release(); }} onPointerLeave={() => setHover(null)}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          <Scene doc={still} net={net} snap={snapshot} running={running} pressed={pressed} selected={selected} fault={fault} hint={hint} />
+          <Scene doc={still} net={net} snap={snapshot} running={running} pressed={pressed} act={act} selected={selected} fault={fault} hint={hint} />
           {ghost && <Ghost doc={doc} next={ghost} />}
           {holes.length > 1 && holes.map((h) => <rect key={h.index} x={h.x * U - 3.6} y={h.y * U - 3.6} width="7.2" height="7.2" rx="1.6" fill="#f5b83d" fillOpacity=".55" stroke="#b97a00" strokeWidth=".8" pointerEvents="none" />)}
           {hover && <circle cx={hover.x * U} cy={hover.y * U} r="5" fill="none" stroke="#f5b83d" strokeWidth="2" pointerEvents="none" />}
@@ -238,6 +268,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
       {meter && <Meter doc={doc} net={net} probes={probes} placing={placing} pressed={pressed} place={setPlacing} close={toggleMeter} />}
       <div className="absolute right-3 bottom-3 flex rounded-md border border-line bg-panel p-0.5">
         <button className={`btn px-2 ${meter ? "bg-raised text-amber" : "btn-bare"}`} aria-pressed={meter} onClick={toggleMeter}><Gauge className="size-4" />Multimeter</button>
+        {doc.parts.some((p) => p.type.startsWith("buzzer-")) && <button className="btn btn-bare px-2" title={muted ? "Turn sound on" : "Mute"} aria-label={muted ? "Turn sound on" : "Mute"} aria-pressed={muted} onClick={toggleMute}>{muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}</button>}
         {([[Undo2, "Undo", undo, !past.length], [Redo2, "Redo", redo, !future.length], [Minus, "Zoom out", () => zoom(0.8)], [Plus, "Zoom in", () => zoom(1.25)], [Maximize, "Fit to screen", fit]] as const).map(([Icon, label, run, off]) => (
           <button key={label} className="btn btn-bare px-2" title={label} aria-label={label} disabled={off} onClick={() => run()}><Icon className="size-4" /></button>
         ))}

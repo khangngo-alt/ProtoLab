@@ -263,13 +263,13 @@ export function compile(src: string): Compiled {
 
     /** Remembers which pin a call uses, so the Lab TA can compare the code with the wiring. */
     notePin(name: string, args: Expr[]) {
-      if (!["pinMode", "digitalWrite", "analogWrite", "digitalRead", "analogRead"].includes(name) || !args[0]) return;
+      if (!["pinMode", "digitalWrite", "analogWrite", "digitalRead", "analogRead", "tone"].includes(name) || !args[0]) return;
       const mode = name === "pinMode" && args[1] ? this.constant(args[1]) : undefined;
       const sym = args[0].k === "id" ? this.find(args[0].name) : undefined;
       const fixed = this.constant(args[0]);
-      uses.push({ out: name.endsWith("Write") || mode === 1, value: () => {
+      uses.push({ out: name.endsWith("Write") || name === "tone" || mode === 1, value: () => {
         const v = fixed ?? (sym && !sym.changed ? sym.start : undefined);
-        return v !== undefined && name === "analogRead" && v < 6 ? v + 14 : v;
+        return v !== undefined && name === "analogRead" && v < 8 ? v + 14 : v;
       } });
     }
     native(name: string, n: Native, args: Expr[], line: number): Type {
@@ -358,7 +358,7 @@ export function compile(src: string): Compiled {
           if (e) {
             const n = this.constant(e);
             if (n === undefined) throw new CodeError("An array's size must be a fixed number", d.line);
-            if (n < 1 || n > 2048) throw new CodeError(`An array can't have ${n} items here. An Uno has only 2048 bytes of memory.`, d.line);
+            if (n < 1 || n > 2048) throw new CodeError(`An array can't have ${n} items here. The board has only 2048 bytes of memory.`, d.line);
             return n;
           }
           if (i === 0 && d.init?.k === "list") return d.init.items.length;

@@ -41,3 +41,7 @@
 @media (prefers-reduced-motion: reduce) {
   .wire-live, .fault, .smoke, .ping { animation: none; }
 }
+
+.wave { transform-box: fill-box; transform-origin: center; animation: wave .7s ease-out infinite; }
+@keyframes wave { from { transform: scale(1); opacity: .9; } to { transform: scale(1.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .wave { animation: none; opacity: .5; } }

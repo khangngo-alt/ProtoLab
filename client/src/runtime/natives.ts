@@ -8,6 +8,9 @@ export interface Hardware {
   digitalRead(pin: number): number;
   analogRead(pin: number): number;
   analogWrite(pin: number, v: number): void;
+  /** `ms` of 0 plays until noTone(). */
+  tone(pin: number, hz: number, ms: number): void;
+  noTone(pin: number): void;
   serialBegin(baud: number): void;
   serialWrite(text: string): void;
   serialAvailable(): number;
@@ -35,6 +38,8 @@ export const NATIVES: Record<string, Native> = {
   digitalRead: { args: ["u8"], ret: "i16", us: 3, run: (h, [p]) => h.digitalRead(n(p)) },
   analogRead: { args: ["u8"], ret: "i16", us: 112, run: (h, [p]) => h.analogRead(n(p)) },
   analogWrite: { args: ["u8", "i16"], ret: "void", us: 6, run: (h, [p, v]) => h.analogWrite(n(p), n(v)) },
+  tone: { args: ["u8", "u16", "u32"], optional: 1, ret: "void", us: 10, run: (h, [p, f, ms]) => h.tone(n(p), n(f), ms === undefined ? 0 : n(ms)) },
+  noTone: { args: ["u8"], ret: "void", us: 5, run: (h, [p]) => h.noTone(n(p)) },
   delay: { args: ["u32"], ret: "void", run: (h, [ms]) => h.sleep(n(ms) * 1000) },
   delayMicroseconds: { args: ["u16"], ret: "void", run: (h, [us]) => h.sleep(n(us)) },
   millis: { args: [], ret: "u32", run: (h) => Math.floor(h.now() / 1000) >>> 0 },
@@ -82,6 +87,6 @@ export const STRING_METHODS: Record<string, Native & { mutates?: boolean }> = {
 export const CONSTANTS: Record<string, { t: Scalar; v: number }> = {
   HIGH: { t: "i16", v: 1 }, LOW: { t: "i16", v: 0 }, true: { t: "bool", v: 1 }, false: { t: "bool", v: 0 },
   INPUT: { t: "i16", v: 0 }, OUTPUT: { t: "i16", v: 1 }, INPUT_PULLUP: { t: "i16", v: 2 }, LED_BUILTIN: { t: "i16", v: 13 },
-  ...Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [`A${i}`, { t: "i16" as const, v: 14 + i }])),
+  ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7].map((i) => [`A${i}`, { t: "i16" as const, v: 14 + i }])),
   HEX: { t: "i16", v: 16 }, DEC: { t: "i16", v: 10 }, OCT: { t: "i16", v: 8 }, BIN: { t: "i16", v: 2 }, PI: { t: "float", v: Math.fround(Math.PI) },
 };

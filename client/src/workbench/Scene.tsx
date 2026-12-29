@@ -1,11 +1,18 @@
 import type { Part, Preview, ProjectDoc } from "@protolab/shared";
 import { memo } from "react";
 import { buildNetlist, placePin, type Netlist } from "../circuit/netlist";
-import { RAILS, ROWS, breadboardHalf } from "../parts/breadboard";
-import { defOf } from "../parts/registry";
+import { ROOM_LIGHT } from "../parts/ldr";
+import { turnOf } from "../parts/potentiometer";
+import { sideOf } from "../parts/slideSwitch";
+import type { Interaction } from "../parts/types";
+import { RAILS, ROWS, breadboardFull, breadboardHalf } from "../parts/breadboard";
+import { boardPart, defOf } from "../parts/registry";
 import { resistorBands } from "../parts/resistor";
 import { uno } from "../parts/uno";
 import type { LedState, Snapshot } from "../runtime/simulation";
+import { Knob, LightSensor, LightSlider, Slide } from "./art/inputs";
+import { Nano } from "./art/nano";
+import { Buzzer, Capacitor, RgbLed, SevenSegment } from "./art/outputs";
 import { stacked, wirePath } from "./edit";
 
 /** Drawing units per breadboard hole. */
@@ -45,33 +52,34 @@ const Uno = memo(function Uno({ on, l }: { on: boolean; l: number }) {
   );
 });
 
-const Breadboard = memo(function Breadboard() {
+const Breadboard = memo(function Breadboard({ full }: { full?: boolean }) {
+  const def = full ? breadboardFull : breadboardHalf, w = def.box.w * U, cols = def.box.w - 3;
   return (
     <g>
-      <rect width="330" height="210" rx="5" fill="#e4e2dc" stroke="#b9b6ae" />
-      <rect x="0" y="100" width="330" height="10" fill="#cfccc4" />
+      <rect width={w} height="210" rx="5" fill="#e4e2dc" stroke="#b9b6ae" />
+      <rect x="0" y="100" width={w} height="10" fill="#cfccc4" />
       {RAILS.map((r) => (
         <g key={r.id}>
-          <path d={`M20 ${(r.y + (r.y < 10 ? (r.sign === "-" ? -0.55 : 0.55) : r.sign === "-" ? -0.55 : 0.55)) * U}H312`} stroke={r.sign === "+" ? "#d8434a" : "#2f6fc4"} strokeWidth="1" />
-          {[11, 320].map((x) => <text key={x} x={x} y={r.y * U + 3.5} fontSize="11" fontWeight="600" textAnchor="middle" fill={r.sign === "+" ? "#c2353c" : "#245ba6"}>{r.sign === "+" ? "+" : "−"}</text>)}
+          <path d={`M20 ${(r.y + (r.y < 10 ? (r.sign === "-" ? -0.55 : 0.55) : r.sign === "-" ? -0.55 : 0.55)) * U}H${w - 18}`} stroke={r.sign === "+" ? "#d8434a" : "#2f6fc4"} strokeWidth="1" />
+          {[11, w - 10].map((x) => <text key={x} x={x} y={r.y * U + 3.5} fontSize="11" fontWeight="600" textAnchor="middle" fill={r.sign === "+" ? "#c2353c" : "#245ba6"}>{r.sign === "+" ? "+" : "−"}</text>)}
         </g>
       ))}
-      {Object.entries(ROWS).map(([row, y]) => [10, 322].map((x) => <text key={row + x} x={x} y={y * U + 2.4} fontSize="7" textAnchor="middle" fill="#77736a" fontFamily="var(--font-mono)">{row}</text>))}
-      {Array.from({ length: 30 }, (_, i) => i + 1).filter((c) => c === 1 || c % 5 === 0).map((c) =>
+      {Object.entries(ROWS).map(([row, y]) => [10, w - 8].map((x) => <text key={row + x} x={x} y={y * U + 2.4} fontSize="7" textAnchor="middle" fill="#77736a" fontFamily="var(--font-mono)">{row}</text>))}
+      {Array.from({ length: cols }, (_, i) => i + 1).filter((c) => c === 1 || c % 5 === 0).map((c) =>
         [42, 172].map((y) => <text key={`${c}-${y}`} x={(1 + c) * U} y={y} fontSize="6.5" textAnchor="middle" fill="#77736a" fontFamily="var(--font-mono)">{c}</text>))}
-      {breadboardHalf.pins.map((p) => <rect key={p.name} x={p.x * U - 2.3} y={p.y * U - 2.3} width="4.6" height="4.6" rx=".8" fill="#3a3a38" />)}
+      {def.pins.map((p) => <rect key={p.name} x={p.x * U - 2.3} y={p.y * U - 2.3} width="4.6" height="4.6" rx=".8" fill="#3a3a38" />)}
     </g>
   );
 });
 
 /** Breadboard for small pictures: a repeating pattern in place of 400 separate holes. */
-const BreadboardLite = () => (
+const BreadboardLite = ({ w = 330 }: { w?: number }) => (
   <g>
     <defs><pattern id="holes" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="2.7" y="2.7" width="4.6" height="4.6" fill="#4a4a47" /></pattern></defs>
-    <rect width="330" height="210" rx="5" fill="#e4e2dc" />
-    <rect y="100" width="330" height="10" fill="#cfccc4" />
-    <g fill="url(#holes)">{[[25, 5, 290, 20], [15, 45, 300, 50], [15, 115, 300, 50], [25, 185, 290, 20]].map(([x, y, w, h]) => <rect key={y} x={x} y={y} width={w} height={h} />)}</g>
-    {[5, 185].map((y) => <g key={y}><path d={`M20 ${y - 1}H312`} stroke="#2f6fc4" /><path d={`M20 ${y + 21}H312`} stroke="#d8434a" /></g>)}
+    <rect width={w} height="210" rx="5" fill="#e4e2dc" />
+    <rect y="100" width={w} height="10" fill="#cfccc4" />
+    <g fill="url(#holes)">{[[25, 5, w - 40, 20], [15, 45, w - 30, 50], [15, 115, w - 30, 50], [25, 185, w - 40, 20]].map(([x, y, w, h]) => <rect key={y} x={x} y={y} width={w} height={h} />)}</g>
+    {[5, 185].map((y) => <g key={y}><path d={`M20 ${y - 1}H${w - 18}`} stroke="#2f6fc4" /><path d={`M20 ${y + 21}H${w - 18}`} stroke="#d8434a" /></g>)}
   </g>
 );
 const Battery = () => (
@@ -133,10 +141,20 @@ const Button = ({ pressed }: { pressed: boolean }) => (
   </g>
 );
 
-export function PartArt({ part, snap, running, pressed, lite }: { lite?: boolean; part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean }) {
+export function PartArt({ part, snap, running, pressed, lite, act }: { lite?: boolean; part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean; act?: Interaction}) {
+  const d13 = snap?.pins.D13, l = d13?.mode === "output" ? (d13.duty ?? d13.level) : 0;
   switch (part.type) {
-    case "arduino-uno": { const d13 = snap?.pins.D13; return <Uno on={!!running} l={d13?.mode === "output" ? (d13.duty ?? d13.level) : 0} />; }
+    case "arduino-uno": return <Uno on={!!running} l={l} />;
+    case "arduino-nano": return <Nano on={!!running} l={l} />;
     case "breadboard-half": return lite ? <BreadboardLite /> : <Breadboard />;
+    case "breadboard-full": return lite ? <BreadboardLite w={660} /> : <Breadboard full />;
+    case "potentiometer": return <Knob turn={turnOf(part, act)} />;
+    case "slide-switch": return <Slide side={sideOf(part, act)} />;
+    case "ldr": return <LightSensor light={Number(act?.light ?? ROOM_LIGHT)}/>;
+    case "capacitor": return <Capacitor ceramic={part.props.kind === "ceramic"} uf={Number(part.props.uf) || 100} />;
+    case "rgb-led": return <RgbLed id={part.id} leds={snap?.leds} />;
+    case "seven-segment": return <SevenSegment id={part.id} leds={snap?.leds} />;
+    case "buzzer-active": case "buzzer-passive": return <Buzzer active={part.type === "buzzer-active"} hz={snap?.sounds[part.id]} />;
     case "battery-9v": return <Battery />;
     case "bench-supply": return <Supply volts={Number(part.props.volts) || 0} amps={Number(part.props.amps) || 0} on={!!running} />;
     case "resistor": return <Resistor ohms={Number(part.props.ohms) || 220} />;
@@ -149,12 +167,12 @@ export function PartArt({ part, snap, running, pressed, lite }: { lite?: boolean
 export interface Marks { parts: Set<string>; wires: Set<string> }
 interface Props {
   doc: ProjectDoc; net: Netlist; snap?: Snapshot | null; running?: boolean; pressed?: string | null;
-  selected?: string | null; lite?: boolean; fault?: Marks; /** Quieter marks for advice that isn't about danger. */ hint?: Marks;
+  act?: Record<string, Interaction>; selected?: string | null; lite?: boolean; fault?: Marks; /** Quieter marks for advice that isn't about danger. */ hint?: Marks;
 }
 /** Everything on the bench. Pure drawing: input handling lives in Workbench. */
-export function Scene({ doc, net, snap, running, pressed, selected, fault, hint, lite }: Props) {
+export function Scene({ doc, net, snap, running, pressed, act, selected, fault, hint, lite }: Props) {
   const liveNets = new Set<number>();
-  const board = doc.parts.find((p) => p.type === "arduino-uno");
+  const board = boardPart(doc);
   if (running && snap && board) for (const [name, s] of Object.entries(snap.pins)) if (s.mode === "output" && s.level) liveNets.add(net.netOf(board.id, name));
   return (
     <>
@@ -168,7 +186,7 @@ export function Scene({ doc, net, snap, running, pressed, selected, fault, hint,
         const ring = fault?.parts.has(p.id) ? "#ff6b6b" : selected === p.id || hint?.parts.has(p.id) ? "#f5b83d" : null;
         return (
           <g key={p.id} data-part={p.id} data-type={p.type} transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}>
-            <PartArt lite={lite} part={p} snap={snap} running={running} pressed={pressed === p.id} />
+            <PartArt lite={lite} part={p} snap={snap} running={running} pressed={pressed === p.id} act={act?.[p.id]} />
             {ring && <rect className={fault?.parts.has(p.id) ? "fault" : ""} x={b.x * U - 3} y={b.y * U - 3} width={b.w * U + 6} height={b.h * U + 6} rx="5" fill="none" stroke={ring} strokeWidth="1.8" />}
           </g>
         );
@@ -192,6 +210,9 @@ export function Scene({ doc, net, snap, running, pressed, selected, fault, hint,
         const pin = net.pin(board.id, name);
         return pin && s.mode === "output" && s.level ? <circle key={name} data-live-pin={name} cx={pin.x * U} cy={pin.y * U} r="5" fill="none" stroke="#3dd68c" strokeWidth="2" /> : null;
       })}
+      {!lite && act && doc.parts.filter((p) => p.type === "ldr" && (running || selected === p.id)).map((p) => (
+        <g key={p.id} transform={`translate(${p.x * U} ${p.y * U}) rotate(${p.rotation})`}><LightSlider id={p.id} light={Number(act[p.id]?.light ?? ROOM_LIGHT)} /></g>
+      ))}
     </>
   );
 }

@@ -33,6 +33,8 @@ describe.each(TEMPLATES)("template: $name", ({ doc }) => {
       s.advance(100);
       const b = d.parts.find((p) => p.type === "pushbutton");
       if (b && i === 5) s.interact(b.id, { pressed: true });
+      const sensor = d.parts.find((p) => p.type === "ldr");
+      if (sensor && i === 5) s.interact(sensor.id, { light: 0.05 });
       lit ||= Object.values(s.snapshot().leds).some((l) => l.brightness > 0.3);
     }
     expect(s.error).toBeNull();

@@ -8,6 +8,8 @@ import type { Move } from "../circuit/coach";
 import { buildNetlist } from "../circuit/netlist";
 import { CodeEditor } from "../editor/CodeEditor";
 import { SerialMonitor } from "../editor/SerialMonitor";
+import { SerialPlotter } from "../editor/SerialPlotter";
+import { emptyPlot } from "../editor/plot";
 import { AccountMenu } from "../lib/AccountMenu";
 import { Logo, messageOf } from "../lib/Logo";
 import { useSim } from "../runtime/useSim";
@@ -33,7 +35,7 @@ export default function Workspace() {
   const sim = useSim();
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
-  const [tab, setTab] = useState<"ta" | "chat" | "serial">("ta");
+  const [tab, setTab] = useState<"ta" | "chat" | "serial" | "plot">("ta");
   const codePanel = useRef<PanelImperativeHandle | null>(null);
   const [hidden, setHidden] = useState(() => localStorage.getItem(HIDE_CODE) === "1");
   const showCode = (show: boolean) => { if (show) codePanel.current?.resize("56%"); else codePanel.current?.collapse(); };
@@ -41,7 +43,7 @@ export default function Workspace() {
   const load = useMemo(() => async () => { try { open(await store.get(id), store); } catch (e) { setError(messageOf(e)); } }, [id, open, store]);
   useEffect(() => {
     void load();
-    return () => { useSim.getState().stop(); void close(); };
+    return () => { useSim.getState().stop(); useSim.setState({ act: {}, serial: "", plot: emptyPlot, error: null }); void close(); };
   }, [load, close]);
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (hasUnsaved()) e.preventDefault(); };
@@ -161,15 +163,15 @@ export default function Workspace() {
             <Panel minSize={120}>
               <div className="flex h-full flex-col bg-panel">
                 <div role="tablist" className="flex h-9 shrink-0 border-b border-line text-sm">
-                  {([["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"]] as const).map(([k, label]) => (
-                    <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-2 border-b-2 px-4 ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
+                  {([["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"]] as const).map(([k, label]) => (
+                    <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-2 border-b-2 px-3 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
                       {label}{k === "ta" && count > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${danger ? "bg-danger" : "bg-amber"}`}>{count}</span>}
                     </button>
                   ))}
                   {hidden && <button className="btn btn-bare my-auto mr-1 ml-auto h-7 px-2 text-xs" onClick={() => showCode(true)}><Code className="size-3.5" />Show code</button>}
                 </div>
                 {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></p>}
-                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} /> : <SerialMonitor />}</div>
+                <div role="tabpanel" className="min-h-0 flex-1">{tab === "ta" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} /> : tab === "plot" ? <SerialPlotter /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>

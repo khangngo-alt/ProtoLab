@@ -1,6 +1,8 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { coach, type Advice } from "../../circuit/coach";
 import { readRig, type Rig } from "../../circuit/hardware";
+import { boardPart } from "../../parts/registry";
+import { describeGadget, GADGET_NAME, gadgetsOn, partsOf, writeGadget } from "./gadgets";
 import { lampsOf, type Action, type Plan } from "./plan";
 import { prove, watch } from "./prove";
 import { understand, type Bench, type Choice } from "./understand";
@@ -14,7 +16,7 @@ const PWM_PINS = [3, 5, 6, 9, 10, 11];
 const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
 
 export function respond(text: string, doc: ProjectDoc, memory: ChatMemory): Reply {
-  if (!doc.parts.some((p) => p.type === "arduino-uno")) return { say: "Add an Arduino Uno to the bench first. It's the part that runs the code.", memory };
+  if (!boardPart(doc)) return { say: "Add an Arduino Uno to the bench first. It's the part that runs the code.", memory };
   const rig = readRig(doc), bench = benchOf(doc, rig);
   const { asking, ...rest } = memory;
   let ask = text, choice: Choice = {}, u = understand(text, bench, memory.plan);
@@ -41,6 +43,7 @@ function benchOf(doc: ProjectDoc, rig: Rig): Bench {
   return {
     lamps: doc.parts.filter((p) => p.type === "led").map((p) => ({ id: p.id, color: String(p.props.color ?? "red"), pin: rig.lamps.find((l) => l.id === p.id)?.pin })),
     buttons: doc.parts.filter((p) => p.type === "pushbutton").map((p) => ({ id: p.id, pin: rig.buttons.find((b) => b.id === p.id)?.pin })),
+    gadgets: gadgetsOn(doc.parts, rig),
   };
 }
 /** Reads a reply to "which one?", such as "the green one", "pin 9" or "both". Null when it's something else entirely. */
@@ -60,6 +63,21 @@ function offer(asked: Plan, doc: ProjectDoc, rig: Rig, bench: Bench, memory: Cha
   const no = (say: string): Reply => ({ say, memory });
   const advice = coach(doc), danger = advice.find((a) => a.kind === "danger");
   if (danger) return no(`Let's make the circuit safe before we add code. ${tell(danger)}`);
+  if (asked.gadget) {
+    const g = asked.gadget, ready = [...rig.lamps, ...rig.buttons, ...rig.switches, ...rig.dials, ...rig.buzzers, ...rig.rgbs, ...rig.digits];
+    for (const id of partsOf(g)) {
+      if (ready.some((x) => x.id === id)) continue;
+      const kind = bench.gadgets!.find((x) => x.id === id)?.kind, name = kind ? GADGET_NAME[kind] : bench.lamps.some((l) => l.id === id) ? lampName(bench.lamps, id).replace(" that isn't wired yet", "") : "button";
+      const why = advice.find((a) => a.goal.includes(id) || a.parts.includes(id)), hint = { rgb: "Each of its three colours needs its own pin, through its own resistor.", digit: "Segments a to g each need their own pin, through their own resistor.", knob: "Its outer legs go to 5V and GND, and its middle leg to an analog pin such as A0.", ldr: "It needs 5V on one leg, and the other leg joined to both A0 and a 10 kΩ resistor to GND." };
+      return no(`The code is the easy part, but your ${name} isn't ready for it yet. ${why ? tell(why) : hint[kind as keyof typeof hint] ?? "Check that it has its own path from a numbered pin to GND."} Ask me again once it's wired.`);
+    }
+    const slow = g.do === "dim" ? g.lamps.map((id) => rig.lamps.find((l) => l.id === id)!.pin) : g.do === "color" ? (["red", "green", "blue"] as const).filter((_, i) => g.mix[i] % 255).map((c) => rig.rgbs.find((x) => x.id === g.rgb)!.pins[c]) : [];
+    const stuck = slow.find((p) => !PWM_PINS.includes(p));
+    if (stuck !== undefined) return no(`Setting a brightness needs a pin that can switch very fast, and pin ${pinText(stuck)} can't. Move that wire to pin 3, 5, 6, 9, 10 or 11, then ask me again.`);
+    const sketch = writeGadget(g, rig), wrong = prove(doc, rig, asked, sketch.code);
+    if (wrong) return no(`I wrote something for that, but when I tested it on your circuit it didn't work (${wrong}), so I won't hand it to you. Check the wiring with "what's wrong?" and try again.`);
+    return { say: `This sketch ${describeGadget(g, rig)}. I ran it on your circuit and it did just that.`, sketch, memory: { plan: asked, past: [...memory.past, ...(memory.plan ? [memory.plan] : [])].slice(-30) } };
+  }
   const lamps = [...new Set(actsOf(asked).flatMap(lampsOf))], buttons = [...new Set(asked.tasks.flatMap((t) => [t.button, t.act.do === "report" ? t.act.button : undefined]).filter((b) => b !== undefined))];
   for (const id of [...lamps, ...buttons]) {
     if (rig.lamps.some((l) => l.id === id) || rig.buttons.some((b) => b.id === id)) continue;
@@ -97,11 +115,14 @@ function answer(about: string, doc: ProjectDoc, rig: Rig, bench: Bench): string 
   switch (about) {
     case "hello": return "Hi! Tell me what you want your circuit to do, and I'll write the code for it.";
     case "thanks": return "Any time. What should it do next?";
-    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${EXAMPLES.map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo".`;
+    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${EXAMPLES.map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple" and "count from 0 to 9".`;
     case "pins": {
-      const parts = [...bench.lamps.map((l) => ({ name: lampName(bench.lamps, l.id), pin: l.pin })), ...bench.buttons.map((b) => ({ name: "button", pin: b.pin }))];
+      const parts = [...bench.lamps.map((l) => ({ name: lampName(bench.lamps, l.id), pin: l.pin })), ...bench.buttons.map((b) => ({ name: "button", pin: b.pin })),
+        ...(bench.gadgets ?? []).filter((g) => g.kind !== "rgb" && g.kind !== "digit").map((g) => ({ name: GADGET_NAME[g.kind], pin: [...rig.dials, ...rig.switches, ...rig.buzzers].find((x) => x.id === g.id)?.pin }))];
+      const wide = [...rig.rgbs.map((x) => `Your RGB LED uses ${andList(Object.entries(x.pins).map(([c, p]) => `pin ${pinText(p)} for ${c}`))}.`), ...rig.digits.map((x) => `Your display's segments a to g are on pins ${andList([..."abcdefg"].map((c) => pinText(x.pins[c])))}.`)];
+      if (!parts.length && wide.length) return wide.join(" ");
       if (!parts.length) return "There's nothing wired up yet. Add an LED or a button and I'll tell you which pin it's on.";
-      return upper(`${andList(parts.map((p) => (p.pin === undefined ? `your ${p.name.replace(" that isn't wired yet", "")} isn't on a pin yet` : `your ${p.name.replace(/ on pin .*/, "")} is on pin ${pinText(p.pin)}`)))}.`);
+      return upper(`${andList(parts.map((p) => (p.pin === undefined ? `your ${p.name.replace(" that isn't wired yet", "")} isn't on a pin yet` : `your ${p.name.replace(/ on pin .*/, "")} is on pin ${pinText(p.pin)}`)))}.${wide.length ? ` ${wide.join(" ")}` : ""}`);
     }
     case "wrong": {
       const [first, ...more] = coach(doc);
@@ -116,6 +137,7 @@ function answer(about: string, doc: ProjectDoc, rig: Rig, bench: Bench): string 
       const seen = watch(doc, rig, span);
       if (seen.error) return `It doesn't run yet. Line ${seen.error.line}: ${seen.error.message}`;
       const lines = rig.lamps.map((l) => `The ${lampName(rig.lamps, l.id)} ${seen.lamps.get(l.id)}.${seen.held.has(l.id) ? ` While you hold the button, it ${seen.held.get(l.id)}.` : ""}`);
+      lines.push(...seen.others);
       if (seen.serial.length) lines.push(`It prints ${andList(seen.serial.slice(0, 3).map((t) => `"${t}"`))}${seen.serial.length > 3 ? " and more" : ""} to the Serial monitor.`);
       return lines.length ? `I ran it on your circuit for ${seen.seconds} seconds. ${lines.join(" ")}` : `I ran it for ${seen.seconds} seconds and nothing on your bench reacted. Wire up an LED and ask me again.`;
     }

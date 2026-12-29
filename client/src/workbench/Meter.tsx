@@ -3,7 +3,9 @@ import { X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { measure } from "../circuit/meter";
 import type { Netlist } from "../circuit/netlist";
+import { boardPart } from "../parts/registry";
 import type { Interaction } from "../parts/types";
+import { burnedAct } from "../runtime/simulation";
 import { useSim } from "../runtime/useSim";
 
 export type Probe = "red" | "black";
@@ -18,17 +20,18 @@ const scaled = (v: number, unit: string) => {
 interface Props { doc: ProjectDoc; net: Netlist; probes: Probes; placing: Probe | null; pressed: string | null; place(p: Probe): void; close(): void }
 export function Meter({ doc, net, probes, placing, pressed, place, close }: Props) {
   const [mode, setMode] = useState<"volts" | "ohms">("volts");
-  const { status, snapshot } = useSim();
+  const { status, snapshot, act: doing } = useSim();
   const live = status !== "idle";
   const { red, black } = probes;
   const ready = red && black && net.pin(red.part, red.pin) && net.pin(black.part, black.pin);
   const reading = useMemo(() => {
     if (!ready || (mode === "ohms" && live)) return null;
-    const board = doc.parts.find((p) => p.type === "arduino-uno");
-    const act: Record<string, Interaction> = Object.fromEntries(Object.entries(snapshot?.leds ?? {}).filter(([, l]) => l.burned).map(([id]) => [id, { burned: true }]));
-    if (pressed) act[pressed] = { pressed: true };
-    return measure(doc, mode, red, black, { act, pins: board && snapshot ? { [board.id]: snapshot.pins } : {} }, net);
-  }, [ready, mode, live, doc, net, red, black, snapshot, pressed]);
+    const board = boardPart(doc);
+    const act: Record<string, Interaction> = { ...doing };
+    for (const [id, a] of Object.entries(burnedAct(Object.entries(snapshot?.leds ?? {}).flatMap(([key, l]) => (l.burned ? [key] : []))))) act[id] = { ...act[id], ...a };
+    if (pressed) act[pressed] = { ...act[pressed], pressed: true };
+    return measure(doc, mode, red, black, { act, caps: snapshot?.caps ?? {}, pins: board && snapshot ? { [board.id]: snapshot.pins } : {} }, net);
+  }, [ready, mode, live, doc, net, red, black, snapshot, pressed, doing]);
   const name = (r: PinRef | null) => { const p = r && net.pin(r.part, r.pin); return p ? (p.def.label ?? p.def.name) : "Not placed"; };
   const help = placing ? `Click any pin or hole for the ${placing} probe.` : mode === "ohms" && live ? "Stop the simulation first. Measuring resistance on a powered circuit gives wrong readings and can damage a real meter."
     : reading?.note ?? (mode === "ohms" ? "Measured with the power unplugged." : live ? "" : "Power is on, but your sketch isn't running.");

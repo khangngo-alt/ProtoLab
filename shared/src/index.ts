@@ -66,6 +66,6 @@ export interface Checkpoint { id: string; name: string; createdAt: string }
 export const MAX_CHECKPOINTS = 20;
 export interface Project extends ProjectSummary { doc: ProjectDoc }
 
-export const BOARD_TYPES = ["arduino-uno"] as const;
+export const BOARD_TYPES = ["arduino-uno", "arduino-nano"] as const;
 export const boardOf = (doc: ProjectDoc): string | null =>
   doc.parts.find((p) => (BOARD_TYPES as readonly string[]).includes(p.type))?.type ?? null;

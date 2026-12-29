@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Advice, Move, Topic } from "../circuit/coach";
 import type { Finding } from "../circuit/rules";
 import { LED_VF } from "../parts/led";
+import { findDef } from "../parts/registry";
 import { formatOhms } from "../parts/resistor";
 import type { CoachView } from "./memory";
 
@@ -33,6 +34,11 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   code: "digitalWrite(13, HIGH) only changes the pin marked 13. The board has no idea what you wired where, so the number in the sketch has to match the hole the wire is in.",
   supply: "Every pin has a highest voltage it can survive. The 5V pin skips the board's regulator and feeds the chip directly. VIN goes through the regulator first, so it can take 7-12 V.",
   ground: "Voltage isn't a property of one wire. It's the difference between two points. Joining the GNDs gives both supplies the same zero to measure from.",
+  divider: "Two resistances in a row share the voltage between them. The point where they meet sits somewhere in between, and moves as either one changes. A knob is one long resistor with a sliding contact. A light sensor needs a second resistor to share with.",
+  switch: "The middle leg is the part that moves. It always touches exactly one of the outer legs, never both. With 5V on one side and GND on the other, the middle leg is always a clean HIGH or LOW.",
+  capacitor: "Two metal layers sit either side of a very thin insulator. In an electrolytic capacitor that insulator is a film grown by the voltage itself, so it only holds in one direction and up to its rated voltage.",
+  common: "Several LEDs share one leg to save pins. If they share their minus side it's common cathode, and the shared leg goes to GND. If they share their plus side it's common anode, and it goes to 5V, so a pin has to go LOW to light its LED.",
+  buzzer: "An active buzzer has its own little circuit that makes the note, so it needs power the right way round. A passive one is only a disc that moves when the voltage changes, so your code has to keep changing it.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 
@@ -42,8 +48,8 @@ interface Props {
 }
 export function TaPanel({ view, live, doc, paused, shown, onShow, onApply }: Props) {
   const { now, later, reply } = view;
-  const next = !doc.parts.some((p) => p.type === "arduino-uno" || p.type === "battery-9v" || p.type === "bench-supply") ? "Add an Arduino Uno from the parts list and we'll get going."
-    : !doc.parts.some((p) => p.type === "led" || p.type === "pushbutton") ? "Try adding an LED and a resistor, and push them into the breadboard. Two parts connect when their legs share a row."
+  const next = !doc.parts.some((p) => ["Boards", "Power"].includes(findDef(p.type)?.category ?? "")) ? "Add an Arduino Uno from the parts list and we'll get going."
+    : !doc.parts.some((p) => ["Inputs", "Outputs"].includes(findDef(p.type)?.category ?? "")) ? "Try adding an LED and a resistor, and push them into the breadboard. Two parts connect when their legs share a row."
     : !doc.wires.length ? "Now for the wires. Click a pin, then click the hole you want it to reach."
     : "I don't see a problem. Press Run and let's see what your code does.";
   return (
