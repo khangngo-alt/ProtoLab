@@ -1,5 +1,5 @@
 import type { ProjectDoc, ProjectSummary } from "@protolab/shared";
-import { Copy, FileUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { Copy, FileUp, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { guestStore, useAuth } from "../auth/useAuth";
@@ -9,6 +9,7 @@ import { Logo, messageOf } from "../lib/Logo";
 import { newProjectDoc } from "../lib/starter";
 import { LEVELS, TEMPLATES } from "../lib/templates";
 import { findDef } from "../parts/registry";
+import { NewProject } from "./NewProject";
 import { Preview } from "./Preview";
 
 function ago(iso: string) {
@@ -66,7 +67,7 @@ export function Dashboard() {
         <h1 className="text-3xl font-semibold tracking-tight">My projects</h1>
         <div className="flex gap-2">
           <button className="btn btn-quiet h-9" onClick={importFile} disabled={busy}><FileUp className="size-4" />Import project</button>
-          <button className="btn btn-main h-9" onClick={() => create("Untitled project", newProjectDoc())} disabled={busy}><Plus className="size-4" />New project</button>
+          <NewProject busy={busy} create={(board) => create("Untitled project", newProjectDoc(board))} />
         </div>
       </div>
       {status === "guest" && <p className="mt-2 text-sm text-mute">You're a guest, so these projects exist only in this browser.</p>}

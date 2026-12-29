@@ -32,7 +32,7 @@ const SLOP = 4;
 
 const showLabel = (p: PlacedPin) => p.def.label ?? p.def.name;
 
-export function Workbench({ net, fault, hint, ghost, marked }: { net: Netlist; fault: Marks; hint: Marks; ghost: ProjectDoc | null; marked: string | null }) {
+export function Workbench({ net, fault, hint, ghost, marked, swap }: { net: Netlist; /** Puts another board in place of the one on the bench. */ swap(type: string): void; fault: Marks; hint: Marks; ghost: ProjectDoc | null; marked: string | null }) {
   const { doc: maybeDoc, selected, select, edit, checkpoint, undo, redo, past, future } = useProject();
   const doc = maybeDoc!;
   const { status, snapshot, act, interact } = useSim();
@@ -211,6 +211,7 @@ export function Workbench({ net, fault, hint, ghost, marked }: { net: Netlist; f
   const drop = (type: string, at: Pt) => {
     const b = defOf(type).box;
     let id = "";
+    if (defOf(type).board && boardPart(doc)) { swap(type); return; }
     edit((d) => { const r = addPart(d, type, at.x - b.x - b.w / 2, at.y - b.y - b.h / 2); id = r.id; return r.doc; });
     select(id);
   };

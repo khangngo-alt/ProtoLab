@@ -52,7 +52,7 @@ test("export, then import the same project; bad files are explained", async ({ p
 
 test("import a sketch, and get the old code back with undo", async ({ page }) => {
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await ready(page);
   const choose = async (name: string, text: string) => {
     const [c] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Import", exact: true }).click()]);
@@ -112,7 +112,7 @@ test("multimeter reads volts live and refuses ohms on a powered circuit", async 
 
 test("9V into the 5V pin: the TA steps in and moves it to VIN", async ({ page }) => {
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await ready(page);
   await page.getByRole("button", { name: "9V battery" }).click();
   const at = await page.locator("[data-type=battery-9v]").getAttribute("transform");

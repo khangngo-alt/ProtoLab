@@ -18,10 +18,11 @@ import { noSignals, useSim } from "../runtime/useSim";
 import { TaPanel } from "../ta/TaPanel";
 import { TerminalPanel } from "../ta/TerminalPanel";
 import { useCoach } from "../ta/useCoach";
-import { download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
+import { CODE_FILES, download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
 import { Checkpoints } from "./Checkpoints";
 import { Drawer } from "./Drawer";
-import { freeSpot, addPart } from "./edit";
+import { defOf } from "../parts/registry";
+import { addPart, freeSpot, swapBoard } from "./edit";
 import { hasUnsaved, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
 
@@ -36,6 +37,7 @@ export default function Workspace() {
   const sim = useSim();
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
+  const [note, setNote] = useState("");
   const [tab, setTab] = useState<"ta" | "chat" | "serial" | "plot" | "signals">("ta");
   /** The pin picked in the Signals tab, ringed on the bench. */
   const [marked, setMarked] = useState<string | null>(null);
@@ -97,20 +99,27 @@ export default function Workspace() {
   if (error) return <div className="grid h-full place-items-center"><div className="text-center"><p role="alert">{error}</p><Link className="btn btn-quiet mt-4" to="/">My projects</Link></div></div>;
   if (!doc || !net || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
 
+  const swap = (type: string) => {
+    const { doc: next, id: made, lost } = swapBoard(doc, type), was = doc.files[0].language, now = defOf(type).board!.language, NAMES = { cpp: "Arduino", python: "Python" };
+    sim.stop(); edit(() => next); select(made); setFileError("");
+    setNote([`Swapped to the ${defOf(type).name}.`, was !== now && `It runs ${NAMES[now]} code, and your ${NAMES[was]} code comes back if you swap back.`, lost > 0 && `${lost === 1 ? "One wire" : `${lost} wires`} came off, because the pins have other names here.`].filter(Boolean).join(" "));
+  };
   const add = (type: string) => {
+    if (defOf(type).board && boardOf(doc)) { swap(type); return; }
     let made = "";
     edit((d) => { const at = freeSpot(d, type), r = addPart(d, type, at.x, at.y); made = r.id; return r.doc; });
     select(made);
   };
   const replace = (next: ProjectDoc) => {
-    if (next.parts !== doc.parts || next.wires !== doc.wires) edit((d) => ({ ...d, parts: next.parts, wires: next.wires }));
-    setCode(next.files[0].content);
+    if (next.parts !== doc.parts || next.wires !== doc.wires) edit(() => next);
+    else setCode(next.files[0].content);
   };
   const apply = (m: Move) => replace(m.doc);
   const importSketch = async (f: File | null | undefined) => {
     if (!f) return;
-    try { setCode(await readSketch(f)); setFileError(""); } catch (e) { setFileError(messageOf(e)); }
+    try { setCode(await readSketch(f, file.language)); setFileError(""); } catch (e) { setFileError(messageOf(e)); }
   };
+  const file = doc.files[0], { ext, accept } = CODE_FILES[file.language];
   const status = { saved: store.kind === "guest" ? "Saved in this browser" : "Saved to your account", unsaved: "Unsaved changes", saving: "Saving…", error: "Couldn't save. Retrying…", conflict: "Not saved" }[save];
 
   return (
@@ -136,10 +145,11 @@ export default function Workspace() {
           <button className="btn btn-main" onClick={keepMine}>Keep this version</button>
         </div>
       )}
+      {note && <p role="status" data-testid="swap-note" className="flex items-center justify-between gap-3 bg-raised px-4 py-1.5 text-sm">{note}<button className="btn btn-bare h-7" onClick={() => setNote("")}>Dismiss</button></p>}
       <Group orientation="horizontal" className="min-h-0 flex-1">
-        <Panel defaultSize={230} minSize={180} maxSize={360}><Drawer add={add} hasBoard={boardOf(doc) !== null} /></Panel>
+        <Panel defaultSize={230} minSize={180} maxSize={360}><Drawer add={add} board={boardOf(doc)} /></Panel>
         <Handle />
-        <Panel minSize={320}><Workbench key={id} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Panel>
+        <Panel minSize={320}><Workbench key={id} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Panel>
         <Handle />
         <Panel defaultSize={420} minSize={300}>
           <Group orientation="vertical">
@@ -148,15 +158,15 @@ export default function Workspace() {
               <div className="flex h-full flex-col bg-[#1b2128]"
                 onDragOverCapture={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); } }}
                 onDropCapture={(e) => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); e.stopPropagation(); void importSketch(f); } }}>
-                <div className="flex h-9 shrink-0 items-center border-b border-line pr-1 pl-3 font-mono text-xs text-mute">{doc.files[0].name}
+                <div className="flex h-9 shrink-0 items-center border-b border-line pr-1 pl-3 font-mono text-xs text-mute">{file.name}
                   <span className="ml-auto flex font-sans">
-                    <button className="btn btn-bare h-7 px-2 text-xs" title="Replace the code with a .ino file. You can also drop one here." onClick={() => void pickFile(".ino,.cpp,.c,.h,.txt,.py").then(importSketch)}><FileUp className="size-3.5" />Import</button>
-                    <button className="btn btn-bare h-7 px-2 text-xs" title="Download the sketch" onClick={() => download(fileName(name, "ino"), doc.files[0].content)}><Download className="size-3.5" />Save .ino</button>
+                    <button className="btn btn-bare h-7 px-2 text-xs" title={`Replace the code with a .${ext} file. You can also drop one here.`} onClick={() => void pickFile(accept).then(importSketch)}><FileUp className="size-3.5" />Import</button>
+                    <button className="btn btn-bare h-7 px-2 text-xs" title="Download the code" onClick={() => download(fileName(name, ext), file.content)}><Download className="size-3.5" />Save .{ext}</button>
                     <button className="btn btn-bare h-7 px-2 text-xs" onClick={() => showCode(false)}><EyeOff className="size-3.5" />Hide code</button>
                   </span>
                 </div>
                 {fileError && <p role="alert" className="flex items-center justify-between bg-danger/15 px-3 py-2 text-sm">{fileError}<button className="btn btn-bare h-6 px-2" onClick={() => setFileError("")}>Dismiss</button></p>}
-                <div className="min-h-0 flex-1"><CodeEditor value={doc.files[0].content} onChange={setCode} error={sim.error} /></div>
+                <div className="min-h-0 flex-1"><CodeEditor key={file.language} language={file.language} value={file.content} onChange={setCode} error={sim.error} /></div>
                 {sim.error && <p role="alert" data-testid="code-error" className="border-t border-line bg-danger/15 px-3 py-2 text-sm"><span className="font-medium text-danger">Line {sim.error.line}.</span> {sim.error.message}</p>}
               </div>
             </Panel>
