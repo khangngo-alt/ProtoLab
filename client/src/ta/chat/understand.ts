@@ -1,4 +1,5 @@
 import { understandGadget } from "./gadgets";
+import { understandMotion } from "./motion";
 import type { Action, GadgetKind, Plan, Task } from "./plan";
 
 export interface Bench { lamps: { id: string; color: string; pin?: number }[]; buttons: { id: string; pin?: number }[]; /** Knobs, sensors, buzzers, colours and digits. */ gadgets?: { id: string; kind: GadgetKind }[] }
@@ -119,7 +120,7 @@ interface Clause { verb?: string; lamps: string[]; vague: boolean; others?: bool
 const VERBS = ["report", "print", "chase", "traffic", "wave", "fade", "blink", "off", "on"];
 
 export function understand(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood {
-  const gadget = understandGadget(text, bench, last, choice);
+  const gadget = understandMotion(text, bench, last, choice) ?? understandGadget(text, bench, last, choice);
   if (gadget) return gadget;
   // LED phrases can't build on a gadget job, so those start afresh.
   try { return read(text, bench, last?.gadget ? undefined : last, choice); } catch (e) { if (e instanceof Stop) return e.result; throw e; }

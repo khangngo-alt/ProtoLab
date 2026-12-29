@@ -15,6 +15,23 @@ export function addPart(doc: ProjectDoc, type: string, x: number, y: number): { 
   const part: Part = { id: freshId(type), type, x: Math.round(x), y: Math.round(y), rotation: 0, props: { ...defOf(type).defaults } };
   return { doc: { ...doc, parts: [...doc.parts, part] }, id: part.id };
 }
+/** The first clear space below the boards, row by row, so a new part never covers another or plugs in by accident. */
+export function freeSpot(doc: ProjectDoc, type: string): { x: number; y: number } {
+  const GAP = 2, box = defOf(type).box;
+  const taken = doc.parts.filter((p) => findDef(p.type)).map((p) => {
+    const b = defOf(p.type).box, c = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => rotate(x, y, p.rotation));
+    const xs = c.map((q) => q.x + p.x), ys = c.map((q) => q.y + p.y);
+    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys), big: !!findDef(p.type)!.isBreadboard || findDef(p.type)!.category === "Boards" };
+  });
+  const base = taken.filter((t) => t.big), from = base.length ? base : taken;
+  if (!from.length) return { x: Math.ceil(-box.x), y: Math.ceil(-box.y) };
+  const left = Math.min(...from.map((t) => t.left)), right = Math.max(...from.map((t) => t.right), left + 40, left + box.w);
+  // Starts a third of the way along, because the panel for the selected part covers the lower left corner.
+  const last = Math.floor(right - left - box.w), first = Math.min(last, Math.round((right - left) / 3)), across = Array.from({ length: last + 1 }, (_, i) => left + ((first + i) % (last + 1)));
+  for (let top = Math.max(...from.map((t) => t.bottom)) + GAP + 1; ; top += 2) for (const x of across) {
+    if (!taken.some((t) => x < t.right + GAP && x + box.w > t.left - GAP && top < t.bottom + GAP && top + box.h > t.top - GAP)) return { x: Math.ceil(x - box.x), y: Math.ceil(top - box.y) };
+  }
+}
 export function removeItems(doc: ProjectDoc, ids: string[]): ProjectDoc {
   const gone = new Set(ids);
   return { ...doc, parts: doc.parts.filter((p) => !gone.has(p.id)), wires: doc.wires.filter((w) => !gone.has(w.id) && !gone.has(w.from.part) && !gone.has(w.to.part)) };

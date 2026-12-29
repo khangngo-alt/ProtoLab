@@ -2,7 +2,8 @@ import type { Rig } from "../../circuit/hardware";
 import type { Part } from "@protolab/shared";
 import { DIGITS } from "../../parts/lights";
 import type { LedState } from "../../runtime/simulation";
-import type { Gadget, GadgetKind, Plan } from "./plan";
+import { describeMotion, isMotion, motionParts, proveMotion, writeMotion } from "./motion";
+import type { Gadget, GadgetKind, Job, Plan } from "./plan";
 import type { Bench, Choice, Understood } from "./understand";
 import type { Sketch } from "./write";
 import { andList, lampName, pinText, span } from "./write";
@@ -12,7 +13,7 @@ export const MIXES: Record<string, [number, number, number]> = {
   red: [255, 0, 0], green: [0, 255, 0], blue: [0, 0, 255], purple: [140, 0, 255], violet: [100, 0, 255], magenta: [255, 0, 255], pink: [255, 30, 110],
   orange: [255, 60, 0], yellow: [255, 150, 0], cyan: [0, 255, 255], turquoise: [0, 255, 140], teal: [0, 160, 120], white: [255, 255, 255],
 };
-const PLAIN = ["red", "yellow", "green", "blue"];
+export const PLAIN = ["red", "yellow", "green", "blue"];
 /** Which part to add, and how to wire it, when the bench doesn't have one. */
 const ADD: Record<GadgetKind, string> = {
   knob: "a knob on the bench. Add a Potentiometer, wire its outer legs to 5V and GND, and its middle leg to A0",
@@ -21,31 +22,47 @@ const ADD: Record<GadgetKind, string> = {
   buzzer: "a buzzer on the bench. Add one, and wire it between a pin and GND",
   rgb: "an RGB LED on the bench. Add one with three 220 Ω resistors, on pins 9, 10 and 11",
   digit: "a 7-segment display on the bench. The Digit counter template has one wired up if you'd like a head start",
+  servo: "a servo on the bench. Add a Servo motor, wire red to 5V, brown to GND and orange to a pin such as 9",
+  motor: "a motor on the bench. Add a DC motor and an L298N motor driver. The Temperature fan template shows how they go together",
+  sonar: "a distance sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Trig and Echo to two pins",
+  climate: "a temperature sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Data to a pin such as 2",
+  motion: "a motion sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Out to a pin such as 4",
 };
-export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display" };
-const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit" };
+export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor" };
+const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion" };
 
 /** The new kinds of part on the bench, with the ones a pin can reach first. */
 export function gadgetsOn(parts: Part[], rig: Rig): { id: string; kind: GadgetKind }[] {
-  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits].some((x) => x.id === id);
+  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions].some((x) => x.id === id);
   return parts.filter((p) => TYPES[p.type]).map((p) => ({ id: p.id, kind: TYPES[p.type] })).sort((a, b) => Number(wired(b.id)) - Number(wired(a.id)));
 }
 
 // ---- understanding ----
 
-const FILLER = new Set(`please can could would you i we want need to the a an my our this that it its make makes let have so and of with using use by from when whenever while if is are be am should will just now for me in on at as based
+export const FILLER = new Set(`please can could would you i we want need to the a an my our this that it its make makes let have so and of with using use by from when whenever while if is are be am should will just now for me in on at as based
   s turn turns turning turned gets get becomes goes go value values reading readings position out ta hey ok okay sketch code program write some number numbers then do does up only all time each through via long room outside there
   start starts pin serial monitor plotter terminal screen lets see what color colour set`.split(/\s+/));
-const PRESSING = "(?:press(?:ed|ing|es)?|push(?:ed|ing|es)?|hold(?:ing|s)?|held|click(?:ed)?|tap(?:ped)?)";
+export const PRESSING = "(?:press(?:ed|ing|es)?|push(?:ed|ing|es)?|hold(?:ing|s)?|held|click(?:ed)?|tap(?:ped)?)";
 type Fail = (kind: "missing" | "unknown", why: string) => Understood;
-const fail: Fail = (kind, why) => ({ kind, why });
+export const fail: Fail = (kind, why) => ({ kind, why });
+export const absent = (kind: GadgetKind) => fail("missing", `I don't see ${ADD[kind]}. Then ask me again.`);
+/** The LEDs a request means, or what to say when that isn't clear. */
+export function pickLamps(bench: Bench, colors: string[], many: boolean, choice: Choice): string[] | Understood {
+  if (!bench.lamps.length) return fail("missing", "I don't see an LED on the bench. Add an LED and a resistor, wire them to a pin and GND, then ask me again.");
+  const lost = colors.find((c) => !bench.lamps.some((l) => l.color === c));
+  if (lost) return fail("missing", `I don't see a ${lost} LED on the bench. Add an LED and set its colour to ${lost}, or pick one you have.`);
+  let pick = colors.length ? bench.lamps.filter((l) => colors.includes(l.color)) : many || bench.lamps.length === 1 ? bench.lamps : bench.lamps.filter((l) => choice.lamps?.includes(l.id));
+  if (choice.lamps && pick.some((l) => choice.lamps!.includes(l.id))) pick = pick.filter((l) => choice.lamps!.includes(l.id));
+  if (!pick.length || (pick.length > colors.length && colors.length > 0 && !choice.lamps)) return { kind: "ask", what: "lamp", options: (pick.length ? pick : bench.lamps).map((l) => l.id) };
+  return pick.map((l) => l.id);
+}
 
 /** Requests about knobs, sensors, buzzers, colours and digits. Null when the text isn't about any of those. */
 export function understandGadget(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood | null {
   if (/["“”]/.test(text)) return null; // quoted text is for printing
   let s = ` ${text.toLowerCase().replace(/['’]/g, "").replace(/(\d)\s*(ms|s|sec|secs)\b/g, "$1 $2").replace(/[^a-z0-9. ]/g, " ").replace(/\.(?!\d)/g, " ").replace(/\s+/g, " ").trim()} `;
   const speed = /^ (?:make it |go |count |beep |a bit |much )*(faster|quicker|slower) $/.exec(s)?.[1];
-  if (speed && last?.gadget) {
+  if (speed && last?.gadget && !isMotion(last.gadget)) {
     const g = last.gadget, k = speed === "slower" ? 2 : 0.5, scale = (ms: number, least: number) => Math.min(60_000, Math.max(least, Math.round(ms * k)));
     if (g.do === "count") return plan({ ...g, ms: scale(g.ms, 100) });
     if (g.do === "readout") return plan({ ...g, every: scale(g.every, 20) });
@@ -88,17 +105,10 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
   const strange = () => s.trim().split(" ").filter(Boolean).find((w) => !used.has(w) && !FILLER.has(w));
   const done = (g: Gadget): Understood => { const w = strange(); return w ? fail("unknown", w.startsWith("@") || PLAIN.includes(w) ? "That mixes two jobs, and I can only do one of them at a time with these parts so far." : /^(not|dont|unless|until|except|without|never)$/.test(w) ? `I can't work with "${w === "dont" ? "don't" : w}" yet. Try saying what you do want to happen.` : `I don't know the word "${w}" yet.`) : plan(g); };
   const need = (kind: GadgetKind) => bench.gadgets?.find((g) => g.kind === kind)?.id;
-  const absent = (kind: GadgetKind) => fail("missing", `I don't see ${ADD[kind]}. Then ask me again.`);
   const lamps = (): string[] | Understood => {
     const many = saw(/\b(?:leds|lights|lamps)\b/); saw(/\b(?:led|light|lamp|it|one)\b/);
-    if (!bench.lamps.length) return fail("missing", "I don't see an LED on the bench. Add an LED and a resistor, wire them to a pin and GND, then ask me again.");
     const colors = named.filter((c) => PLAIN.includes(c)); colors.forEach((c) => used.add(c));
-    const lost = colors.find((c) => !bench.lamps.some((l) => l.color === c));
-    if (lost) return fail("missing", `I don't see a ${lost} LED on the bench. Add an LED and set its colour to ${lost}, or pick one you have.`);
-    let pick = colors.length ? bench.lamps.filter((l) => colors.includes(l.color)) : many || bench.lamps.length === 1 ? bench.lamps : bench.lamps.filter((l) => choice.lamps?.includes(l.id));
-    if (choice.lamps && pick.some((l) => choice.lamps!.includes(l.id))) pick = pick.filter((l) => choice.lamps!.includes(l.id));
-    if (!pick.length || (pick.length > colors.length && colors.length > 0 && !choice.lamps)) return { kind: "ask", what: "lamp", options: (pick.length ? pick : bench.lamps).map((l) => l.id) };
-    return pick.map((l) => l.id);
+    return pickLamps(bench, colors, many, choice);
   };
 
   // ---- one job each ----
@@ -171,11 +181,12 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
 const plan = (gadget: Gadget): Understood => ({ kind: "plan", plan: { tasks: [], gadget } });
 
 /** Every part this job needs a pin for. */
-export const partsOf = (g: Gadget): string[] => ["lamps" in g ? g.lamps : [], "dial" in g ? g.dial : [], "buzzer" in g ? g.buzzer : [], "button" in g ? g.button ?? [] : [], "rgb" in g ? g.rgb : [], "digit" in g && typeof g.digit === "string" ? g.digit : []].flat();
+export const partsOf = (g: Job): string[] => isMotion(g) ? motionParts(g) : ["lamps" in g ? g.lamps : [], "dial" in g ? g.dial : [], "buzzer" in g ? g.buzzer : [], "button" in g ? g.button ?? [] : [], "rgb" in g ? g.rgb : [], "digit" in g && typeof g.digit === "string" ? g.digit : []].flat();
 
 // ---- describing ----
 
-export function describeGadget(g: Gadget, rig: Pick<Rig, "lamps" | "switches">): string {
+export function describeGadget(g: Job, rig: Pick<Rig, "lamps" | "switches">): string {
+  if (isMotion(g)) return describeMotion(g, rig);
   const the = (ids: string[]) => `the ${andList(ids.map((id) => lampName(rig.lamps, id)))}`;
   const held = (id: string) => (rig.switches.some((s) => s.id === id) ? "while the switch is slid to the right" : "while you hold the button");
   switch (g.do) {
@@ -193,7 +204,8 @@ export function describeGadget(g: Gadget, rig: Pick<Rig, "lamps" | "switches">):
 // ---- writing ----
 
 const BEEP_MS = 150;
-export function writeGadget(g: Gadget, rig: Rig): Sketch {
+export function writeGadget(g: Job, rig: Rig): Sketch {
+  if (isMotion(g)) return writeMotion(g, rig);
   const top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
   const names = new Map<string, string>();
   const lampIds = "lamps" in g ? g.lamps : [];
@@ -270,14 +282,15 @@ export function writeGadget(g: Gadget, rig: Rig): Sketch {
 
 // ---- proving ----
 
-export interface Bench2Sim { advance(ms: number): void; interact(id: string, act: Record<string, number | boolean>): void; takeSerial(): string; snapshot(): { leds: Record<string, LedState>; sounds: Record<string, number>; findings: { severity: string }[] }; error: { message: string; line: number } | null; halted: boolean }
+export interface Bench2Sim { advance(ms: number): void; interact(id: string, act: Record<string, number | boolean>): void; takeSerial(): string; snapshot(): { leds: Record<string, LedState>; sounds: Record<string, number>; live: Record<string, Record<string, number>>; restarts: number; findings: { severity: string }[] }; error: { message: string; line: number } | null; halted: boolean }
 /** Runs the sketch, working the knobs and sensors, and checks it does the job. `start` makes a fresh run of any sketch on this bench. */
-export function proveGadget(g: Gadget, rig: Rig, code: string, start: (code: string) => Bench2Sim): string | null {
+export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string) => Bench2Sim): string | null {
   const sim = start(code);
   const bright = (id: string) => sim.snapshot().leds[id]?.brightness ?? 0;
-  const problem = (): string | null => sim.error ? `line ${sim.error.line}: ${sim.error.message}` : sim.halted || sim.snapshot().findings.some((f) => f.severity === "danger") ? "it put the circuit in danger" : null;
+  const problem = (): string | null => sim.error ? `line ${sim.error.line}: ${sim.error.message}` : sim.halted || sim.snapshot().findings.some((f) => f.severity === "danger") ? "it put the circuit in danger" : sim.snapshot().restarts ? "it drew so much power that the board restarted" : null;
   if (problem()) return problem();
   const check = (): string | null => {
+    if (isMotion(g)) return proveMotion(g, sim);
     switch (g.do) {
       case "dim": {
         const dial = rig.dials.find((d) => d.id === g.dial)!, key = dial.kind === "knob" ? "turn" : "light";
