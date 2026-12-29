@@ -3,7 +3,7 @@ import { isAnode } from "../parts/lights";
 import { sideOf } from "../parts/slideSwitch";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Netlist } from "./netlist";
-import { codePins } from "./codePins";
+import { pinsOf } from "./codePins";
 import { checkScreens } from "./screenChecks";
 import { feedOf, pinLabel, specOf } from "./board";
 import type { Finding } from "./rules";
@@ -78,14 +78,14 @@ export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
   checkPower(doc, net, out);
   for (const p of doc.parts) switch (p.type) {
     case "hc-sr04": {
-      const board = boardPart(doc), uses = codePins(doc.files[0]);
+      const board = boardPart(doc), uses = pinsOf(doc);
       const trig = board && pinOn(doc, net, p.id, "TRIG"), echo = board && pinBehind(doc, net, p.id, "ECHO");
       if (!trig || !echo || !uses?.outputs.includes(numberOf(echo)) || !uses.inputs.includes(numberOf(trig))) break;
       say("echo-swapped", p, "Trig and Echo are swapped", `Your code sends the ping on ${pinLabel(echo)} and listens on ${pinLabel(trig)}, but the wires are the other way round. The sensor never hears the signal to start, so there is nothing to time. Swap the two wires, or swap the two numbers in the code.`);
       break;
     }
     case "l298n": {
-      const uses = codePins(doc.files[0]);
+      const uses = pinsOf(doc);
       for (const side of ["A", "B"] as const) {
         const pin = pinOn(doc, net, p.id, `EN${side}`);
         if (p.props[`en${side.toLowerCase()}`] === "off" || !pin || !uses?.outputs.includes(numberOf(pin))) continue;

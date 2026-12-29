@@ -171,7 +171,7 @@ export class Devices {
   /** Whether a screen opened this way still answers. */
   answers(id: number) { const d = this.made[id]; this.route(d); return this.at((d as { address?: number }).address ?? -1).length > 0; }
 
-  readonly wireBegin = () => this.startWire();
+  readonly wireBegin = (bus?: [sda: number, scl: number]) => this.startWire(bus);
   readonly wireTo = (address: number) => { this.wire.to = address & 127; this.wire.out = []; };
   readonly wireWrite = (b: number) => { this.wire.out.push(b & 255); return 1; };
   wireEnd(): number {

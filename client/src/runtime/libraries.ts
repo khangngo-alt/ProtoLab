@@ -47,6 +47,7 @@ export const LIBRARY: Record<LibraryType, Library> = {
       read: { args: [], ret: "i16", us: 5, run: (h, [s]) => h.servoRead(n(s)) },
       attached: { args: [], ret: "bool", us: 2, run: (h, [s]) => h.servoAttached(n(s)) },
       detach: { args: [], ret: "void", us: 5, run: (h, [s]) => h.servoDetach(n(s)) },
+      setPeriodHertz: { args: ["i16"], ret: "void", us: 2, run: () => {} }, // every hobby servo here wants the usual 50
     },
   },
   DHT: {
@@ -97,7 +98,7 @@ export const LIBRARY: Record<LibraryType, Library> = {
   TwoWire: {
     spoken: "the I2C wires", example: "Wire.begin();", address: { in: "beginTransmission", arg: 0, or: 0 },
     methods: {
-      begin: fn([], (h) => h.devices.wireBegin()), setClock: fn(["u32"], () => {}), end: fn([], () => {}), beginTransmission: fn(["u8"], (h, [, a]) => h.devices.wireTo(n(a))), write: fn(["u8"], (h, [, b]) => h.devices.wireWrite(n(b)), "u8"),
+      begin: fn(["u8", "u8"], (h, [, sda, scl]) => h.devices.wireBegin(sda === undefined ? undefined : [n(sda), n(scl)]), "void", 2), setClock: fn(["u32"], () => {}), end: fn([], () => {}), beginTransmission: fn(["u8"], (h, [, a]) => h.devices.wireTo(n(a))), write: fn(["u8"], (h, [, b]) => h.devices.wireWrite(n(b)), "u8"),
       endTransmission: fn(["bool"], (h) => h.devices.wireEnd(), "u8", 1), requestFrom: fn(["u8", "u8", "bool"], (h, [, a, k]) => h.devices.wireRequest(n(a), n(k)), "u8", 1), available: fn([], (h) => h.devices.wireAvailable(), "i16"), read: fn([], (h) => h.devices.wireRead(), "i16"),
     },
   },
@@ -109,7 +110,7 @@ export const READING: Record<string, number> = { "acceleration.x": 0, "accelerat
 const numbered = (names: string[], from = 0) => Object.fromEntries(names.map((x, i) => [x, i + from]));
 /** The files a sketch can include, the types each one brings and its fixed values. */
 export const HEADERS: Record<string, { types: LibraryType[]; constants?: Record<string, number>; /** Uses the I2C wires, so it brings Wire along. */ i2c?: boolean }> = {
-  "Servo.h": { types: ["Servo"] },
+  "Servo.h": { types: ["Servo"] }, "ESP32Servo.h": { types: ["Servo"] },
   "DHT.h": { types: ["DHT"], constants: { DHT11: 11, DHT12: 12, DHT21: 21, DHT22: 22, AM2301: 21, AM2302: 22 } },
   "LiquidCrystal.h": { types: ["LiquidCrystal"] },
   "LiquidCrystal_I2C.h": { types: ["LiquidCrystal_I2C"], i2c: true },
@@ -122,12 +123,10 @@ export const HEADERS: Record<string, { types: LibraryType[]; constants?: Record<
   // These only support the others.
   "Adafruit_GFX.h": { types: [] }, "Adafruit_Sensor.h": { types: ["sensors_event_t"] }, "SPI.h": { types: [] },
 };
-/** The ones worth naming when a sketch asks for something else. */
-export const MAIN_HEADERS = ["Servo.h", "DHT.h", "LiquidCrystal.h", "LiquidCrystal_I2C.h", "Adafruit_SSD1306.h", "Adafruit_MPU6050.h", "Wire.h"];
 export const libraryOf = (t: unknown): Library | undefined => (typeof t === "string" && Object.hasOwn(LIBRARY, t) ? LIBRARY[t as LibraryType] : undefined);
 /** What to say when a sketch uses a library's type without including it. */
-export function missingInclude(name: string): string | undefined {
-  const file = MAIN_HEADERS.find((f) => (HEADERS[f].types as string[]).includes(name));
+export function missingInclude(name: string, headers: string[]): string | undefined {
+  const file = headers.find((f) => (HEADERS[f].types as string[]).includes(name));
   return file && `${name} comes from a library. Add #include <${file}> as the first line of your sketch.`;
 }
 export const isLibraryType = (t: Scalar): t is LibraryType => Object.hasOwn(LIBRARY, t);

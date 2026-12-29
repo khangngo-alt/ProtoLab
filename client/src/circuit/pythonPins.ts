@@ -1,3 +1,4 @@
+import type { Board } from "../parts/types";
 import { compilePython } from "../runtime/python/compile";
 import { exportsOf } from "../runtime/python/modules";
 import type { Expr, Stmt } from "../runtime/python/parser";
@@ -11,8 +12,9 @@ const MOST = 64;
 const CONSTANTS: Record<string, number> = { "machine.Pin.IN": 0, "machine.Pin.OUT": 1, "machine.Pin.PULL_UP": 1, "machine.Pin.PULL_DOWN": 2 };
 
 /** The pins a Python program names, worked out without running it. Throws when it doesn't compile. */
-export function pythonPins(src: string): PinUse {
-  const { tree } = compilePython(src, { exports: exportsOf });
+export function pythonPins(src: string, chip: Board["chip"] = "rp2040"): PinUse {
+  const esp = chip === "esp32";
+  const { tree } = compilePython(src, { exports: (m) => exportsOf(m, chip) });
   const modules = new Map<string, string>(), names = new Map<string, string>(), stars: string[] = [], bindings = new Map<string, (() => Many)[]>(), calls: Call[] = [], defs = new Map<string, Extract<Stmt, { k: "def" }>>();
   const bind = (id: string, get: () => Many) => { bindings.set(id, [...(bindings.get(id) ?? []), get]); };
   const spread = (from: () => Many, i?: number): Many => { const all = from(); if (!all) return null; const out: Val[] = []; for (const v of all) { if (typeof v !== "object" || !("items" in v)) return null; for (const m of i === undefined ? v.items : [v.items[i] ?? null]) { if (!m) return null; out.push(...m); } } return out; };
@@ -44,7 +46,7 @@ export function pythonPins(src: string): PinUse {
 
   /** "machine.Pin" for a name that came out of a library. */
   const called = (e: Expr): string | undefined => {
-    if (e.k === "name") { if (bindings.has(e.id) || defs.has(e.id)) return undefined; return names.get(e.id) ?? stars.filter((m) => exportsOf(m).includes(e.id)).map((m) => `${m}.${e.id}`)[0]; }
+    if (e.k === "name") { if (bindings.has(e.id) || defs.has(e.id)) return undefined; return names.get(e.id) ?? stars.filter((m) => exportsOf(m, chip).includes(e.id)).map((m) => `${m}.${e.id}`)[0]; }
     if (e.k !== "attr") return undefined;
     if (e.of.k === "name" && modules.has(e.of.id)) return `${modules.get(e.of.id)}.${e.name}`;
     const of = called(e.of); return of && `${of}.${e.name}`;
@@ -96,7 +98,7 @@ export function pythonPins(src: string): PinUse {
   }
   function busOf(c: Call, soft: boolean): [number, number] | null {
     const id = soft ? undefined : input(c, 0, "id"), n = id ? value(id)?.[0] : 0, at = soft ? 0 : 1, one = (e: Expr | undefined, or: number) => (e ? pinsIn(value(e))?.[0] : soft ? undefined : or);
-    const scl = one(input(c, at, "scl"), n === 1 ? 7 : 5), sda = one(input(c, at + 1, "sda"), n === 1 ? 6 : 4);
+    const scl = one(input(c, at, "scl"), esp ? (n === 1 ? 25 : 18) : n === 1 ? 7 : 5), sda = one(input(c, at + 1, "sda"), esp ? (n === 1 ? 26 : 19) : n === 1 ? 6 : 4);
     return sda === undefined || scl === undefined ? null : [sda, scl];
   }
 
@@ -116,7 +118,8 @@ export function pythonPins(src: string): PinUse {
         break;
       }
       case "machine.PWM": add(outputs, input(c, 0, "pin")); break;
-      case "machine.ADC": add(inputs, input(c, 0, "pin"), (n) => (n < 4 ? n + 26 : n === 4 ? -1 : n)); break;
+      case "machine.ADC": add(inputs, input(c, 0, "pin"), (n) => (esp ? n : n < 4 ? n + 26 : n === 4 ? -1 : n)); break;
+      case "machine.TouchPad": add(inputs, input(c, 0, "pin")); break;
       case "machine.I2C": case "machine.SoftI2C": i2c = true; bus = busOf(c, fn === "machine.SoftI2C") ?? bus; break;
       case "machine.time_pulse_us": add(inputs, input(c, 0, "pin")); break;
       case "dht.DHT11": case "dht.DHT22": add(inputs, input(c, 0, "pin")); break;

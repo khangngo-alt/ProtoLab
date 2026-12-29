@@ -26,11 +26,18 @@ export type Element =
   | { kind: "D"; a: string; k: string; vf: number; rs: number; name?: string; silent?: boolean }
   | { kind: "C"; a: string; b: string; farads: number };
 
+export type Language = "cpp" | "python";
 export interface Board {
   /** How messages refer to it: "Uno". */
   short: string;
-  /** What its code is written in. */
-  language: "cpp" | "python";
+  /** Which chip runs the code. It decides the size of an int, among other things. */
+  chip: "avr" | "rp2040" | "esp32";
+  /** Every language it can run. A new project starts in the first. */
+  languages: Language[];
+  /** The language in use. `specOf` sets this to match the project's code. */
+  language: Language;
+  /** What differs when it runs Python, on a board that can do both. */
+  inPython?: Partial<Pick<Board, "reading" | "i2c">>;
   /** Pins a sketch can use, digital first. */
   io: string[];
   /** Pins that only reach something on the board itself. */
@@ -43,6 +50,10 @@ export interface Board {
   reading: number;
   /** Pins that only work with analogRead(). */
   analogOnly: string[];
+  /** Pins that can read but never switch anything. */
+  inputOnly?: string[];
+  /** Pins that can feel a finger. */
+  touch?: string[];
   /** PWM pins and how many times a second each one switches. */
   pwm: Record<string, number>;
   /** The voltage its pins work at. */

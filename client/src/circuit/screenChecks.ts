@@ -2,7 +2,7 @@ import type { Part, ProjectDoc } from "@protolab/shared";
 import { CONTRAST, I2C_PARTS } from "../parts/screens";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { DeviceUse, PinUse } from "../runtime/vm";
-import { codePins } from "./codePins";
+import { pinsOf } from "./codePins";
 import type { Netlist } from "./netlist";
 import { isJoined, pinOn } from "./partChecks";
 import { pinLabel, specOf } from "./board";
@@ -32,7 +32,7 @@ export function wiredBus(doc: ProjectDoc, net: Netlist): [sda: string, scl: stri
 export function checkScreens(doc: ProjectDoc, net: Netlist): Finding[] {
   const board = boardPart(doc), mine = doc.parts.filter((p) => I2C_PARTS.includes(p.type)), classic = doc.parts.filter((p) => p.type === "lcd-1602");
   if (!board || !(mine.length || classic.length)) return [];
-  const out: Finding[] = [], uses = codePins(doc.files[0]), devices = uses?.devices ?? [], spec = specOf(doc), { nameOf } = spec, five = pinLabel(spec.rails.five);
+  const out: Finding[] = [], uses = pinsOf(doc), devices = uses?.devices ?? [], spec = specOf(doc), { nameOf } = spec, five = pinLabel(spec.rails.five);
   const joined = (p: Part, pin: string) => isJoined(doc, net, p.id, pin), name = (p: Part) => defOf(p.type).spoken!;
   const say = (rule: Finding["rule"], parts: Part[], title: string, message: string) => out.push({ rule, severity: "warning", parts: parts.map((p) => p.id), wires: [], title, message });
   const [SDA, SCL] = busOf(doc, net, uses), [sda, scl] = [SDA, SCL].map((n) => net.netOf(board.id, n));

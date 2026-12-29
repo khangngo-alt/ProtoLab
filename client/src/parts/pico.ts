@@ -54,7 +54,7 @@ export const pico: PartDefinition = {
   summary: "A small board that runs Python. Its pins work at 3.3V, and 5V damages them. Place it across a breadboard's centre gap.",
   keywords: ["microcontroller", "rp2040", "pico", "raspberry", "python", "micropython", "3.3v"],
   board: {
-    short: "Pico", language: "python", io, inner: ["GP25"], analogOnly: [], pwm: Object.fromEntries([...io, "GP25"].map((n) => [n, 1000])), vcc: PICO_VCC,
+    short: "Pico", chip: "rp2040", languages: ["python"], language: "python", io, inner: ["GP25"], analogOnly: [], pwm: Object.fromEntries([...io, "GP25"].map((n) => [n, 1000])), vcc: PICO_VCC,
     numberOf: (name) => Number(name.slice(2)), nameOf: (n) => `GP${n}`,
     analog: ANALOG, reading: 65535,
     rails: { signal: "3V3", five: "VBUS", outside: "VSYS" }, most: { VSYS: 5.5, VBUS: 5.5, "3V3": 3.6 }, amps: { good: 0.012, most: 0.05 },

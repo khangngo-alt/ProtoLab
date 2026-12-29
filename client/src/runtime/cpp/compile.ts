@@ -1,21 +1,20 @@
 import { CodeError } from "../errors";
-import { CONSTANTS, NATIVES, SERIAL, STRING_METHODS, type Native } from "../natives";
+import type { Native } from "../natives";
 import { HEADERS, LIBRARY, libraryOf, READING, type LibraryType } from "../libraries";
 import { arith, sizeOf, wrap } from "../ops";
 import type { Compiled, CompiledFn, Instr } from "../vm";
+import { AVR, type Target } from "./target";
 import { parse, type Decl, type Expr, type Fn, type Init, type Scalar, type Stmt, type Type } from "./parser";
 
 type Sym = { global: boolean; slot: number; type: Type; isConst: boolean; value?: number; /** Starting value, and whether anything ever changes it. */ start?: number; changed?: boolean };
 type Op<T = Instr> = T extends Instr ? Omit<T, "line"> : never;
 
-const RANK: Partial<Record<Scalar, number>> = { bool: 0, char: 0, i8: 0, u8: 0, i16: 1, u16: 2, i32: 3, u32: 4, float: 5 };
+const RANK: Partial<Record<Scalar, number>> = { bool: 0, char: 0, i8: 0, u8: 0, i16: 1, u16: 2, i32: 3, u32: 4, float: 5, double: 6 };
 type Num = Exclude<Scalar, "void" | "String" | "cstr">;
 const isNum = (t: Type): t is Num => typeof t === "string" && t in RANK;
 const isText = (t: Type): t is "String" | "cstr" => t === "String" || t === "cstr";
-const promote = (t: Scalar): Scalar => (RANK[t] === 0 ? "i16" : t);
-const common = (a: Scalar, b: Scalar): Scalar => { const [x, y] = [promote(a), promote(b)]; return RANK[x]! >= RANK[y]! ? x : y; };
-const SHOWN: Record<Scalar, string> = { void: "void", bool: "bool", char: "char", i8: "int8_t", u8: "byte", i16: "int", u16: "unsigned int", i32: "long", u32: "unsigned long", float: "float", String: "String", cstr: "text", ...(Object.fromEntries(Object.entries(LIBRARY).map(([t, l]) => [t, l.spoken])) as Record<LibraryType, string>) };
-const typeName = (t: Type): string => (typeof t === "object" ? `an array of ${typeName(t.of)}` : SHOWN[t]);
+const SHOWN: Record<Scalar, string> = { void: "void", bool: "bool", char: "char", i8: "int8_t", u8: "byte", i16: "int", u16: "unsigned int", i32: "long", u32: "unsigned long", float: "float", double: "double", String: "String", cstr: "text", ...(Object.fromEntries(Object.entries(LIBRARY).map(([t, l]) => [t, l.spoken])) as Record<LibraryType, string>) };
+const SHOWN_WIDE: typeof SHOWN = { ...SHOWN, i16: "short", u16: "uint16_t", i32: "int", u32: "unsigned int" };
 
 function distance(a: string, b: string): number {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -27,8 +26,15 @@ function distance(a: string, b: string): number {
   return row[b.length];
 }
 
-export function compile(src: string): Compiled {
-  const prog = parse(src);
+export function compile(src: string, target: Target = AVR): Compiled {
+  const { natives: NATIVES, serial: SERIAL, strings: STRING_METHODS, constants: CONSTANTS, wide, memory } = target;
+  // Anything narrower than an int becomes one before any maths is done with it.
+  const promote = (t: Scalar): Scalar => (RANK[t]! < RANK[target.int]! ? target.int : t);
+  const common = (a: Scalar, b: Scalar): Scalar => { const [x, y] = [promote(a), promote(b)]; return RANK[x]! >= RANK[y]! ? x : y; };
+  const typeName = (t: Type): string => (typeof t === "object" ? `an array of ${typeName(t.of)}` : (wide ? SHOWN_WIDE : SHOWN)[t]);
+  const whole = (t: Scalar) => t !== "float" && t !== "double";
+  let bus = target.bus as [number, number] | (() => (number | undefined)[]) | undefined;
+  const prog = parse(src, target);
   const globals = new Map<string, Sym>();
   let globalCount = 0;
   const fnIndex = new Map<string, number>();
@@ -61,6 +67,7 @@ export function compile(src: string): Compiled {
       return globals.get(name);
     }
     unknown(name: string, line: number, what: "variable" | "function"): never {
+      if (Object.hasOwn(target.refused, name)) throw new CodeError(target.refused[name], line);
       const pool = what === "function"
         ? [...Object.keys(NATIVES), ...fnIndex.keys()]
         : [...Object.keys(CONSTANTS), "Serial", ...globals.keys(), ...this.scopes.flatMap((s) => [...s.keys()])];
@@ -84,12 +91,12 @@ export function compile(src: string): Compiled {
       }
     }
     sizeof(a: Expr | Type, line: number): number {
-      if (typeof a === "string" || "of" in a) return sizeOf(a);
+      if (typeof a === "string" || "of" in a) return sizeOf(a, wide);
       const scratch = this.code.length;
       const t = this.expr(a);
       this.code.length = scratch; // sizeof never runs its operand
       if (typeof t === "object" && t.len === null) throw new CodeError("sizeof can't measure an array passed into a function. Pass its length as well.", line);
-      return sizeOf(t);
+      return sizeOf(t, wide);
     }
 
     convert(from: Type, to: Type, line: number) {
@@ -138,7 +145,7 @@ export function compile(src: string): Compiled {
           return this.unknown(e.name, line, "variable");
         }
         case "comma": this.expr(e.a); this.emit(line, { op: "pop" }); return this.expr(e.b);
-        case "sizeof": this.emit(line, { op: "const", v: this.sizeof(e.a, line) }); return "u16";
+        case "sizeof": this.emit(line, { op: "const", v: this.sizeof(e.a, line) }); return target.uint;
         case "cast": {
           const t = this.expr(e.a);
           if (e.t === "void") return "void";
@@ -149,7 +156,7 @@ export function compile(src: string): Compiled {
           const t = this.number(e.a);
           if (e.op === "!") { this.emit(line, { op: "not" }); return "bool"; }
           const r = promote(t);
-          if (e.op === "~" && r === "float") throw new CodeError("~ only works on whole numbers", line);
+          if (e.op === "~" && !whole(r)) throw new CodeError("~ only works on whole numbers", line);
           if (e.op !== "+") this.emit(line, { op: e.op === "-" ? "neg" : "bitnot", t: r });
           return r;
         }
@@ -237,7 +244,7 @@ export function compile(src: string): Compiled {
       if (!isNum(ta) || !isNum(tb)) throw new CodeError(`${op} needs a number on both sides`, line);
       const shift = op === "<<" || op === ">>";
       const t = shift ? promote(ta) : common(ta, tb);
-      if (t === "float" && ["%", "&", "|", "^", "<<", ">>"].includes(op)) throw new CodeError(`${op} only works on whole numbers`, line);
+      if (!whole(t) && ["%", "&", "|", "^", "<<", ">>"].includes(op)) throw new CodeError(`${op} only works on whole numbers`, line);
       patch({ op: "conv", t });
       if (!shift) this.emit(line, { op: "conv", t });
       this.emit(line, { op: "bin", k: op, t });
@@ -285,9 +292,9 @@ export function compile(src: string): Compiled {
 
     /** Remembers which pin a call uses, so the Lab TA can compare the code with the wiring. */
     notePin(name: string, args: Expr[]) {
-      if (!["pinMode", "digitalWrite", "analogWrite", "digitalRead", "analogRead", "tone", "pulseIn"].includes(name) || !args[0]) return;
+      if (!["pinMode", "digitalWrite", "analogWrite", "digitalRead", "analogRead", "tone", "pulseIn", "ledcAttach", "ledcWriteTone", "touchRead", "analogReadMilliVolts"].includes(name) || !args[0]) return;
       const mode = name === "pinMode" && args[1] ? this.constant(args[1]) : undefined;
-      this.usesPin(args[0], name.endsWith("Write") || name === "tone" || mode === 1, name === "analogRead");
+      this.usesPin(args[0], name.endsWith("Write") || ["tone", "ledcAttach", "ledcWriteTone"].includes(name) || mode === 1, name === "analogRead");
     }
     /** A value that never changes, once the whole sketch has been read. */
     steady(e: Expr): () => number | undefined {
@@ -296,7 +303,7 @@ export function compile(src: string): Compiled {
     }
     usesPin(pin: Expr, out: boolean, analog = false) {
       const value = this.steady(pin);
-      uses.push({ out, value: () => { const v = value(); return v !== undefined && analog && v < 8 ? v + 14 : v; } });
+      uses.push({ out, value: () => { const v = value(); return v !== undefined && analog && !wide && v < 8 ? v + 14 : v; } });
     }
     /** Remembers the pins and I2C address a library call names. */
     noteDevice(type: LibraryType, name: string, args: Expr[], line: number) {
@@ -338,7 +345,7 @@ export function compile(src: string): Compiled {
         const need = { abs: 1, min: 2, max: 2, constrain: 3 }[name];
         if (args.length !== need) throw new CodeError(`${name}() needs ${need} value${need > 1 ? "s" : ""} in its brackets but got ${args.length}`, line);
         const start = this.code.length;
-        const t = args.map((a) => this.number(a)).reduce(common, "i16");
+        const t = args.map((a) => this.number(a)).reduce(common, target.int);
         this.code.length = start;
         for (const a of args) this.convert(this.number(a), t, line);
         const pick: Native["run"] = (_h, v) => {
@@ -387,6 +394,11 @@ export function compile(src: string): Compiled {
           throw new CodeError(near ? `Did you mean .${near}()? C++ cares about capital letters.` : `.${name}() isn't something ProtoLab's ${type === "TwoWire" ? "Wire" : type} can do. It has ${[...(lib.print ? ["print"] : []), ...Object.keys(lib.methods)].join(", ")}.`, line);
         }
         const m = lib.methods[name];
+        if (type === "TwoWire" && name === "begin" && args.length) {
+          if (!target.bus) throw new CodeError("Wire.begin() takes nothing in its brackets here. I2C always uses A4 and A5 on this board.", line);
+          if (args.length < 2) throw new CodeError("Wire.begin() needs both pins, SDA first and then SCL, or none.", line);
+          const at = args.map((a) => this.steady(a)); bus = () => at.map((x) => x());
+        }
         this.args(name, m, args, line);
         this.noteDevice(type, name, args, line);
         this.emit(line, { op: "native", fn: m, argc: args.length + 1 });
@@ -423,7 +435,7 @@ export function compile(src: string): Compiled {
           if (e) {
             const n = this.constant(e);
             if (n === undefined) throw new CodeError("An array's size must be a fixed number", d.line);
-            if (n < 1 || n > 2048) throw new CodeError(`An array can't have ${n} items here. The board has only 2048 bytes of memory.`, d.line);
+            if (n < 1 || n > memory.most) throw new CodeError(`An array can't have ${n} items here. The board has only ${memory.bytes} bytes of memory.`, d.line);
             return n;
           }
           if (i === 0 && d.init?.k === "list") return d.init.items.length;
@@ -576,7 +588,7 @@ export function compile(src: string): Compiled {
     const slot = newGlobal();
     main.emit(line, { op: "const", v });
     main.emit(line, { op: "store", global: true, slot });
-    globals.set(name, { global: true, slot, type: "i16", isConst: true, value: v });
+    globals.set(name, { global: true, slot, type: target.int, isConst: true, value: v });
   };
   for (const h of new Set(prog.headers)) for (const [name, v] of Object.entries(HEADERS[h]?.constants ?? {})) fixedValue(name, v, 1);
   const i2c = prog.headers.some((h) => HEADERS[h]?.i2c);
@@ -609,7 +621,8 @@ export function compile(src: string): Compiled {
   main.jump(1, "jmp", top);
   compiled.push({ name: "main", locals: main.slots, code: main.code });
   const listed = (out: boolean) => [...new Set(uses.filter((u) => u.out === out).flatMap((u) => u.value() ?? []))].sort((a, b) => a - b);
+  const chosen = typeof bus === "function" ? bus() : bus, known = i2c && chosen?.every((x) => x !== undefined) ? { bus: chosen as [number, number] } : {};
   const pins = { outputs: listed(true), inputs: listed(false), known: uses.every((u) => u.value() !== undefined),
-    ...(i2c && { i2c }), ...(devices.length && { devices: devices.map((d) => ({ type: d.type, line: d.line, ...(d.address && { address: d.address() }), ...(d.pins && { pins: d.pins.map((x) => x()) }) })) }) };
+    ...(i2c && { i2c }), ...known, ...(devices.length && { devices: devices.map((d) => ({ type: d.type, line: d.line, ...(d.address && { address: d.address() }), ...(d.pins && { pins: d.pins.map((x) => x()) }) })) }) };
   return { fns: compiled, globals: globalCount, main: compiled.length - 1, pins };
 }

@@ -2,7 +2,7 @@ import type { CodeFile, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { LED_MAX_A } from "../parts/led";
 import { boardPart, boardSpec, defOf, findDef, isSmall } from "../parts/registry";
 import { formatOhms } from "../parts/resistor";
-import { codePins } from "./codePins";
+import { codePins, pinsOf } from "./codePins";
 import { addWire, colorName, editWire, hitTest, removeItems, setProp } from "../workbench/edit";
 import { bridgeResistor, insertResistor, protectLegs } from "./fixes";
 import { analogOn, isJoined, pinBehind, pinOn } from "./partChecks";
@@ -66,7 +66,7 @@ function evaluate(doc: ProjectDoc): State {
   const buttons = doc.parts.filter((p) => p.type === "pushbutton");
   const all = buttons.length ? [...trials, ...tryPins(doc, Object.fromEntries(buttons.map((b) => [b.id, { pressed: true }])), net)] : trials;
   const board = boardPart(doc);
-  const pins = codePins(doc.files[0]), { nameOf } = specOf(doc);
+  const pins = pinsOf(doc), { nameOf } = specOf(doc);
 
   for (const t of all) t.solution.elements.forEach((e, k) => {
     if (e.el.kind !== "D") return;
@@ -130,7 +130,7 @@ const upperFirst = (t: string) => t[0].toUpperCase() + t.slice(1);
 function* wireMoves(s: State): Generator<Candidate> {
   const taken = new Set(s.doc.wires.flatMap((w) => [w.from, w.to]).map((r) => `${r.part}/${r.pin}`));
   const free = (p: PlacedPin) => { const h = !taken.has(`${p.ref.part}/${p.ref.pin}`) && hitTest(s.doc, s.net, p.x, p.y); return !!h && h.kind === "pin" && h.pin === p; };
-  const spec = specOf(s.doc), outputs = codePins(s.doc.files[0])?.outputs.map(spec.nameOf) ?? [];
+  const spec = specOf(s.doc), outputs = pinsOf(s.doc)?.outputs.map(spec.nameOf) ?? [];
   for (const w of s.doc.wires) for (const end of ["from", "to"] as const) {
     const from = s.net.pin(w[end].part, w[end].pin);
     if (!from) continue;
@@ -204,7 +204,7 @@ function* newWires(s: State, target: string): Generator<Candidate> {
     if (def && isSmall(def.type)) for (const q of def.pins) chain.add(s.net.netOf(p.ref.part, q.name));
   }
   const taken = new Set(s.doc.wires.flatMap((w) => [w.from, w.to]).map((r) => `${r.part}/${r.pin}`));
-  const pins = codePins(s.doc.files[0]);
+  const pins = pinsOf(s.doc);
   // The board's pins, plus either terminal of any battery or bench supply already powering this chain.
   const goals: { refs: PinRef[]; railOnly?: boolean }[] = board
     ? [["GND3", "GND1", "GND2", "GND4", "GND5", "GND6", "GND7", "GND8"], [spec.rails.signal], ...(pins?.known ? pins.outputs.map((n) => [spec.nameOf(n)]) : [])].map((names) => ({ refs: names.filter((pin) => s.net.pin(board.id, pin)).map((pin) => ({ part: board.id, pin })), railOnly: names[0] === spec.rails.signal })).filter((g) => g.refs.length) : [];
@@ -375,7 +375,7 @@ function forFinding(s: State, f: Finding): Advice {
     case "switch-short": case "switch-middle": return { ...base, topic: "switch" };
     case "knob-end": return { ...base, topic: "divider" };
     case "knob-middle": {
-      const board = boardPart(s.doc), read = codePins(s.doc.files[0])?.inputs.map(spec.nameOf).filter((n) => spec.analog.includes(n)) ?? [];
+      const board = boardPart(s.doc), read = pinsOf(s.doc)?.inputs.map(spec.nameOf).filter((n) => spec.analog.includes(n)) ?? [];
       const free = board && [...read, ...spec.analog.slice(0, 4)].find((n) => s.net.pin(board.id, n) && !isJoined(s.doc, s.net, board.id, n));
       return { ...base, topic: "divider", praise: "The outer legs are in the right place.", moves: free ? cure(`Wire it to ${free}`, addWire(s.doc, freeHole(s, part, "W"), { part: board.id, pin: free }, [])) : [] };
     }
@@ -464,7 +464,7 @@ function forFinding(s: State, f: Finding): Advice {
       return { ...base, topic: "power", moves: only ? cure("Add the GND wire", addWire(s.doc, freeHole(s, part, minus), { part: board.id, pin: "GND1" }, [])) : [] };
     }
     case "i2c-swapped": {
-      const [sda, scl] = busOf(s.doc, s.net, codePins(s.doc.files[0]));
+      const [sda, scl] = busOf(s.doc, s.net, pinsOf(s.doc));
       const board = boardPart(s.doc)!.id, other = (r: PinRef): PinRef => (r.part !== part ? r : r.pin === "SDA" ? { ...r, pin: "SCL" } : r.pin === "SCL" ? { ...r, pin: "SDA" } : r), flip = (r: PinRef): PinRef => (r.part !== board ? r : r.pin === sda ? { ...r, pin: scl } : r.pin === scl ? { ...r, pin: sda } : r);
       // Swap at the part when it is wired directly, so others on the same wires aren't disturbed. Otherwise swap at the board.
       const swap = (f: (r: PinRef) => PinRef) => cure("Swap them for me", { ...s.doc, wires: s.doc.wires.map((w) => ({ ...w, from: f(w.from), to: f(w.to) })) });
@@ -496,7 +496,7 @@ function forGoal(s: State, id: string): Advice | null {
 
   if (s.ok.has(goal)) {
     if (s.ok.has(`code:${id}`)) return null;
-    const { nameOf, numberOf } = specOf(s.doc), pins = codePins(s.doc.files[0])!, used = led ? pins.outputs : pins.inputs, wiredPin = [...(s.drivers.get(id) ?? [])][0];
+    const { nameOf, numberOf } = specOf(s.doc), pins = pinsOf(s.doc)!, used = led ? pins.outputs : pins.inputs, wiredPin = [...(s.drivers.get(id) ?? [])][0];
     const board = boardPart(s.doc)!;
     const ends = [...s.doc.wires.flatMap((w) => [w.from, w.to]), ...s.net.pins.map((p) => p.ref).filter((r) => r.part !== board.id && !findDef(typeOf(s.doc, r.part))?.isBreadboard)];
     const want = used.find((n) => !ends.some((r) => s.net.touches(r, board.id, nameOf(n))));

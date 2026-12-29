@@ -1,15 +1,14 @@
 import { CodeError } from "../errors";
-import { HEADERS, MAIN_HEADERS } from "../libraries";
+import type { Target } from "./target";
 
 export type Token = { kind: "id" | "num" | "str" | "chr" | "op" | "eof"; text: string; line: number };
 
 const OPS = ["<<=", ">>=", "...", "++", "--", "->", "::", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>",
   ..."+-*/%=<>!&|^~?:;,.()[]{}"];
 const ESCAPES: Record<string, string> = { n: "\n", r: "\r", t: "\t", "0": "\0", "\\": "\\", "'": "'", '"': '"' };
-const AVAILABLE_HEADERS = new Set(["Arduino.h", ...Object.keys(HEADERS)]);
 
 /** Tokenises a sketch and applies simple #define lines. `headers` lists what it includes. */
-export function lex(src: string): { toks: Token[]; headers: string[] } {
+export function lex(src: string, target: Target): { toks: Token[]; headers: string[] } {
   const headers: string[] = [];
   const macros = new Map<string, Token[]>();
   const out: Token[] = [];
@@ -71,7 +70,9 @@ export function lex(src: string): { toks: Token[]; headers: string[] } {
     const text = src.slice(i, end);
     let m: RegExpExecArray | null;
     if ((m = /^#\s*include\s*[<"]([^>"]+)[>"]/.exec(text))) {
-      if (!AVAILABLE_HEADERS.has(m[1])) throw new CodeError(`The library ${m[1]} isn't available in ProtoLab yet. It has ${MAIN_HEADERS.slice(0, -1).join(", ")} and ${MAIN_HEADERS.at(-1)}.`, line);
+      if (Object.hasOwn(target.refused, m[1])) throw new CodeError(target.refused[m[1]], line);
+      const main = target.headers.slice(0, -3); // the last three only support the others
+      if (m[1] !== "Arduino.h" && !target.headers.includes(m[1])) throw new CodeError(`The library ${m[1]} isn't available in ProtoLab yet. It has ${main.slice(0, -1).join(", ")} and ${main.at(-1)}.`, line);
       headers.push(m[1]);
       i = end;
     } else if ((m = /^#\s*define\s+([A-Za-z_]\w*)(\(?)/.exec(text))) {
