@@ -7,7 +7,6 @@ import { andList, lampName, pinText, span, type Sketch } from "./write";
 
 const JOBS = new Set(["sweep", "angle", "steer", "measure", "weather", "react", "spin", "throttle"]);
 export const isMotion = (g: Job): g is Motion => JOBS.has(g.do);
-export const PWM_PINS = [3, 5, 6, 9, 10, 11];
 const NEAR_CM = 20, HOT_C = 28, COLD_C = 18, FASTEST = 400;
 
 // ---- understanding ----
@@ -183,8 +182,9 @@ export const motionParts = (g: Motion): string[] => ["servo", "motor", "dial", "
 export function motionBlocked(g: Motion, rig: Rig): string | null {
   if (g.do !== "throttle" && !(g.do === "spin" && Math.abs(g.speed) % 100)) return null;
   const m = rig.motors.find((x) => x.id === g.motor)!;
-  if (m.jumper) return `Setting the speed is ENA's job, and the driver's ${m.side} jumper is holding it at full speed. Click the driver, set the ${m.side} jumper to Off, and wire ${m.side} to pin 3, 5, 6, 9, 10 or 11. Then ask me again.`;
-  if (m.speed === undefined || !PWM_PINS.includes(m.speed)) return `Setting the speed needs a pin that can switch very fast, and pin ${pinText(m.speed ?? 0)} can't. Move the driver's ${m.side} wire to pin 3, 5, 6, 9, 10 or 11, then ask me again.`;
+  const { pwm, nameOf } = rig.board, which = rig.board.language === "python" ? "any free GP pin" : "pin 3, 5, 6, 9, 10 or 11";
+  if (m.jumper) return `Setting the speed is ENA's job, and the driver's ${m.side} jumper is holding it at full speed. Click the driver, set the ${m.side} jumper to Off, and wire ${m.side} to ${which}. Then ask me again.`;
+  if (m.speed === undefined || !(nameOf(m.speed) in pwm)) return `Setting the speed needs a pin that can switch very fast, and ${m.speed === undefined ? `${m.side} isn't on one` : `pin ${pinText(m.speed, rig.board)} can't`}. Move the driver's ${m.side} wire to ${which}, then ask me again.`;
   return null;
 }
 

@@ -8,7 +8,9 @@ import type { ScreenView } from "../../runtime/devices";
 import type { Gadget, GadgetKind, Job, Plan } from "./plan";
 import type { Bench, Choice, Understood } from "./understand";
 import type { Sketch } from "./write";
-import { andList, lampName, pinText, span } from "./write";
+import { writePython } from "./python";
+import { howToAdd } from "./wiring";
+import { andList, lampName, pinText, span, write } from "./write";
 
 /** How much red, green and blue make each colour. The eye sees green as brighter, so mixes hold it back. */
 export const MIXES: Record<string, [number, number, number]> = {
@@ -16,23 +18,6 @@ export const MIXES: Record<string, [number, number, number]> = {
   orange: [255, 60, 0], yellow: [255, 150, 0], cyan: [0, 255, 255], turquoise: [0, 255, 140], teal: [0, 160, 120], white: [255, 255, 255],
 };
 export const PLAIN = ["red", "yellow", "green", "blue"];
-/** Which part to add, and how to wire it, when the bench doesn't have one. */
-const ADD: Record<GadgetKind, string> = {
-  knob: "a knob on the bench. Add a Potentiometer, wire its outer legs to 5V and GND, and its middle leg to A0",
-  ldr: "a light sensor on the bench. Add a Light sensor (LDR) with a 10 kΩ resistor, and wire the point where they meet to A0",
-  switch: "a slide switch on the bench. Add one, wire its outer legs to 5V and GND, and its middle leg to a pin",
-  buzzer: "a buzzer on the bench. Add one, and wire it between a pin and GND",
-  rgb: "an RGB LED on the bench. Add one with three 220 Ω resistors, on pins 9, 10 and 11",
-  digit: "a 7-segment display on the bench. The Digit counter template has one wired up if you'd like a head start",
-  servo: "a servo on the bench. Add a Servo motor, wire red to 5V, brown to GND and orange to a pin such as 9",
-  motor: "a motor on the bench. Add a DC motor and an L298N motor driver. The Temperature fan template shows how they go together",
-  sonar: "a distance sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Trig and Echo to two pins",
-  climate: "a temperature sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Data to a pin such as 2",
-  motion: "a motion sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Out to a pin such as 4",
-  lcd: "a screen on the bench. Add an LCD screen (I2C), wire VCC to 5V, GND to GND, SDA to A4 and SCL to A5",
-  oled: "an OLED screen on the bench. Add one, wire VCC to 5V, GND to GND, SDA to A4 and SCL to A5",
-  tilt: "a tilt sensor on the bench. Add one, wire VCC to 5V, GND to GND, SDA to A4 and SCL to A5",
-};
 export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor" };
 const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt" };
 
@@ -50,7 +35,7 @@ export const FILLER = new Set(`please can could would you i we want need to the 
 export const PRESSING = "(?:press(?:ed|ing|es)?|push(?:ed|ing|es)?|hold(?:ing|s)?|held|click(?:ed)?|tap(?:ped)?)";
 type Fail = (kind: "missing" | "unknown", why: string) => Understood;
 export const fail: Fail = (kind, why) => ({ kind, why });
-export const absent = (kind: GadgetKind) => fail("missing", `I don't see ${ADD[kind]}. Then ask me again.`);
+export const absent = (kind: GadgetKind): Understood => ({ kind: "missing", why: `I don't see ${howToAdd(kind)}. Then ask me again.`, lacks: kind });
 /** The LEDs a request means, or what to say when that isn't clear. */
 export function pickLamps(bench: Bench, colors: string[], many: boolean, choice: Choice): string[] | Understood {
   if (!bench.lamps.length) return fail("missing", "I don't see an LED on the bench. Add an LED and a resistor, wire them to a pin and GND, then ask me again.");
@@ -211,6 +196,7 @@ export function describeGadget(g: Job, rig: Pick<Rig, "lamps" | "switches">): st
 
 const BEEP_MS = 150;
 export function writeGadget(g: Job, rig: Rig): Sketch {
+  if (rig.board.language === "python") return writePython({ tasks: [], gadget: g }, rig);
   if (isMotion(g)) return writeMotion(g, rig);
   if (isShow(g)) return writeShow(g, rig);
   const top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
@@ -290,6 +276,11 @@ export function writeGadget(g: Job, rig: Rig): Sketch {
 // ---- proving ----
 
 export interface Bench2Sim { advance(ms: number): void; interact(id: string, act: Record<string, number | boolean>): void; takeSerial(): string; snapshot(): { leds: Record<string, LedState>; sounds: Record<string, number>; live: Record<string, Record<string, number>>; screens: Record<string, ScreenView>; restarts: number; findings: { severity: string }[] }; error: { message: string; line: number } | null; halted: boolean }
+/** How bright each LED gets with its pin fully on. Blue and white ones need nearly 3.3V, so on some boards that isn't much. */
+export function fullOn(rig: Rig, lamps: string[], start: (code: string) => Bench2Sim): Map<string, number> {
+  const sim = start(write({ tasks: [{ when: "always", act: { do: "on", lamps } }] }, rig).code); sim.advance(100);
+  const { leds } = sim.snapshot(); return new Map(lamps.map((id) => [id, leds[id]?.brightness ?? 0]));
+}
 /** Runs the sketch, working the knobs and sensors, and checks it does the job. `start` makes a fresh run of any sketch on this bench. */
 export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string) => Bench2Sim): string | null {
   const sim = start(code);
@@ -303,7 +294,8 @@ export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string
       case "dim": {
         const dial = rig.dials.find((d) => d.id === g.dial)!, key = dial.kind === "knob" ? "turn" : "light";
         const seen = [0, 0.3, 0.6, 1].map((v) => { sim.interact(dial.id, { [key]: v }); sim.advance(80); return g.lamps.map(bright); });
-        return g.lamps.every((_, i) => seen[0][i] < 0.3 && seen[3][i] > 0.6 && seen.every((s, k) => !k || s[i] >= seen[k - 1][i] - 0.02)) ? null : "the brightness didn't follow it";
+        const most = fullOn(rig, g.lamps, start);
+        return g.lamps.every((id, i) => seen[0][i] < 0.3 * most.get(id)! && seen[3][i] > 0.6 * most.get(id)! && seen.every((s, k) => !k || s[i] >= seen[k - 1][i] - 0.02)) ? null : "the brightness didn't follow it";
       }
       case "readout": {
         const dial = rig.dials.find((d) => d.id === g.dial)!, key = dial.kind === "knob" ? "turn" : "light", read = (v: number) => { sim.interact(dial.id, { [key]: v }); sim.advance(g.every * 2 + 60); return Number(sim.takeSerial().trim().split("\n").at(-1)); };
@@ -329,7 +321,7 @@ export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string
       }
       case "color": {
         const r = rig.rgbs.find((x) => x.id === g.rgb)!, legs = ["red", "green", "blue"] as const;
-        const full = start(`void setup() { ${legs.map((c) => `pinMode(${r.pins[c]}, OUTPUT); digitalWrite(${r.pins[c]}, ${r.on ? "HIGH" : "LOW"});`).join(" ")} } void loop() {}`);
+        const full = start(rig.board.language === "python" ? `from machine import Pin\n${legs.map((c) => `Pin(${r.pins[c]}, Pin.OUT, value=${r.on})`).join("\n")}` : `void setup() { ${legs.map((c) => `pinMode(${r.pins[c]}, OUTPUT); digitalWrite(${r.pins[c]}, ${r.on ? "HIGH" : "LOW"});`).join(" ")} } void loop() {}`);
         full.advance(60); sim.advance(60);
         const now = sim.snapshot().leds, most = full.snapshot().leds;
         return legs.every((c, i) => Math.abs(now[`${g.rgb}.${c}`].current / most[`${g.rgb}.${c}`].current - g.mix[i] / 255) < 0.08) ? null : "the colours didn't mix as planned";

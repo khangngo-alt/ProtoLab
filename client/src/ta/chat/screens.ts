@@ -3,6 +3,8 @@ import { hex } from "../../circuit/screenChecks";
 import { oledGlyph } from "../../runtime/font";
 import type { ScreenView } from "../../runtime/devices";
 import { absent, fail, FILLER, pickLamps, type Bench2Sim } from "./gadgets";
+import { petme } from "../../runtime/python/font";
+import { layout } from "./layout";
 import { ping } from "./motion";
 import type { GadgetKind, Job, Plan, Show } from "./plan";
 import type { Bench, Choice, Understood } from "./understand";
@@ -36,7 +38,7 @@ export function understandScreen(text: string, bench: Bench, _last?: Plan, choic
   };
 
   // ---- I2C addresses ----
-  if (/\bi2c\b.*\baddress(?:es)?\b|\baddress(?:es)?\b.*\b(?:i2c|screen|lcd|oled|display|sensor)\b|\bi2c scan(?:ner)?\b|\bscan\b.*\bi2c\b|^ (?:find|scan|print|show|whats|what is)(?: for)?(?: me)?(?: the| my)* address(?:es)? $/.test(s)) return find("lcd", "oled", "tilt") ? plan({ do: "scan" }) : fail("missing", "I don't see an I2C part on the bench. Add an LCD screen (I2C), an OLED screen or a tilt sensor, wire SDA to A4 and SCL to A5, then ask me again.");
+  if (/\bi2c\b.*\baddress(?:es)?\b|\baddress(?:es)?\b.*\b(?:i2c|screen|lcd|oled|display|sensor)\b|\bi2c scan(?:ner)?\b|\bscan\b.*\bi2c\b|^ (?:find|scan|print|show|whats|what is)(?: for)?(?: me)?(?: the| my)* address(?:es)? $/.test(s)) return find("lcd", "oled", "tilt") ? plan({ do: "scan" }) : fail("missing", `I don't see an I2C part on the bench. Add an LCD screen (I2C), an OLED screen or a tilt sensor, wire SDA to ${bench.board?.i2c[0][0] ?? "A4"} and SCL to ${bench.board?.i2c[0][1] ?? "A5"}, then ask me again.`);
   if (/^ (?:why|how|which|is|does|do i|are) | (?:wrong|code|program|sketch|blank|empty|working|work) |\bwh(?:at|ich) pins?\b/.test(s)) return null;
 
   const named = /\b(lcd|oled)\b/.exec(s)?.[1], lcd = find("lcd"), oled = find("oled"), smile = /\b(?:smiley|smile|happy face|smiling)(?: face)?\b/;
@@ -93,21 +95,8 @@ export function understandScreen(text: string, bench: Bench, _last?: Plan, choic
   const words = said?.trim().replace(/^(?:the (?:text|words?|message)|text)\s+/i, "");
   if (!words) return fail("unknown", "What should the screen show? Try \"write hello on the screen\", \"show the temperature on the screen\" or \"draw a smiley\".");
   if (/[^\x20-\x7e]/.test(words)) return fail("unknown", "That has a character these screens don't have. Plain letters, numbers and punctuation all work.");
-  if (scroll ? words.length > 40 : !layout(words, small)) return fail("unknown", scroll ? "The screen's memory holds 40 characters in a row, so keep a scrolling message shorter than that." : small ? "This screen has two rows of 16 letters, and that doesn't fit. Make it shorter, or ask me to scroll it." : "That's too long to fit on the screen. Make it a little shorter.");
+  if (scroll ? words.length > 40 : !layout(words, small, bench.board?.language === "python")) return fail("unknown", scroll ? "The screen's memory holds 40 characters in a row, so keep a scrolling message shorter than that." : small ? "This screen has two rows of 16 letters, and that doesn't fit. Make it shorter, or ask me to scroll it." : "That's too long to fit on the screen. Make it a little shorter.");
   return plan({ do: "words", screen, lcd: small, text: words, scroll });
-}
-
-/** Breaks a message into rows between words. Null when it can't fit. */
-function wrap(text: string, across: number, down: number): string[] | null {
-  const rows: string[] = [];
-  for (const w of text.trim().split(/\s+/)) { const last = rows.at(-1); if (w.length > across) return null; if (last !== undefined && last.length + 1 + w.length <= across) rows[rows.length - 1] = `${last} ${w}`; else rows.push(w); }
-  return rows.length <= down ? rows : null;
-}
-/** The rows of a message and, for the OLED, the biggest letters it fits in. */
-function layout(text: string, lcd: boolean): { rows: string[]; size: number } | null {
-  if (lcd) { const rows = wrap(text, 16, 2); return rows && { rows, size: 1 }; }
-  for (const size of [2, 1]) { const rows = wrap(text, Math.floor(128 / (6 * size)), size === 2 ? 3 : 6); if (rows) return { rows, size }; }
-  return null;
 }
 
 /** Every part this job needs wired. */
@@ -233,6 +222,15 @@ export function oledRead(bits: Uint8Array, x: number, y: number, size: number): 
   }
   return out.trimEnd();
 }
+/** The same for MicroPython's letters, which fill all 8 by 8 dots. */
+export function petmeRead(bits: Uint8Array, x: number, y: number): string {
+  let out = "";
+  for (; x + 8 <= 128; x += 8) {
+    const cols = Array.from({ length: 8 }, (_, k) => Array.from({ length: 8 }, (_r, r) => (y + r < 64 ? (bits[x + k + ((y + r) >> 3) * 128] >> ((y + r) & 7)) & 1 : 0)).reduce((n, b, r) => n | (b << r), 0));
+    const c = CHARS.find((code) => code < 127 && petme(code).every((v, k) => v === cols[k])); out += c === undefined ? "?" : String.fromCharCode(c);
+  }
+  return out.trimEnd();
+}
 /** The two rows of an LCD as text. */
 const lcdRows = (v: ScreenView | undefined): string[] => (v?.kind === "lcd" && v.light > 0.2 && v.contrast > 0.3 ? [0, 16].map((at) => v.cells.slice(at, at + 16).map((c) => (c === 223 ? "°" : String.fromCharCode(c))).join("").trimEnd()) : ["", ""]);
 
@@ -240,17 +238,18 @@ const lcdRows = (v: ScreenView | undefined): string[] => (v?.kind === "lcd" && v
 export function proveShow(g: Show, rig: Rig, sim: Bench2Sim): string | null {
   const view = () => sim.snapshot().screens["screen" in g ? g.screen : ""], bits = () => { const v = view(); return v?.kind === "oled" && v.on ? v.bits : new Uint8Array(1024); };
   const numbers = (t: string) => (t.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+  const python = rig.board.language === "python", look = (y: number, size: number) => (python ? petmeRead(bits(), 0, y) : oledRead(bits(), 0, y, size));
   switch (g.do) {
     case "words": {
       sim.advance(500);
-      if (!g.scroll) { const { rows, size } = layout(g.text, g.lcd)!, seen = g.lcd ? lcdRows(view()) : rows.map((_, i) => oledRead(bits(), 0, i * 8 * size, size)); return rows.every((r, i) => seen[i] === r) ? null : "the words didn't show up on the screen"; }
+      if (!g.scroll) { const { rows, size } = layout(g.text, g.lcd, python)!, seen = g.lcd ? lcdRows(view()) : rows.map((_, i) => look(python ? i * 10 : i * 8 * size, size)); return rows.every((r, i) => seen[i] === r) ? null : "the words didn't show up on the screen"; }
       if (g.lcd) { const first = lcdRows(view())[0]; sim.advance(900); const then = lcdRows(view())[0]; return first !== then && [first, then].some((t) => t.trim() && g.text.includes(t.trim().slice(0, 5))) ? null : "the words didn't scroll"; }
-      let seen = false; const first = bits(); for (let t = 0; t < 4000 && !seen; t += 50) { sim.advance(50); for (let x = 0; x < 4 && !seen; x++) seen = oledRead(bits(), x, 24, 2).includes(g.text.slice(0, 6).trim()); }
+      let seen = false; const first = bits(); for (let t = 0; t < 4000 && !seen; t += 50) { sim.advance(50); for (let x = 0; x < (python ? 8 : 4) && !seen; x++) seen = (python ? petmeRead(bits(), x, 28) : oledRead(bits(), x, 24, 2)).includes(g.text.slice(0, 6).trim()); }
       return seen && bits().some((b, i) => b !== first[i]) ? null : "the words didn't scroll";
     }
     case "smile": { sim.advance(500); const v = view(); return (v?.kind === "lcd" ? v.cells[7] === 1 && v.contrast > 0.3 && v.light > 0.2 : bits().filter(Boolean).length > 40) ? null : "the face didn't show up"; }
     case "live": {
-      const read = (): number[] => { const n = g.what === "weather" || g.what === "tilt" ? 2 : 1; const t = g.lcd ? (n === 2 ? lcdRows(view()) : [lcdRows(view())[1]]) : Array.from({ length: n }, (_, i) => oledRead(bits(), 0, i * 32 + 12, n === 2 ? 2 : 3)); return t.map((x) => numbers(x)[0] ?? NaN); };
+      const read = (): number[] => { const n = g.what === "weather" || g.what === "tilt" ? 2 : 1; const t = g.lcd ? (n === 2 ? lcdRows(view()) : [lcdRows(view())[1]]) : Array.from({ length: n }, (_, i) => look(i * 32 + 12, n === 2 ? 2 : 3)); return t.map((x) => numbers(x)[0] ?? NaN); };
       const at = (act: Record<string, number>, ms: number) => { sim.interact(g.part!, act); sim.advance(ms); return read(); }, near = (a: number[], b: number[], by: number) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= by);
       let ok = false;
       switch (g.what) {
@@ -273,6 +272,6 @@ export function proveShow(g: Show, rig: Rig, sim: Bench2Sim): string | null {
       }
       return null;
     }
-    case "scan": { sim.advance(1500); const said = sim.takeSerial(), want = [...rig.screens.flatMap((x) => x.address ?? []), ...rig.tilts.map((t) => t.address)]; return want.every((a) => said.includes(hex(a))) && said.includes("Done") ? null : "not every part answered"; }
+    case "scan": { sim.advance(1500); const said = sim.takeSerial(), want = [...rig.screens.flatMap((x) => x.address ?? []), ...rig.tilts.map((t) => t.address)]; return want.every((a) => said.toLowerCase().includes(hex(a).toLowerCase())) && said.includes("Done") ? null : "not every part answered"; }
   }
 }

@@ -3,7 +3,7 @@ import type { Rig } from "../../circuit/hardware";
 import { Simulation } from "../../runtime/simulation";
 import { lcdText } from "../../runtime/lcd";
 import { DIGITS } from "../../parts/lights";
-import { proveGadget } from "./gadgets";
+import { fullOn, proveGadget } from "./gadgets";
 import { cycle, lampsOf, runsOnce, type Action, type Plan } from "./plan";
 
 const STEP = 10, LIT = 0.05;
@@ -71,7 +71,8 @@ export function prove(doc: ProjectDoc, rig: Rig, plan: Plan, code: string): stri
     }
     if (stage.hold) sim.interact(stage.hold, { pressed: false });
   }
-  for (const [id, seen] of peaks) if (Math.max(...seen) < 0.5 || Math.min(...seen) > 0.35 || new Set(seen.map((b) => b.toFixed(2))).size < 8) return `the ${rig.lamps.find((l) => l.id === id)!.color} LED didn't fade smoothly`;
+  const most = peaks.size ? fullOn(rig, [...peaks.keys()], (c) => new Simulation(withCode(doc, c))) : new Map<string, number>();
+  for (const [id, seen] of peaks) if (Math.max(...seen) < 0.5 * most.get(id)! || Math.min(...seen) > 0.35 * most.get(id)! || new Set(seen.map((b) => b.toFixed(2))).size < 8) return `the ${rig.lamps.find((l) => l.id === id)!.color} LED didn't fade smoothly`;
   for (const t of plan.tasks) {
     const count = (s: string) => serial.split("\n").filter((l) => l.trim() === s).length;
     if (t.act.do === "print") { const n = t.act.every ? Math.floor(at / t.act.every) : t.button ? presses.get(t.button)! : 1; if (Math.abs(count(t.act.text.trim()) - n) > (t.act.every ? 1 : 0)) return "it didn't print the right number of times"; }

@@ -6,6 +6,7 @@ import { hex } from "../../circuit/screenChecks";
 import { bursts, hertz, pulseAt, time } from "../../editor/signals";
 import { edges, type Entry } from "../../runtime/signals";
 import { Simulation } from "../../runtime/simulation";
+import type { Board } from "../../parts/types";
 import { andList, pinText } from "./write";
 
 /** "bus" is the I2C pair and "serial" the pin text leaves by. A number is one of the board's pins, with A0 as 14 on an Arduino. */
@@ -14,8 +15,8 @@ export type SignalAsk = { pin: number | "bus" | "serial" };
 const RUN_MS = 4000, SETTLE_US = 100_000;
 
 /** Questions about what a pin is doing. Null when the text is anything else, such as a request for code. */
-export function understandSignal(text: string): SignalAsk | null {
-  const s = text.toLowerCase().replace(/['\u2019]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+export function understandSignal(text: string, board?: Board): SignalAsk | null {
+  const s = text.toLowerCase().replace(/['\u2019]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\bgp(?:io)? ?(\d)/g, "pin $1").replace(/\bpin pin\b/g, "pin").replace(/\s+/g, " ").trim();
   if (!/^(what|whats|how|hows|is|are|does|do|why|explain|describe|show( me)? (the |what )|tell me|look at|check|can you (tell|explain|see|show)|anything)\b/.test(s)) return null;
   // These have answers of their own.
   if (/\b(address(es)?|wrong|when|if|every|screen|lcd|oled|display)\b/.test(s) || /\bwh(at|ich) pins?\b(?! a?\d)/.test(s)) return null;
@@ -26,7 +27,8 @@ export function understandSignal(text: string): SignalAsk | null {
   const pin = /\b(?:pin|on|is|explain) ?(a)?(\d{1,2})\b|\b(a)(\d)\b/.exec(s);
   if (!pin || !/\bpin\b|\ba\d\b|\bsignal\b/.test(s)) return null;
   const n = Number(pin[2] ?? pin[4]);
-  return { pin: pin[1] || pin[3] ? n + 14 : n };
+  if (!pin[1] && !pin[3]) return { pin: n };
+  return { pin: board?.language === "python" ? board.numberOf(board.analog[n] ?? "GP99") : n + 14 };
 }
 
 type Pins = Record<string, Entry[]>;
@@ -49,17 +51,17 @@ export function answerSignal({ pin }: SignalAsk, doc: ProjectDoc, rig: Rig): str
   const part = pinNames(doc, buildNetlist(doc))[name], list = pins[name], label = `Pin ${called}${part ? ` (${part})` : ""}`;
   if (!list) return `Nothing is wired to pin ${called}, and your sketch doesn't use it.`;
   if (list.some((e) => e.k === "i2c")) return `${label} is one of the two I2C wires. ${bus(pins, rig.bus)}`;
-  const words = one(list, now, pwm[name]);
+  const words = one(list, now, pwm[name], rig.board);
   const lines = [`${label} ${words}.`];
   if (rig.buttons.length) {
-    const held = run(true), then = held.pins[name] && one(held.pins[name], held.now, pwm[name]);
+    const held = run(true), then = held.pins[name] && one(held.pins[name], held.now, pwm[name], rig.board);
     if (then && then !== words) lines.push(`While you hold the button, it ${then}.`);
   }
   return `I ran your sketch for ${RUN_MS / 1000} seconds. ${lines.join(" ")} You can see it in the Signals tab.`;
 }
 
 /** What one pin does, as the end of a sentence that starts with its name. */
-export function one(list: Entry[], now: number, pwmHz: number | undefined): string {
+export function one(list: Entry[], now: number, pwmHz: number | undefined, board?: Board): string {
   const sent = list.flatMap((e) => (e.k === "serial" ? e.bytes : []));
   if (sent.length) {
     const bit = list.find((e) => e.k === "serial")!.bit, text = String.fromCharCode(...sent.slice(0, 200)).split(/[\r\n]+/).find((l) => l.trim()) ?? "";
@@ -83,7 +85,7 @@ export function one(list: Entry[], now: number, pwmHz: number | undefined): stri
   if (seen.length < 2) {
     const v = seen[0]?.v, early = edges(list, list[0].t, from).filter((e) => e.v === 1).length;
     if (early > 2) return `goes HIGH ${early} times right at the start, then stays ${v === 1 ? "HIGH" : "LOW"}`;
-    return v === -1 ? "is floating: nothing holds it HIGH or LOW, so reading it gives random answers" : v === 0.5 ? "sits between LOW and HIGH. analogRead() can measure that, but digitalRead() could give either" : `stays ${v ? "HIGH" : "LOW"}`;
+    return v === -1 ? "is floating: nothing holds it HIGH or LOW, so reading it gives random answers" : v === 0.5 ? `sits between LOW and HIGH. ${board?.language === "python" ? "ADC() can measure that, but value()" : "analogRead() can measure that, but digitalRead()"} could give either` : `stays ${v ? "HIGH" : "LOW"}`;
   }
   const turns = seen.slice(1).filter((e) => e.v === 1), middle = turns[Math.floor(turns.length / 2)], p = middle && pulseAt(list, middle.t + 0.5, now);
   // Even all the way through, and not just for a moment.

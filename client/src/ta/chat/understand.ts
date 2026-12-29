@@ -2,9 +2,10 @@ import { understandGadget } from "./gadgets";
 import { understandMotion } from "./motion";
 import { understandScreen } from "./screens";
 import { understandSignal, type SignalAsk } from "./signals";
+import type { Board } from "../../parts/types";
 import type { Action, GadgetKind, Plan, Task } from "./plan";
 
-export interface Bench { lamps: { id: string; color: string; pin?: number }[]; buttons: { id: string; pin?: number }[]; /** Knobs, sensors, buzzers, colours and digits. */ gadgets?: { id: string; kind: GadgetKind }[] }
+export interface Bench { lamps: { id: string; color: string; pin?: number }[]; buttons: { id: string; pin?: number }[]; /** Knobs, sensors, buzzers, colours and digits. */ gadgets?: { id: string; kind: GadgetKind }[]; board?: Board }
 export type Question = "wrong" | "code" | "help" | "pins" | "hello" | "thanks";
 export type Understood =
   | { kind: "plan"; plan: Plan }
@@ -14,7 +15,7 @@ export type Understood =
   | { kind: "signal"; ask: SignalAsk }
   | { kind: "undo" }
   /** Clear request, but something it needs isn't on the bench. */
-  | { kind: "missing"; why: string }
+  | { kind: "missing"; why: string; /** The kind of part to add. */ lacks?: GadgetKind }
   | { kind: "unknown"; why: string };
 /** An answer to an earlier "which one?". */
 export interface Choice { lamps?: string[]; button?: string }
@@ -124,7 +125,7 @@ interface Clause { verb?: string; lamps: string[]; vague: boolean; others?: bool
 const VERBS = ["report", "print", "chase", "traffic", "wave", "fade", "blink", "off", "on"];
 
 export function understand(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood {
-  const signal = understandSignal(text);
+  const signal = understandSignal(text, bench.board);
   if (signal) return { kind: "signal", ask: signal };
   const gadget = understandScreen(text, bench, last, choice) ?? understandMotion(text, bench, last, choice) ?? understandGadget(text, bench, last, choice);
   if (gadget) return gadget;

@@ -4,7 +4,7 @@ import type { PartDefinition } from "./types";
 export const ACTIVE_HZ = 2300;
 export const activeBuzzer: PartDefinition = {
   type: "buzzer-active", name: "Active buzzer", spoken: "buzzer", category: "Outputs",
-  summary: "Beeps one fixed note whenever it has power, so digitalWrite(pin, HIGH) is enough.",
+  summary: "Beeps one fixed note whenever it has power, so switching its pin HIGH is enough.",
   keywords: ["sound", "beep", "speaker", "alarm", "piezo", "buzzer"],
   pins: [
     { name: "P", x: 0, y: 0, label: "Long leg (+)", about: "Goes towards the pin or 5V." },

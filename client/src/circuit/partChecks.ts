@@ -31,6 +31,19 @@ export function pinOn(doc: ProjectDoc, net: Netlist, part: string, pin: string):
   return board && net.pinsOnNet(net.netOf(part, pin)).find((p) => p.ref.part === board.id && boardSpec(board.type)!.io.includes(p.ref.pin))?.ref.pin;
 }
 
+/** The same for a signal that comes in through a resistor, as it does through a voltage divider. */
+export function pinBehind(doc: ProjectDoc, net: Netlist, part: string, pin: string): string | undefined {
+  const straight = pinOn(doc, net, part, pin), board = boardPart(doc);
+  if (straight || !board) return straight;
+  const start = net.netOf(part, pin), ground = net.netOf(board.id, "GND1");
+  for (const r of net.pinsOnNet(start)) {
+    if (doc.parts.find((p) => p.id === r.ref.part)?.type !== "resistor") continue;
+    const far = r.ref.pin === "1" ? "2" : "1", at = net.netOf(r.ref.part, far);
+    if (at !== start && at !== ground) { const found = pinOn(doc, net, r.ref.part, far); if (found) return found; }
+  }
+  return undefined;
+}
+
 /** Whether each powered part gets the voltage it needs, and measures from the same GND as the board. */
 function checkPower(doc: ProjectDoc, net: Netlist, out: Finding[]) {
   const needy = doc.parts.filter((p) => defOf(p.type).power);
@@ -66,7 +79,7 @@ export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
   for (const p of doc.parts) switch (p.type) {
     case "hc-sr04": {
       const board = boardPart(doc), uses = codePins(doc.files[0]);
-      const trig = board && pinOn(doc, net, p.id, "TRIG"), echo = board && pinOn(doc, net, p.id, "ECHO");
+      const trig = board && pinOn(doc, net, p.id, "TRIG"), echo = board && pinBehind(doc, net, p.id, "ECHO");
       if (!trig || !echo || !uses?.outputs.includes(numberOf(echo)) || !uses.inputs.includes(numberOf(trig))) break;
       say("echo-swapped", p, "Trig and Echo are swapped", `Your code sends the ping on ${pinLabel(echo)} and listens on ${pinLabel(trig)}, but the wires are the other way round. The sensor never hears the signal to start, so there is nothing to time. Swap the two wires, or swap the two numbers in the code.`);
       break;

@@ -60,7 +60,7 @@ export function checkScreens(doc: ProjectDoc, net: Netlist): Finding[] {
       const type = (id: string) => doc.parts.find((x) => x.id === id)!, guests = new Set(net.pinsOnNet(n).map((x) => x.ref.part).filter((id) => { const t = type(id).type; return !I2C_PARTS.includes(t) && !boardSpec(t) && !findDef(t)?.isBreadboard && t !== "resistor"; }));
       const number = spec.numberOf(pin);
       if (guests.size) { const g = type([...guests][0]); say("i2c-busy", [g], `${pin} is already taken by I2C`, `The ${name(onBus[0])} uses ${pin} to talk to the board, so the ${defOf(g.type).spoken ?? defOf(g.type).name.toLowerCase()} can't use it too. ${spec.short === "Pico" ? "The other GP pins are free." : "A0 to A3 are free for reading things."} Move that wire and change the pin in the code.`); }
-      else if (uses && [...uses.outputs, ...uses.inputs].includes(number)) say("i2c-busy", [onBus[0]], `Your code uses ${pin} twice`, `${pin} carries messages to the ${name(onBus[0])}, and the sketch also uses it as an ordinary pin. That breaks the messages. Pick another pin for the other job.`);
+      else if (uses && [...uses.outputs, ...uses.inputs].includes(number)) say("i2c-busy", [onBus[0]], `Your code uses ${pin} twice`, `${pin} carries messages to the ${name(onBus[0])}, and the code also uses it as an ordinary pin. That breaks the messages. Pick another pin for the other job.`);
     }
   }
   const ends = devices.find((d) => d.type.startsWith("LiquidCrystal") && !d.pins && d.address === undefined && !("address" in d));

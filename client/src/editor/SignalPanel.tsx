@@ -151,7 +151,7 @@ export function SignalPanel({ names: wired, marked, mark }: { names: Record<stri
         </fieldset>
       )}
       <div ref={box} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-        {!known.length ? <p className="px-3 py-2 text-sm text-mute">{status === "running" ? "No pin is wired up or used by the sketch yet." : "Press Run to see what every pin does over time: PWM, echoes, and the bytes sent to screens and sensors."}</p> : (
+        {!known.length ? <p className="px-3 py-2 text-sm text-mute">{status === "running" ? "No pin is wired up or used by the code yet." : "Press Run to see what every pin does over time: PWM, echoes, and the bytes sent to screens and sensors."}</p> : (
           <>
             <div className="flex">
               <div style={{ width: LABEL }} className="shrink-0">

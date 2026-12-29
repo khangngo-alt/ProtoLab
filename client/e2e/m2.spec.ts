@@ -60,10 +60,10 @@ test("import a sketch, and get the old code back with undo", async ({ page }) =>
   };
   const editor = page.locator(".monaco-editor .view-lines");
   await choose("robot.py", "print(1)");
-  await expect(page.getByText("Python files will work once")).toBeVisible();
+  await expect(page.getByText("this board runs Arduino C++")).toBeVisible();
   await choose("mine.ino", "void setup() {}\nvoid loop() { int imported = 1; }");
   await expect(editor).toContainText("imported");
-  await expect(page.getByText("Python files will work once")).toHaveCount(0);
+  await expect(page.getByText("this board runs Arduino C++")).toHaveCount(0);
   await editor.click(); await page.keyboard.press("ControlOrMeta+Z");
   await expect(editor).toContainText("Blink");
 });

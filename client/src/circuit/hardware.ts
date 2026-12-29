@@ -5,7 +5,7 @@ import { dhtKind } from "../parts/sensors";
 import { buildNetlist, type Netlist } from "./netlist";
 import { specOf } from "./board";
 import { netsInUse, tryPins, type Trial } from "./rules";
-import { readAt } from "./partChecks";
+import { pinBehind, readAt } from "./partChecks";
 import { i2cAddress, wiredBus } from "./screenChecks";
 import { solveDoc } from "./solveDoc";
 
@@ -113,6 +113,7 @@ export function readRig(doc: ProjectDoc): Rig {
   // These parts talk over a plain wire, so what matters is which pin shares their net and whether they have power.
   const { io } = spec, idle = solveDoc(doc, {}, net);
   const pinOf = (part: string, pin: string): number | undefined => { const at = net.netOf(part, pin), name = io.find((n) => net.netOf(board, n) === at); return name === undefined ? undefined : numberOf(name); };
+  const heardOn = (part: string, pin: string) => { const name = pinBehind(doc, net, part, pin); return name === undefined ? undefined : numberOf(name); };
   const powered = (id: string, type: string) => { const p = defOf(type).power!, v = idle.voltage(id, p.plus) - idle.voltage(id, p.minus); return v >= p.min && v <= p.max; };
   rig.bus = wiredBus(doc, net);
   const [sda, scl] = rig.bus.map((n) => net.netOf(board, n)), heard = new Set<number>();
@@ -133,9 +134,9 @@ export function readRig(doc: ProjectDoc): Rig {
         break;
       }
       case "servo": { const pin = pinOf(p.id, "SIG"); if (pin !== undefined) rig.servos.push({ id: p.id, pin }); break; }
-      case "pir": { const pin = pinOf(p.id, "OUT"); if (pin !== undefined) rig.motions.push({ id: p.id, pin }); break; }
+      case "pir": { const pin = heardOn(p.id, "OUT"); if (pin !== undefined) rig.motions.push({ id: p.id, pin }); break; }
       case "dht": { const pin = pinOf(p.id, "DATA"); if (pin !== undefined) rig.climates.push({ id: p.id, pin, kind: dhtKind(p) }); break; }
-      case "hc-sr04": { const trig = pinOf(p.id, "TRIG"), echo = pinOf(p.id, "ECHO"); if (trig !== undefined && echo !== undefined && trig !== echo) rig.sonars.push({ id: p.id, trig, echo }); break; }
+      case "hc-sr04": { const trig = pinOf(p.id, "TRIG"), echo = heardOn(p.id, "ECHO"); if (trig !== undefined && echo !== undefined && trig !== echo) rig.sonars.push({ id: p.id, trig, echo }); break; }
       case "dc-motor":
         for (const d of doc.parts.filter((x) => x.type === "l298n" && powered(x.id, x.type))) for (const [one, two, side] of [[1, 2, "ENA"], [3, 4, "ENB"]] as const) {
           const [m1, m2] = ["1", "2"].map((n) => net.netOf(p.id, n)), [o1, o2] = [one, two].map((n) => net.netOf(d.id, `OUT${n}`)), same = m1 === o1 && m2 === o2;

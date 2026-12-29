@@ -1,5 +1,6 @@
 import type { Board } from "../../parts/types";
 import type { Button, Lamp, Rig } from "../../circuit/hardware";
+import { writePython } from "./python";
 import { lampsOf, runsOnce, type Action, type Plan, type Task } from "./plan";
 
 export interface Sketch { code: string; /** One plain sentence per idea in the code. */ explain: string[] }
@@ -44,6 +45,7 @@ export function describePlan(plan: Plan, rig: { lamps: { id: string; color: stri
 
 /** Writes the plan as a sketch a beginner can read. One steady job uses delay(); anything that must share time uses millis(). */
 export function write(plan: Plan, rig: Rig): Sketch {
+  if (rig.board.language === "python") return writePython(plan, rig);
   const explain: string[] = [], consts: string[] = [], state: string[] = [], setup: string[] = [], helpers = new Map<string, string>();
   const used = [...new Set(plan.tasks.flatMap((t) => [...lampsOf(t.act), ...lampsOf(t.otherwise)]))].map((id) => rig.lamps.find((l) => l.id === id)!);
   const buttons = [...new Set(plan.tasks.flatMap((t) => [t.button, ...[t.act, t.otherwise].map((a) => (a?.do === "report" ? a.button : undefined))]).filter((b) => b !== undefined))].map((id) => rig.buttons.find((b) => b.id === id)!);
