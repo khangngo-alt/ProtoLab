@@ -25,7 +25,12 @@ export const lightKey = (part: string, name?: string) => (name ? `${part}.${name
 /** What burned lights look like to the circuit. */
 export function burnedAct(keys: Iterable<string>): Record<string, Interaction> {
   const act: Record<string, Interaction> = {};
-  for (const key of keys) { const [part, name] = key.split("."); (act[part] ??= {})[name ? `burned:${name}` : "burned"] = true; }
+  // An imported part's id may contain a dot of its own, so each key is entered both ways. A name that matches nothing is ignored.
+  for (const key of keys) {
+    const cut = key.lastIndexOf(".");
+    (act[key] ??= {}).burned = true;
+    if (cut > 0) (act[key.slice(0, cut)] ??= {})[`burned:${key.slice(cut + 1)}`] = true;
+  }
   return act;
 }
 

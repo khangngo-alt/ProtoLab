@@ -1,9 +1,11 @@
 import { RotateCw, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PropField } from "../parts/types";
 import { defOf } from "../parts/registry";
 import { formatOhms, parseOhms } from "../parts/resistor";
 import { editWire, removeItems, rotatePart, setProp, COLOR_NAMES, WIRE_COLORS } from "./edit";
+import { ROOM_LIGHT } from "../parts/ldr";
+import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
 
 export function Inspector() {
@@ -29,6 +31,7 @@ export function Inspector() {
       <p className="text-xs text-mute">{def.summary}</p>
       {def.fields.map((f) => f.kind === "ohms"
         ? <OhmsField key={id + f.key} label={f.label} ohms={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
+        : f.kind === "range" ? <RangeField key={id + f.key} f={f} id={id} />
         : f.kind === "number"
         ? <NumberField key={id + f.key} f={f} value={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
         : (
@@ -42,11 +45,28 @@ export function Inspector() {
   );
 }
 const Shell = ({ title, actions, children }: { title: string; actions: React.ReactNode; children: React.ReactNode }) => (
-  <section aria-label="Selected item" className="absolute bottom-3 left-3 grid w-64 gap-2 rounded-lg border border-line bg-panel p-3 shadow-xl">
+  <section aria-label="Selected item" className="absolute bottom-3 left-3 grid w-64 grid-cols-[minmax(0,1fr)] gap-2 rounded-lg border border-line bg-panel p-3 shadow-xl">
     <header className="flex items-center justify-between"><h2 className="text-sm font-semibold">{title}</h2><div className="-mr-1 flex">{actions}</div></header>
     {children}
   </section>
 );
+function RangeField({ f, id }: { f: PropField; id: string }) {
+  const { doc, edit, checkpoint } = useProject(), { act, interact } = useSim();
+  const saved = Number(doc!.parts.find((p) => p.id === id)?.props[f.key] ?? 0.5), value = f.live ? Number(act[id]?.[f.key] ?? ROOM_LIGHT) : saved;
+  // One drag, or one key press, is one step to undo.
+  const fresh = useRef(true), begin = () => { fresh.current = true; };
+  const change = (v: number) => {
+    if (f.live) return interact(id, { [f.key]: v });
+    if (fresh.current) { checkpoint(); fresh.current = false; }
+    edit((d) => setProp(d, id, f.key, v), false);
+  };
+  return (
+    <label className="flex items-center gap-3 text-sm">{f.label}
+      <input type="range" className="min-w-0 flex-1 accent-amber" min={f.min} max={f.max} step={f.step} value={value} onPointerDown={begin} onKeyDown={begin} onChange={(e) => change(Number(e.target.value))} />
+      <span className="w-10 text-right font-mono text-xs text-mute">{Math.round(value * 100)}%</span>
+    </label>
+  );
+}
 function NumberField({ f, value, save }: { f: PropField; value: number; save(v: number): void }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
