@@ -11,7 +11,7 @@ export interface Finding {
   rule: "short-circuit" | "led-no-resistor" | "led-overcurrent" | "led-reversed" | "pin-overcurrent" | "floating-input" | "overvoltage" | "no-common-ground" | "serial-not-started"
     | "analog-only" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady"
     | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming"
-    | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println";
+    | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-pins" | "i2c-open" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;
@@ -39,7 +39,7 @@ const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
 export const sourceName = (type: string | undefined, pin: string) => (type === "battery-9v" ? "the battery" : type === "bench-supply" ? "the bench supply" : pinLabel(pin));
 
 /** "This LED", or "The red part of your RGB LED". */
-const lightName = (type: string | undefined, name?: string) => (type === "rgb-led" ? `The ${name} part of your RGB LED` : type === "seven-segment" ? `Segment ${name} of your display` : "This LED");
+const lightName = (type: string | undefined, name?: string) => (type === "rgb-led" ? `The ${name} part of your RGB LED` : type === "seven-segment" ? `Segment ${name} of your display` : type === "lcd-1602" ? "The screen's backlight" : "This LED");
 
 /** Overload checks on one solved state. */
 export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
@@ -242,6 +242,7 @@ export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net
       ...base, rule: "buzzer-reversed", title: "This buzzer is in backwards",
       message: "An active buzzer has a small circuit inside that only runs one way round. The long leg goes towards the pin and the short leg towards GND. Nothing broke, but it can't beep like this.",
     });
+    else if (p.type === "lcd-1602") all.set(`rev:${id}`, { ...base, rule: "led-reversed", title: "The screen's backlight is in backwards", message: "The light behind the screen is an LED. A is its + side and goes to 5V through a 220 Ω resistor, and K goes to GND. Yours are swapped, so it stays dark. Nothing is damaged." });
     else if (isJoined(doc, net, id, p.type === "rgb-led" ? "COM" : "COM1")) {
       const anode = p.props.common === "anode", what = p.type === "rgb-led" ? "RGB LED" : "display";
       all.set(`rev:${id}`, {

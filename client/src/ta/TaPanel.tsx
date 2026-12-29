@@ -43,6 +43,10 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   motor: "A motor turns current into movement, so it needs a lot of it, and the most when it starts from standing still. A pin is made for signals of a few milliamps. The usual answer is a separate supply for the motor and a driver that the pin controls.",
   sonar: "Trig is short for trigger: the board tells the sensor to send a ping. Echo is the answer coming back. One is an output from the board and the other is an input to it, so they can't trade places.",
   driver: "Each motor on the driver has an enable pin. HIGH switches that motor on. The jumper simply ties it to 5V, which means always on. With the jumper off, a PWM pin can switch it on and off quickly, and that sets the speed.",
+  i2c: "I2C lets many parts share two wires. SCL ticks like a clock, and on each tick SDA carries one bit. Only A4 and A5 have the circuit for it on an Uno or Nano, which is why those two pins are fixed.",
+  address: "Every part on the I2C wires hears every message. Each message starts with an address, like a house number on a letter, and only the part with that number answers. That is how two wires can serve many parts.",
+  lcd: "The screen reads its data wires at the moment E pulses. RS tells it whether they hold a letter or a command, and RW must be LOW for writing. Each wire has its own job, so the order in the code has to match.",
+  contrast: "Liquid crystal twists when it feels a voltage, and that blocks or passes the light behind it. V0 sets how strong that voltage is. Too weak and nothing shows, too strong and every cell shows.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 

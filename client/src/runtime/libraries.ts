@@ -30,11 +30,11 @@ const lcd = (run: (d: ReturnType<Hardware["devices"]["lcdOf"]>, a: number[]) => 
 const LCD: Record<string, Native> = {
   clear: lcd((d) => d.clear()), home: lcd((d) => d.home()), setCursor: lcd((d, [x, y]) => d.setCursor(x, y), ["u8", "u8"]),
   createChar: fn(["u8", { of: "u8", len: 8 }], (h, [id, slot, rows]) => h.devices.lcdOf(n(id)).createChar(n(slot), rows as number[])),
-  write: fn(["u8"], (h, [id, b]) => { h.devices.lcdOf(n(id)).print(String.fromCharCode(n(b))); return 1; }, "u8"),
+  write: fn(["u8"], (h, [id, b]) => { h.devices.lcdDraw(n(id)).print(String.fromCharCode(n(b))); return 1; }, "u8"),
   display: lcd((d) => d.show(4, true)), noDisplay: lcd((d) => d.show(4, false)), cursor: lcd((d) => d.show(2, true)), noCursor: lcd((d) => d.show(2, false)), blink: lcd((d) => d.show(1, true)), noBlink: lcd((d) => d.show(1, false)),
   scrollDisplayLeft: lcd((d) => d.scroll(false)), scrollDisplayRight: lcd((d) => d.scroll(true)), leftToRight: lcd((d) => d.flow(2, true)), rightToLeft: lcd((d) => d.flow(2, false)), autoscroll: lcd((d) => d.flow(1, true)), noAutoscroll: lcd((d) => d.flow(1, false)),
 };
-const lcdPrint: Library["print"] = (h, id, text) => h.devices.lcdOf(id).print(text);
+const lcdPrint: Library["print"] = (h, id, text) => h.devices.lcdDraw(id).print(text);
 const draw = (run: (d: ReturnType<Hardware["devices"]["oledDraw"]>, a: number[]) => void, k: number, optional = 0) => fn(many(k), (h, [id, ...a]) => run(h.devices.oledDraw(n(id)), a as number[]), "void", optional, 30);
 
 export const LIBRARY: Record<LibraryType, Library> = {

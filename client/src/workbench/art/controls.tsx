@@ -19,12 +19,19 @@ const LOG = Math.log(RANGE.max / RANGE.min);
 const objectY = (cm: number) => (cm > RANGE.max ? FAR.none : FAR.near + (FAR.far - FAR.near) * (Math.log(Math.max(RANGE.min, cm) / RANGE.min) / LOG));
 export const distanceText = (cm: number) => (cm > RANGE.max ? "Nothing" : `${cm} cm`);
 /** How far controls reach above a part, in grid units. */
-export const HEADROOM: Record<string, number> = { "hc-sr04": 24.5, dht: 12.8, pir: 11.6, ldr: 5.2 };
+export const HEADROOM: Record<string, number> = { "hc-sr04": 24.5, dht: 12.8, pir: 11.6, ldr: 5.2, mpu6050: 16.6 };
+/** The tilt pad: a square with a ball that rolls to the low side. */
+const PAD = { x: 35, y: -120, half: 40, max: 90 };
 export const hasControls = (type: string) => type in HEADROOM;
 
 /** What moving a control to this spot sets. `p` is in drawing units, as the part sees it before rotation. */
 export function setControl(type: string, key: string, p: Pt): Interaction {
   if (key === "wave") return { wave: true };
+  if (key === "tilt") {
+    // Near the middle it settles flat, which is hard to hit by hand.
+    const at = (d: number) => { const v = Math.round((Math.max(-1, Math.min(1, d / PAD.half)) * PAD.max)); return Math.abs(v) < 4 ? 0 : v; };
+    return { tiltX: at(p.x - PAD.x), tiltY: at(PAD.y - p.y) };
+  }
   if (key === "cm") {
     const t = (p.y - FAR.near) / (FAR.far - FAR.near);
     return { cm: t > 1.05 ? RANGE.none : Math.round(RANGE.min * Math.exp(LOG * Math.min(1, Math.max(0, t)))) };
@@ -52,6 +59,17 @@ export function Controls({ part, act, live }: { part: Part; act: Interaction | u
           <rect x={FAR.x - 34} y={y - 10} width="68" height="20" rx="4" fill={none ? "#1f262e" : "#b98a57"} stroke={none ? "#5a6672" : "#6f4d28"} strokeWidth="1.4" strokeDasharray={none ? "4 3" : undefined} />
           <text x={FAR.x} y={y + 4} transform={level(FAR.x, y)} fontSize="11" fontWeight="600" fill={none ? "#9dabb9" : "#1d1206"} textAnchor="middle">{distanceText(cm)}</text>
         </g>
+      </g>
+    );
+  }
+  if (part.type === "mpu6050") {
+    const tx = Number(act?.tiltX ?? 0), ty = Number(act?.tiltY ?? 0), { x, y, half } = PAD, bx = x + (tx / PAD.max) * half, by = y - (ty / PAD.max) * half;
+    return (
+      <g {...on("tilt")} style={{ cursor: "move" }}>
+        <rect x={x - half - 6} y={y - half - 6} width={half * 2 + 12} height={half * 2 + 12} rx="10" fill="#1f262e" stroke="#38434f" />
+        <path d={`M${x - half} ${y}H${x + half}M${x} ${y - half}V${y + half}`} stroke="#38434f" strokeWidth="1.2" /><circle cx={x} cy={y} r="13" fill="none" stroke="#38434f" strokeWidth="1.2" />
+        <path d={`M${x} ${y}L${bx} ${by}`} stroke="#f5b83d" strokeWidth="2.4" strokeLinecap="round" /><circle cx={bx} cy={by} r="7" fill="#f2f5f7" stroke="#0b0e11" />
+        <text x={x} y={y + half + 2} transform={level(x, y)} fontSize="9" fill="#9dabb9" textAnchor="middle" pointerEvents="none">{tx || ty ? `${tx}° ${ty}°` : "Flat. Drag to tilt"}</text>
       </g>
     );
   }

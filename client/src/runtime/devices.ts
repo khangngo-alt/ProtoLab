@@ -138,6 +138,12 @@ export class Devices {
   // ---- what the libraries make ----
   private add<T extends LcdDriver | OledDriver | { address: number | null }>(d: T): number { return this.made.push(d) - 1; }
   readonly lcdOf = (id: number) => this.made[id] as LcdDriver;
+  /** The driver for a call that puts something on the screen, which needs it to have been started. */
+  readonly lcdDraw = (id: number) => {
+    const d = this.lcdOf(id);
+    if (!d.started) this.bench.report({ rule: "not-begun", severity: "warning", parts: this.bench.parts().filter((p) => p.type === (d.lamp ? "lcd-i2c" : "lcd-1602")).map((p) => p.id), title: "The LCD was never started", message: d.lamp ? "The sketch prints before calling lcd.init(), so the screen doesn't know how to read what it is sent. Put lcd.init() and lcd.backlight() in setup(), above the printing." : "The sketch prints before calling lcd.begin(16, 2), so the screen doesn't know how to read what it is sent. Put that line in setup(), above the printing." });
+    return d;
+  };
   readonly oledOf = (id: number) => this.made[id] as OledDriver;
 
   lcdI2cNew(address: number, rows: number): number {
