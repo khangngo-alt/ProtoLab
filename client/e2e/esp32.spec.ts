@@ -90,3 +90,9 @@ for (const [name, check] of [
   await template(page, name); await expect(page.getByTestId("ta-panel")).toContainText("I don't see a problem"); await shot(page, `e-${name.replaceAll(" ", "-").toLowerCase()}-idle`);
   await run(page); await check(page); await shot(page, `e-${name.replaceAll(" ", "-").toLowerCase()}`);
 });
+
+test("the touch lamp still works after switching to Python", async ({ page }) => {
+  await template(page, "Touch lamp"); await language(page, "Python").click(); await expect(editor(page)).toContainText("TouchPad(Pin(4))");
+  await expect(page.getByTestId("ta-panel")).toContainText("I don't see a problem"); await page.waitForTimeout(2500); await expect(page.getByTestId("ta-panel")).not.toContainText("Your code uses");
+  await run(page); await expect(page.getByTestId("serial")).toContainText(/4\d\d/); await touch(page); await expect.poll(() => bright(page)).toBeGreaterThan(0.2); await shot(page, "e-touch-lamp-python");
+});

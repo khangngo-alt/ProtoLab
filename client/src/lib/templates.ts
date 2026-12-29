@@ -766,7 +766,7 @@ while True:
   },
   {
     name: "Touch lamp", level: "Beginner", about: "A bare metal pad switches an LED on and off. Press Run, then touch the pad.",
-    doc: () => build(`// Touch the pad to switch the lamp on, and again to switch it off.
+    doc: () => build({ cpp: `// Touch the pad to switch the lamp on, and again to switch it off.
 const int PAD = 4;
 const int LED = 23;
 const int LIMIT = 35;  // a touch reads lower than this
@@ -790,11 +790,31 @@ void loop() {
   Serial.println(reading);
   delay(30);
 }
-`, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["pad1", "touch-pad", "3,-3", {}, 180]], [["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j2 > bn1", BLACK], ["j5 > pad1.PAD", ORANGE]], ESP),
+`, python: `# Touch the pad to switch the lamp on, and again to switch it off.
+from machine import Pin, TouchPad
+import time
+
+pad = TouchPad(Pin(4))
+led = Pin(23, Pin.OUT)
+LIMIT = 250  # a touch reads lower than this
+
+lit = False
+was_touched = False
+
+while True:
+    reading = pad.read()  # drops when a finger is on the pad
+    touched = reading < LIMIT
+    if touched and not was_touched:  # only at the start of each touch
+        lit = not lit
+        led.value(lit)
+    was_touched = touched
+    print(reading)
+    time.sleep(0.03)
+` }, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["pad1", "touch-pad", "3,-3", {}, 180]], [["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j2 > bn1", BLACK], ["j5 > pad1.PAD", ORANGE]], ESP),
   },
   {
     name: "Smart night light", level: "Intermediate", about: "An LED that glows brighter as the room gets darker. Touch the pad to switch it off for the night.",
-    doc: () => build(`// The darker the room, the brighter the light. The pad switches it on and off.
+    doc: () => build({ cpp: `// The darker the room, the brighter the light. The pad switches it on and off.
 const int SENSOR = 34;  // can only read, which is all a sensor needs
 const int PAD = 4;
 const int LED = 23;
@@ -827,12 +847,41 @@ void loop() {
   Serial.println(enabled ? level : 0);
   delay(30);
 }
-`, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["sensor1", "ldr", "d20"], ["r2", "resistor", "e22", { ohms: 10_000 }], ["pad1", "touch-pad", "3,-3", {}, 180]],
+`, python: `# The darker the room, the brighter the light. The pad switches it on and off.
+from machine import ADC, PWM, Pin, TouchPad
+import time
+
+sensor = ADC(Pin(34), atten=ADC.ATTN_11DB)  # measures all the way to 3.3 V
+pad = TouchPad(Pin(4))
+led = PWM(Pin(23), freq=1000, duty_u16=0)
+LIMIT = 250     # a touch reads lower than this
+DARK = 8000     # full brightness below this
+BRIGHT = 32000  # off above this
+
+enabled = True
+was_touched = False
+
+while True:
+    touched = pad.read() < LIMIT
+    if touched and not was_touched:
+        enabled = not enabled
+    was_touched = touched
+
+    light = sensor.read_u16()  # 0 to 65535, higher means brighter
+    level = 0
+    if enabled:
+        inside = min(max(light, DARK), BRIGHT)
+        level = (BRIGHT - inside) * 65535 // (BRIGHT - DARK)
+    led.duty_u16(level)
+
+    print(f"light:{light},level:{level}")
+    time.sleep(0.03)
+` }, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["sensor1", "ldr", "d20"], ["r2", "resistor", "e22", { ohms: 10_000 }], ["pad1", "touch-pad", "3,-3", {}, 180]],
     [ESP_POWER, ["a2 > tn3", BLACK], ["j2 > bn1", BLACK], ["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j5 > pad1.PAD", ORANGE], ["a20 > tp16", RED], ["a12 > a22", BLUE, [on(13, 3.9), on(23, 3.9)]], ["a26 > tn21", BLACK]], ESP),
   },
   {
     name: "Climate alarm", level: "Advanced", about: "Temperature and humidity on an OLED, and a buzzer when it gets too hot. Everything runs on 3.3V.",
-    doc: () => build(`// Shows the climate on an OLED, and sounds an alarm when it gets too hot.
+    doc: () => build({ cpp: `// Shows the climate on an OLED, and sounds an alarm when it gets too hot.
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
@@ -891,7 +940,42 @@ void loop() {
     delay(300);
   }
 }
-`, [["screen1", "oled", "3,-29", { address: "0x3C" }], ["climate1", "dht", "i26", { kind: "DHT11" }], ["r1", "resistor", "j22", { ohms: 10_000 }, 90], ["buzzer1", "buzzer-passive", "b18"]],
+`, python: `# Shows the climate on an OLED, and sounds an alarm when it gets too hot.
+# On a real ESP32, first save ssd1306.py onto the board.
+from machine import I2C, PWM, Pin
+from ssd1306 import SSD1306_I2C
+import dht
+import time
+
+i2c = I2C(0, sda=Pin(25), scl=Pin(26))  # almost any two pins will do
+oled = SSD1306_I2C(128, 64, i2c)
+sensor = dht.DHT11(Pin(23))
+buzzer = PWM(Pin(32), freq=1500, duty_u16=0)
+LIMIT = 28  # degrees C
+
+while True:
+    too_hot = False
+    oled.fill(0)
+    try:
+        sensor.measure()
+        temperature = sensor.temperature()
+        too_hot = temperature > LIMIT
+        oled.text("TOO HOT!" if too_hot else "Temperature", 0, 0)
+        oled.text(f"{temperature} C", 0, 12)
+        oled.text("Humidity", 0, 34)
+        oled.text(f"{sensor.humidity()} %", 0, 46)
+    except OSError:  # no answer
+        oled.text("Check the sensor", 0, 0)
+    oled.show()
+
+    # The sensor needs 2 seconds between readings. Beep while waiting.
+    for i in range(4):
+        if too_hot:
+            buzzer.duty_u16(32768)  # half on, half off makes a note
+        time.sleep(0.2)
+        buzzer.duty_u16(0)
+        time.sleep(0.3)
+` }, [["screen1", "oled", "3,-29", { address: "0x3C" }], ["climate1", "dht", "i26", { kind: "DHT11" }], ["r1", "resistor", "j22", { ohms: 10_000 }, 90], ["buzzer1", "buzzer-passive", "b18"]],
     [["j1 > bp1", RED], ["j2 > bn2", BLACK], ["a2 > tn1", BLACK], ["tn4 > screen1.GND", BLACK], ["tp5 > screen1.VCC", RED], ["screen1.SCL > a7", YELLOW], ["screen1.SDA > a8", BLUE],
       ["tp25 > bp25", RED, [on(34.6, 2), on(34.6, 20)]], ["j26 > bp21", RED], ["j15 > h22", GREEN], ["i22 > j27", GREEN], ["j29 > bn24", BLACK], ["a10 > a18", ORANGE, [on(11, 3.9), on(19, 3.9)]], ["a21 > tn17", BLACK]], ESP),
   },

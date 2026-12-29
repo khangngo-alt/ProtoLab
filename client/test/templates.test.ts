@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { coach } from "../src/circuit/coach";
-import { speak } from "../src/lib/starter";
+import { specOf } from "../src/circuit/board";
+import { isStarter, speak } from "../src/lib/starter";
 import { LEVELS, TEMPLATES } from "../src/lib/templates";
 import { DIGITS } from "../src/parts/lights";
 import { lcdText } from "../src/runtime/lcd";
@@ -8,15 +9,19 @@ import type { OledView } from "../src/runtime/oled";
 import { oledRead, petmeRead } from "../src/ta/chat/screens";
 import { Simulation } from "../src/runtime/simulation";
 
-test.each(TEMPLATES.map((t) => [t.name, t] as const))("%s runs cleanly, and the coach has nothing to say", (_n, t) => {
-  const d = t.doc(), s = new Simulation(d);
+const each = TEMPLATES.flatMap((t) => specOf(t.doc()).languages.map((l) => [t.name, l, t] as const));
+test.each(each)("%s in %s runs its own code cleanly, and the coach has nothing to say", (name, l, t) => {
+  const d = speak(t.doc(), l), s = new Simulation(d);
   s.advance(1500);
   expect(s.error).toBeNull();
   // The note about copying a library file onto a real Pico is meant to be there.
   expect(s.snapshot().findings.filter((f) => f.rule !== "library-file")).toEqual([]);
   expect(coach(d)).toEqual([]);
+  expect(d.files[0].language).toBe(l);
+  // A template without code in one language would fall back to the board's first program.
+  if (name !== "Blink") expect(isStarter(d.files[0].content)).toBe(false);
 });
-const start = (name: string) => new Simulation(TEMPLATES.find((t) => t.name === name)!.doc());
+const start = (name: string, language?: "cpp" | "python") => { const d = TEMPLATES.find((t) => t.name === name)!.doc(); return new Simulation(language ? speak(d, language) : d); };
 test("the dimmer follows its knob", () => {
   const s = start("Dimmer knob"), at = (turn: number) => { s.interact("knob1", { turn }); s.advance(100); return s.snapshot().leds.led1.brightness; };
   expect(at(0)).toBeLessThan(0.05); expect(at(0.5)).toBeGreaterThan(0.4); expect(at(1)).toBeGreaterThan(0.8);
@@ -106,15 +111,15 @@ test("the ESP32 blink is the same in both languages", () => {
   expect(seen[0]).toEqual([[true, false, true], ["on", "off", "on"]]); expect(seen[1]).toEqual(seen[0]);
 });
 const touch = (s: Simulation, ms = 200) => { s.interact("pad1", { pressed: true }); s.advance(ms); s.interact("pad1", { pressed: false }); s.advance(200); };
-test("each touch flips the touch lamp once, however long it lasts", () => {
-  const s = start("Touch lamp"), lit = () => s.snapshot().leds.led1.brightness > 0.3; s.advance(200); expect(lit()).toBe(false);
+test.each(["cpp", "python"] as const)("each touch flips the touch lamp once, however long it lasts (%s)", (l) => {
+  const s = start("Touch lamp", l), lit = () => s.snapshot().leds.led1.brightness > 0.3; s.advance(200); expect(lit()).toBe(false);
   touch(s); expect(lit()).toBe(true); touch(s, 1500); expect(lit()).toBe(false);
 });
-test("the smart night light brightens as it gets darker, until it is touched", () => {
-  const s = start("Smart night light"), at = (light: number) => { s.interact("sensor1", { light }); s.advance(200); return s.snapshot().leds.led1.brightness; }, [day, dusk, night] = [0.8, 0.4, 0.02].map(at);
+test.each(["cpp", "python"] as const)("the smart night light brightens as it gets darker, until it is touched (%s)", (l) => {
+  const s = start("Smart night light", l), at = (light: number) => { s.interact("sensor1", { light }); s.advance(200); return s.snapshot().leds.led1.brightness; }, [day, dusk, night] = [0.8, 0.4, 0.02].map(at);
   expect(day).toBeLessThan(0.02); expect(dusk).toBeGreaterThan(0.1); expect(night).toBeGreaterThan(dusk + 0.15); touch(s); expect(at(0.02)).toBeLessThan(0.02); touch(s); expect(at(0.02)).toBeCloseTo(night, 1);
 });
-test("the climate alarm beeps only when it is too hot, and says so", () => {
-  const s = start("Climate alarm"), at = (temp: number) => { s.interact("climate1", { temp, humid: 55 }); s.advance(4600); let heard = false; for (let t = 0; t < 1000; t += 20) { s.advance(20); heard ||= "buzzer1" in s.snapshot().sounds; } const { bits } = s.snapshot().screens.screen1 as OledView; return [heard, oledRead(bits, 0, 0, 1), oledRead(bits, 0, 10, 2).slice(0, 4), oledRead(bits, 0, 44, 2).slice(0, 4)]; };
-  expect(at(22)).toEqual([false, "Temperature", "22.0", "55.0"]); expect(at(33)).toEqual([true, "TOO HOT!", "33.0", "55.0"]); expect(at(20)[0]).toBe(false);
+test.each(["cpp", "python"] as const)("the climate alarm beeps only when it is too hot, and says so (%s)", (l) => {
+  const s = start("Climate alarm", l), at = (temp: number) => { s.interact("climate1", { temp, humid: 55 }); s.advance(4600); let heard = false; for (let t = 0; t < 1000; t += 20) { s.advance(20); heard ||= "buzzer1" in s.snapshot().sounds; } const { bits } = s.snapshot().screens.screen1 as OledView; return l === "cpp" ? [heard, oledRead(bits, 0, 0, 1), oledRead(bits, 0, 10, 2).slice(0, 2), oledRead(bits, 0, 44, 2).slice(0, 2)] : [heard, petmeRead(bits, 0, 0), petmeRead(bits, 0, 12).slice(0, 2), petmeRead(bits, 0, 46).slice(0, 2)]; };
+  expect(at(22)).toEqual([false, "Temperature", "22", "55"]); expect(at(33)).toEqual([true, "TOO HOT!", "33", "55"]); expect(at(20)[0]).toBe(false);
 });
