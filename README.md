@@ -13,15 +13,17 @@ npm run dev
 
 Open http://localhost:5173. The first run creates a local SQLite database and a random signing secret in `server/.env`. No accounts, keys or internet connection are needed after installing.
 
-## What works today (milestones 1 and 2)
+## What works today (milestones 1 to 3)
 
-- A dashboard with a picture of every circuit, rename, duplicate, delete, and fifteen ready-made templates marked Beginner, Intermediate or Advanced
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and seventeen ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first
 - Export and import whole projects (`.json`) and sketches (`.ino`)
 - Arduino Uno, half-size breadboard, resistor, LED, pushbutton, 9V battery and an adjustable bench supply. Circuits also run with no board
 - A multimeter with two probes: volts any time, ohms only while the simulation is stopped
+- Knobs, switches, sensors, buzzers, displays, servos, motors, an Arduino Nano, LCD and OLED screens, and a tilt sensor, with their usual Arduino libraries
+- A Signals tab that shows every pin over time, like a logic analyzer: PWM, echoes, and the bytes sent over Serial and I2C. It can stop at the exact moment a pin changes
 - Snap-to-pin wiring, bendable wires, and breadboard continuity highlighting
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first
 - A terminal where you type what the circuit should do ("blink the LED twice, then wait a second"). The TA writes the sketch to match your wiring, and runs it on your circuit before offering it. No AI service or API key; it knows LEDs, buttons and printing, and says so when it doesn't understand

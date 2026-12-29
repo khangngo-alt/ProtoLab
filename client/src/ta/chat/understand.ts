@@ -1,6 +1,7 @@
 import { understandGadget } from "./gadgets";
 import { understandMotion } from "./motion";
 import { understandScreen } from "./screens";
+import { understandSignal, type SignalAsk } from "./signals";
 import type { Action, GadgetKind, Plan, Task } from "./plan";
 
 export interface Bench { lamps: { id: string; color: string; pin?: number }[]; buttons: { id: string; pin?: number }[]; /** Knobs, sensors, buzzers, colours and digits. */ gadgets?: { id: string; kind: GadgetKind }[] }
@@ -9,6 +10,8 @@ export type Understood =
   | { kind: "plan"; plan: Plan }
   | { kind: "ask"; what: "lamp" | "button"; options: string[] }
   | { kind: "question"; about: Question }
+  /** What a pin or the I2C wires are doing. */
+  | { kind: "signal"; ask: SignalAsk }
   | { kind: "undo" }
   /** Clear request, but something it needs isn't on the bench. */
   | { kind: "missing"; why: string }
@@ -121,6 +124,8 @@ interface Clause { verb?: string; lamps: string[]; vague: boolean; others?: bool
 const VERBS = ["report", "print", "chase", "traffic", "wave", "fade", "blink", "off", "on"];
 
 export function understand(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood {
+  const signal = understandSignal(text);
+  if (signal) return { kind: "signal", ask: signal };
   const gadget = understandScreen(text, bench, last, choice) ?? understandMotion(text, bench, last, choice) ?? understandGadget(text, bench, last, choice);
   if (gadget) return gadget;
   // LED phrases can't build on a gadget job, so those start afresh.

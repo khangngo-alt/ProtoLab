@@ -29,6 +29,8 @@ export class VM {
   /** Virtual time in microseconds. */
   time = 0;
   wakeAt = 0;
+  /** Where the current run() ends. Something booked for an earlier moment brings it forward. */
+  stop = 0;
   /** Set by a call that has to wait for something to happen. Moves time on, at most to `until`, and returns the call's result once there is one. */
   waiting: ((until: number) => number | undefined) | null = null;
   private readonly globals: Value[];
@@ -60,10 +62,11 @@ export class VM {
   /** Runs until virtual time reaches `until`. Always returns, whatever the sketch does. */
   run(until: number) {
     const st = this.stack;
-    while (this.time < until) {
-      if (this.wakeAt > this.time) { this.time = Math.min(this.wakeAt, until); continue; }
+    this.stop = until;
+    while (this.time < this.stop) {
+      if (this.wakeAt > this.time) { this.time = Math.min(this.wakeAt, this.stop); continue; }
       if (this.waiting) {
-        const v = this.waiting(until);
+        const v = this.waiting(this.stop);
         if (v !== undefined) { this.waiting = null; st[st.length - 1] = v; }
         continue;
       }

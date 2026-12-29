@@ -2,7 +2,7 @@ import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { Gauge, Maximize, Minus, Plus, Redo2, Undo2, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { rotate, type Netlist, type PlacedPin } from "../circuit/netlist";
-import { defOf } from "../parts/registry";
+import { boardPart, defOf } from "../parts/registry";
 import { turnOf } from "../parts/potentiometer";
 import { sideOf } from "../parts/slideSwitch";
 import { useSound } from "../runtime/sound";
@@ -32,7 +32,7 @@ const SLOP = 4;
 
 const showLabel = (p: PlacedPin) => p.def.label ?? p.def.name;
 
-export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Marks; hint: Marks; ghost: ProjectDoc | null }) {
+export function Workbench({ net, fault, hint, ghost, marked }: { net: Netlist; fault: Marks; hint: Marks; ghost: ProjectDoc | null; marked: string | null }) {
   const { doc: maybeDoc, selected, select, edit, checkpoint, undo, redo, past, future } = useProject();
   const doc = maybeDoc!;
   const { status, snapshot, act, interact } = useSim();
@@ -224,6 +224,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
     const a = net.pin(loose!.from.part, loose!.from.pin)!, z = net.pin(loose!.to.part, loose!.to.pin)!, tip = hover ?? cursor;
     return wirePath([moving!.end === "from" ? tip : a, ...loose!.bends, moving!.end === "to" ? tip : z].map((q) => ({ x: q.x * U, y: q.y * U })));
   };
+  const chip = marked && boardPart(doc), spot = chip ? net.pin(chip.id, marked) : undefined;
   const tip = hover && { left: hover.x * U * view.k + view.x, top: hover.y * U * view.k + view.y };
   const flip = tip && box.current ? { right: tip.left > box.current.clientWidth - 270, below: tip.top < 130 } : { right: false, below: false };
 
@@ -240,6 +241,7 @@ export function Workbench({ net, fault, hint, ghost }: { net: Netlist; fault: Ma
           <Scene doc={still} net={net} snap={snapshot} running={running} pressed={pressed} act={act} selected={selected} fault={fault} hint={hint} />
           {ghost && <Ghost doc={doc} next={ghost} />}
           {holes.length > 1 && holes.map((h) => <rect key={h.index} x={h.x * U - 3.6} y={h.y * U - 3.6} width="7.2" height="7.2" rx="1.6" fill="#f5b83d" fillOpacity=".55" stroke="#b97a00" strokeWidth=".8" pointerEvents="none" />)}
+          {spot && <g data-marked={marked} fill="none" pointerEvents="none" transform={`translate(${spot.x * U} ${spot.y * U})`}><circle r="6.5" stroke="#171c22" strokeWidth="4.4" /><circle r="6.5" stroke="#3987e5" strokeWidth="2.4" /><circle className="ping" r="6.5" stroke="#3987e5" strokeWidth="1.6" /></g>}
           {hover && <circle cx={hover.x * U} cy={hover.y * U} r="5" fill="none" stroke="#f5b83d" strokeWidth="2" pointerEvents="none" />}
           {wire && <BendHandles wire={wire} net={net} remove={(i) => edit((d) => editWire(d, wire.id, { bends: wire.bends.toSpliced(i, 1) }))} />}
           {meter && (["black", "red"] as const).map((c) => {
