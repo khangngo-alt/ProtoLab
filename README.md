@@ -15,7 +15,7 @@ Open http://localhost:5173. The first run creates a local SQLite database and a 
 
 ## What works today (milestones 1 and 2)
 
-- A dashboard with a picture of every circuit, rename, duplicate, delete, and four ready-made templates
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and fifteen ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first
