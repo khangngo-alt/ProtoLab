@@ -6,7 +6,7 @@ import { turnOf } from "../parts/potentiometer";
 import { sideOf } from "../parts/slideSwitch";
 import type { Interaction } from "../parts/types";
 import { RAILS, ROWS, breadboardFull, breadboardHalf } from "../parts/breadboard";
-import { boardPart, defOf } from "../parts/registry";
+import { boardPart, boardSpec, defOf } from "../parts/registry";
 import { resistorBands } from "../parts/resistor";
 import { uno } from "../parts/uno";
 import type { LedState, Snapshot } from "../runtime/simulation";
@@ -14,6 +14,7 @@ import { Controls, hasControls, HEADROOM } from "./art/controls";
 import { Climate, Driver, Eye, Motor, Restarting, Servo, Sonar } from "./art/motion";
 import { Knob, LightSensor, Slide } from "./art/inputs";
 import { Nano } from "./art/nano";
+import { Pico, Scorched } from "./art/pico";
 import { Buzzer, Capacitor, RgbLed, SevenSegment } from "./art/outputs";
 import { Lcd1602, LcdI2c, Oled, Tilt } from "./art/screens";
 import { stacked, wirePath } from "./edit";
@@ -145,12 +146,13 @@ const Button = ({ pressed }: { pressed: boolean }) => (
 );
 
 export function PartArt({ part, snap, running, pressed, lite, act }: { lite?: boolean; part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean; act?: Interaction}) {
-  const d13 = snap?.pins.D13, l = d13?.mode === "output" ? (d13.duty ?? d13.level) : 0;
+  const d13 = snap?.pins[boardSpec(part.type)?.led ?? ""], l = d13?.mode === "output" ? (d13.duty ?? d13.level) : 0;
   const live = snap?.live[part.id], on = !!running && !snap?.starting;
   const screen = snap?.screens?.[part.id], lcd = screen?.kind === "lcd" ? screen : undefined;
   switch (part.type) {
     case "arduino-uno": return <><Uno on={on} l={l} />{running && snap?.starting && <Restarting w={270} />}</>;
     case "arduino-nano": return <><Nano on={on} l={l} />{running && snap?.starting && <g transform="translate(0 -110)"><Restarting w={146} /></g>}</>;
+    case "raspberry-pi-pico": return <><Pico l={l} />{running && snap && snap.dead.length > 0 && <Scorched pins={defOf(part.type).pins.filter((p) => snap.dead.includes(p.name))} />}{running && snap?.starting && <g transform="translate(0 -110)"><Restarting w={190} /></g>}</>;
     case "servo": return <Servo live={live} />;
     case "dc-motor": return <Motor live={live} />;
     case "l298n": return <Driver part={part} live={live} />;
@@ -188,7 +190,7 @@ interface Props {
 export function Scene({ doc, net, snap, running, pressed, act, selected, fault, hint, lite }: Props) {
   const liveNets = new Set<number>();
   const board = boardPart(doc);
-  if (running && snap && board) for (const [name, s] of Object.entries(snap.pins)) if (s.mode === "output" && s.level) liveNets.add(net.netOf(board.id, name));
+  if (running && snap && board) for (const [name, s] of Object.entries(snap.pins)) if (s.mode === "output" && s.level && net.pin(board.id, name)) liveNets.add(net.netOf(board.id, name));
   return (
     <>
       <defs>

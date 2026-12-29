@@ -2,16 +2,14 @@ import type { ProjectDoc } from "@protolab/shared";
 import type { Rig } from "../../circuit/hardware";
 import { buildNetlist } from "../../circuit/netlist";
 import { pinNames } from "../../circuit/pinNames";
-import { ioName } from "../../circuit/rules";
 import { hex } from "../../circuit/screenChecks";
 import { bursts, hertz, pulseAt, time } from "../../editor/signals";
-import { boardPart, boardSpec } from "../../parts/registry";
 import { edges, type Entry } from "../../runtime/signals";
 import { Simulation } from "../../runtime/simulation";
-import { andList } from "./write";
+import { andList, pinText } from "./write";
 
-/** "bus" is the I2C pair. A number is one of the board's pins, with A0 as 14. */
-export type SignalAsk = { pin: number | "bus" };
+/** "bus" is the I2C pair and "serial" the pin text leaves by. A number is one of the board's pins, with A0 as 14 on an Arduino. */
+export type SignalAsk = { pin: number | "bus" | "serial" };
 /** Long enough to see a slow blink come round again. */
 const RUN_MS = 4000, SETTLE_US = 100_000;
 
@@ -24,7 +22,7 @@ export function understandSignal(text: string): SignalAsk | null {
   const doing = /\b(doing|do|does|happening|going on|signals?|pwm|high|low|floating|switch(es|ing)?|puls(e|es|ing)|frequency|fast|duty|sending|sent|sends?|receiv\w*|look(s|ing)? like|explain|describe|waveform|busy|traffic|messages?|talk(ing)?|answer(s|ing)?|anything|whats|what is|look at|check)\b/.test(s);
   if (!doing) return null;
   if (/\b(i2c|sda|scl)\b/.test(s)) return { pin: "bus" };
-  if (/\bserial (pin|line|wire|signal)\b/.test(s)) return { pin: 1 };
+  if (/\bserial (pin|line|wire|signal)\b/.test(s)) return { pin: "serial" };
   const pin = /\b(?:pin|on|is|explain) ?(a)?(\d{1,2})\b|\b(a)(\d)\b/.exec(s);
   if (!pin || !/\bpin\b|\ba\d\b|\bsignal\b/.test(s)) return null;
   const n = Number(pin[2] ?? pin[4]);
@@ -34,8 +32,9 @@ export function understandSignal(text: string): SignalAsk | null {
 type Pins = Record<string, Entry[]>;
 /** Runs the sketch on the student's circuit and says what it saw. */
 export function answerSignal({ pin }: SignalAsk, doc: ProjectDoc, rig: Rig): string {
-  const { io, pwm } = boardSpec(boardPart(doc)!.type)!, name = pin === "bus" ? "A4" : ioName(pin);
-  if (!io.includes(name)) return `This board has no pin ${pin === "bus" || pin < 14 || pin > 23 ? pin : name}.`;
+  const { io, pwm, nameOf, serial } = rig.board, name = pin === "bus" ? rig.bus[0] : pin === "serial" ? serial?.tx ?? "" : nameOf(pin), called = pinText(rig.board.numberOf(name), rig.board);
+  if (pin === "serial" && !serial) return `On this board, print() sends its text through the USB cable, so there is no pin to watch. Look at the Serial tab instead.`;
+  if (!io.includes(name)) return `This board has no pin ${typeof pin === "string" || pin < 14 || pin > 23 || !serial ? pin : name}.`;
   const run = (hold: boolean) => {
     const sim = new Simulation(doc);
     sim.record();
@@ -46,10 +45,10 @@ export function answerSignal({ pin }: SignalAsk, doc: ProjectDoc, rig: Rig): str
   const { sim, pins, now } = run(false);
   if (sim.error) return `I can't tell until the sketch runs. Line ${sim.error.line}: ${sim.error.message}`;
   if (sim.halted) return "I had to stop the sketch, because the circuit isn't safe. Ask me \"what's wrong?\" first.";
-  if (pin === "bus") return bus(pins);
-  const part = pinNames(doc, buildNetlist(doc))[name], list = pins[name], label = `Pin ${name.replace("D", "")}${part ? ` (${part})` : ""}`;
-  if (!list) return `Nothing is wired to pin ${name.replace("D", "")}, and your sketch doesn't use it.`;
-  if (list.some((e) => e.k === "i2c")) return `${label} is one of the two I2C wires. ${bus(pins)}`;
+  if (pin === "bus") return bus(pins, rig.bus);
+  const part = pinNames(doc, buildNetlist(doc))[name], list = pins[name], label = `Pin ${called}${part ? ` (${part})` : ""}`;
+  if (!list) return `Nothing is wired to pin ${called}, and your sketch doesn't use it.`;
+  if (list.some((e) => e.k === "i2c")) return `${label} is one of the two I2C wires. ${bus(pins, rig.bus)}`;
   const words = one(list, now, pwm[name]);
   const lines = [`${label} ${words}.`];
   if (rig.buttons.length) {
@@ -96,14 +95,16 @@ export function one(list: Entry[], now: number, pwmHz: number | undefined): stri
 /** The few microseconds a sketch spends between two lines aren't worth saying. */
 const round = (us: number) => (us > 1000 ? Number(us.toPrecision(2)) : Math.round(us));
 
-function bus(pins: Pins): string {
-  const all = bursts(pins.A4 ?? [], 0, Infinity);
-  if (!all.length) return pins.A4 && pins.A5 && [pins.A4, pins.A5].some((l) => l.at(-1)!.k === "level" && (l.at(-1) as { v: number }).v === 0)
-    ? "The I2C wires are silent, and one of them is held LOW. Both have to rest HIGH before anything can be sent. Check that SDA (A4) and SCL (A5) don't touch GND."
-    : "The I2C wires, A4 and A5, are silent. Your sketch doesn't send anything on them.";
+function bus(pins: Pins, wired: [sda: string, scl: string]): string {
+  // Where a board lets the code choose, the messages may be on other pins than the wires.
+  const own = Object.keys(pins).find((p) => pins[p].some((e) => e.k === "i2c" && e.line === "sda")), first = own ? pins[own].find((e) => e.k === "i2c") : undefined, [sda, scl] = first?.k === "i2c" ? [own!, first.mate] : wired;
+  const all = bursts(pins[sda] ?? [], 0, Infinity);
+  if (!all.length) return pins[sda] && pins[scl] && [pins[sda], pins[scl]].some((l) => l.at(-1)!.k === "level" && (l.at(-1) as { v: number }).v === 0)
+    ? `The I2C wires are silent, and one of them is held LOW. Both have to rest HIGH before anything can be sent. Check that SDA (${sda}) and SCL (${scl}) don't touch GND.`
+    : `The I2C wires, ${sda} and ${scl}, are silent. Your sketch doesn't send anything on them.`;
   const calls = new Map<number, { yes: number; no: number }>();
-  for (const e of pins.A4) if (e.k === "i2c") { const c = calls.get(e.bytes[0] >> 1) ?? { yes: 0, no: 0 }; c[e.heard ? "yes" : "no"]++; calls.set(e.bytes[0] >> 1, c); }
+  for (const e of pins[sda]) if (e.k === "i2c") { const c = calls.get(e.bytes[0] >> 1) ?? { yes: 0, no: 0 }; c[e.heard ? "yes" : "no"]++; calls.set(e.bytes[0] >> 1, c); }
   const yes = [...calls].filter(([, c]) => c.yes), no = [...calls].filter(([, c]) => !c.yes);
   const lines = [yes.length ? `${andList(yes.map(([a]) => hex(a)))} ${yes.length > 1 ? "answer" : "answers"}.` : "Nobody answers.", no.length > 5 ? `The sketch also calls ${no.length} addresses where nobody is, as a scan does.` : no.length ? `The sketch ${yes.length ? "also " : ""}calls ${andList(no.map(([a]) => hex(a)))}, but nobody is there. Check that address, and the wires of the part you expect.` : ""];
-  return `I ran your sketch for ${RUN_MS / 1000} seconds and saw ${all.length} message${all.length > 1 ? "s" : ""} on the I2C wires. ${lines.filter(Boolean).join(" ")} You can read them on A4 in the Signals tab.`;
+  return `I ran your sketch for ${RUN_MS / 1000} seconds and saw ${all.length} message${all.length > 1 ? "s" : ""} on the I2C wires. ${lines.filter(Boolean).join(" ")} You can read them on ${sda} in the Signals tab.`;
 }

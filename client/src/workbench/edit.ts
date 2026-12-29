@@ -65,7 +65,7 @@ export const editWire = (doc: ProjectDoc, id: string, change: Partial<Wire>): Pr
 
 export function wireColor(net: Netlist, a: PinRef, b: PinRef, count: number): string {
   const names = [a, b].flatMap((r) => { const p = net.pin(r.part, r.pin); return p ? net.pinsOnNet(p.net).map((q) => q.ref.pin) : []; });
-  if (names.some((n) => n === "5V" || n === "3V3" || n === "VIN")) return RED;
+  if (names.some((n) => ["5V", "3V3", "VIN", "VBUS", "VSYS"].includes(n))) return RED;
   if (names.some((n) => /^GND\d?$/.test(n))) return BLACK;
   return SIGNALS[count % SIGNALS.length];
 }

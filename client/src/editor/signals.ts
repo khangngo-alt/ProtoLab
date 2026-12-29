@@ -84,8 +84,8 @@ export function readI2c(sda: Edge[], scl: Edge[]): (Said & { byte: number })[] {
 }
 
 /** The bit length in use on a pin around a moment, when a library is sending bytes there. */
-export function bitAt(entries: Entry[], from: number, to: number): { k: "serial" | "i2c"; bit: number } | null {
-  for (let i = Math.max(0, entryAt(entries, from)); i < entries.length && entries[i].t < to; i++) { const e = entries[i]; if ((e.k === "serial" || e.k === "i2c") && e.end > from) return { k: e.k, bit: e.bit }; }
+export function bitAt(entries: Entry[], from: number, to: number): Extract<Entry, { k: "serial" | "i2c" }> | null {
+  for (let i = Math.max(0, entryAt(entries, from)); i < entries.length && entries[i].t < to; i++) { const e = entries[i]; if ((e.k === "serial" || e.k === "i2c") && e.end > from) return e; }
   return null;
 }
 /** The messages sent between two moments, taken from what is stored. For views too wide to read each byte. */
@@ -110,8 +110,8 @@ export function decode(pins: Record<string, Entry[]>, pin: string, from: number,
     const skip = e?.k === "serial" && e.end > from ? Math.max(0, Math.floor((from - e.t) / kind.bit / 10)) : 0;
     return readSerial(edges(own, start + skip * 10 * kind.bit - (skip ? kind.bit / 2 : 0), to), kind.bit).filter((s) => s.end > from);
   }
-  if (pin !== "A4" || !pins.A5) return [];
-  return readI2c(edges(own, start, to), edges(pins.A5, start, to)).filter((s) => s.end > from);
+  if (kind.line !== "sda" || !pins[kind.mate]) return [];
+  return readI2c(edges(own, start, to), edges(pins[kind.mate], start, to)).filter((s) => s.end > from);
 }
 
 /** Everything there is to say about one moment on one pin, in a sentence. */

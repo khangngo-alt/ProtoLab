@@ -198,7 +198,7 @@ function startScreen(x: ScreenRig, head: string[], top: string[], setup: string[
   } else if (x.kind === "lcd-i2c") {
     head.push("#include <Wire.h>", "#include <LiquidCrystal_I2C.h>"); top.push(`LiquidCrystal_I2C lcd(${hex(x.address!)}, 16, 2);  // address, columns, rows`); setup.push("lcd.init();", "lcd.backlight();"); explain.push(`${hex(x.address!)} is the screen's address on the I2C wires. setCursor() takes the column first, then the row, both counted from 0.`);
   } else {
-    head.push("#include <LiquidCrystal.h>"); top.push(`LiquidCrystal lcd(${x.pins!.map(pinText).join(", ")});  // ${x.pins!.length === 7 ? "RS, RW, E" : "RS, E"}, D4, D5, D6, D7`); setup.push("lcd.begin(16, 2);  // columns, rows"); explain.push("The numbers in the brackets are the pins your screen is wired to, in a fixed order. setCursor() takes the column first, then the row, both counted from 0.");
+    head.push("#include <LiquidCrystal.h>"); top.push(`LiquidCrystal lcd(${x.pins!.map((p) => pinText(p)).join(", ")});  // ${x.pins!.length === 7 ? "RS, RW, E" : "RS, E"}, D4, D5, D6, D7`); setup.push("lcd.begin(16, 2);  // columns, rows"); explain.push("The numbers in the brackets are the pins your screen is wired to, in a fixed order. setCursor() takes the column first, then the row, both counted from 0.");
   }
 }
 const value = (r: Feed["rows"][number], obj: "lcd" | "display") => [`${obj}.print(${r.expr}${r.places === undefined ? "" : `, ${r.places}`});`, ...(r.unit === "°C" ? [`${obj}.print((char)${obj === "lcd" ? 223 : 247});  // the ° sign on this screen`, `${obj}.print("C");`] : r.unit ? [`${obj}.print(${str(r.unit)});`] : [])];

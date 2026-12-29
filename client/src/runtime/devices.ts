@@ -17,6 +17,9 @@ export interface Bench {
   joined(part: string, leg: string, to: { pin: number } | { leg: string }): boolean;
   /** Volts on a leg, measured from the part's own GND leg. */
   volts(part: string, leg: string, gnd: string): number;
+  /** The board's usual SDA and SCL pins, and the voltage an I2C wire needs to count as high. */
+  bus: [sda: number, scl: number]; high: number;
+  nameOf(pin: number): string;
   /** Volts on one of the board's own pins. */
   pinVolts(pin: number): number;
   /** Light from a part's backlight, 0 to 1. */
@@ -31,7 +34,7 @@ export interface Bench {
   release(pin: number): void;
   report(f: Omit<Finding, "wires" | "parts"> & { parts?: string[] }): void;
 }
-const SDA = 18, SCL = 19, BIT_US = 10, FAST_US = 2.5, G = 9.81;
+const BIT_US = 10, FAST_US = 2.5, G = 9.81;
 /** What the OLED library says first: size, voltage, direction, contrast, on. */
 const OLED_SETUP = [0, 0xae, 0xd5, 0x80, 0xa8, 0x3f, 0xd3, 0, 0x40, 0x8d, 0x14, 0x20, 0, 0xa1, 0xc8, 0xda, 0x12, 0x81, 0xcf, 0xd9, 0xf1, 0xdb, 0x40, 0xa4, 0xa6, 0x2e, 0xaf];
 /** An unsent drawing this old means display() was forgotten. */
@@ -55,10 +58,12 @@ export class Devices {
   /** What the sketch has created, in order. Forgotten when the board restarts. */
   private made: (LcdDriver | OledDriver | { address: number | null })[] = [];
   private wire = { on: false, to: 0, out: [] as number[], in: [] as number[] };
-  constructor(private readonly bench: Bench) {}
+  /** The pins that carry I2C now. */
+  private bus: [sda: number, scl: number];
+  constructor(private readonly bench: Bench) { this.bus = bench.bus; }
 
   /** The board has lost power, and so has everything it feeds. */
-  restart() { this.made = []; this.wire = { on: false, to: 0, out: [], in: [] }; this.lcds.clear(); this.oleds.clear(); this.tilts.clear(); }
+  restart() { this.bus = this.bench.bus; this.made = []; this.wire = { on: false, to: 0, out: [], in: [] }; this.lcds.clear(); this.oleds.clear(); this.tilts.clear(); }
   /** Keeps up with the bench: parts that appear, leave, lose power or are being tilted. */
   tick(span: number) {
     const parts = this.bench.parts(), live = new Set<string>();
@@ -92,19 +97,20 @@ export class Devices {
   private angles(id: string) { const a = this.bench.act(id); return { x: (Number(a?.tiltX ?? 0) * Math.PI) / 180, y: (Number(a?.tiltY ?? 0) * Math.PI) / 180 }; }
 
   // ---- the I2C wires ----
-  private startWire() { this.wire.on = true; this.bench.release(SDA); this.bench.release(SCL); }
+  private startWire(bus = this.bus) { this.bus = bus; this.wire.on = true; for (const pin of bus) this.bench.release(pin); }
   /** Both wires have to rest high. Something pulling one down silences every part on them. */
-  private busFree() { return this.bench.pinVolts(SDA) > 2.4 && this.bench.pinVolts(SCL) > 2.4; }
+  private busFree() { return this.bus.every((pin) => this.bench.pinVolts(pin) > this.bench.high); }
   /** The parts that answer to an address. */
   private at(address: number): Part[] {
+    const [sda, scl] = this.bus;
     if (!this.wire.on || !this.busFree()) return [];
-    return this.bench.parts().filter((p) => ["lcd-i2c", "oled", "mpu6050"].includes(p.type) && this.bench.joined(p.id, "SDA", { pin: SDA }) && this.bench.joined(p.id, "SCL", { pin: SCL })
+    return this.bench.parts().filter((p) => ["lcd-i2c", "oled", "mpu6050"].includes(p.type) && this.bench.joined(p.id, "SDA", { pin: sda }) && this.bench.joined(p.id, "SCL", { pin: scl })
       && addressOf(p, this.bench.joined) === address && this.bench.powered(p.id));
   }
   /** One message on the two wires, and the time it takes. Without an answer to its address, the board gives up after one byte. */
   private message(address: number, bytes: number[], heard: boolean, read = false, bit = BIT_US): number {
     const all = [(address << 1) | (read ? 1 : 0), ...(heard ? bytes : [])], us = i2cSlots(all.length) * bit;
-    if (this.wire.on && this.busFree()) for (const [pin, line] of [[SDA, "sda"], [SCL, "scl"]] as const) this.bench.bits(pin, (rec, name, t) => rec.put(name, { t, k: "i2c", end: t + us, bit, bytes: all, line, heard }));
+    if (this.wire.on && this.busFree()) for (const [pin, line, mate] of [[this.bus[0], "sda", this.bus[1]], [this.bus[1], "scl", this.bus[0]]] as const) this.bench.bits(pin, (rec, name, t) => rec.put(name, { t, k: "i2c", end: t + us, bit, bytes: all, line, mate: this.bench.nameOf(mate), heard }));
     return us;
   }
   private send(address: number, bytes: number[], heard: boolean, read = false, bit = BIT_US) { this.bench.wait(this.message(address, bytes, heard, read, bit)); }

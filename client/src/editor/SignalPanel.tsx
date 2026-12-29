@@ -9,11 +9,11 @@ const SQUARES = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 2
 const LABEL = 112, ROW = 32, TALL = 50, LINE = "#3987e5", MUTE = "#9dabb9", INK = "#e8edf2", GRID = "#2c3640", BAD = "#ff6b6b", RAISED = "#29323c";
 /** Shorter views than this move too fast to follow, so they hold on to a rising edge instead. */
 const STEADY_US = 200_000;
-const order = (pin: string) => (pin[0] === "A" ? 100 : 0) + Number(pin.slice(1));
+const order = (pin: string) => (pin[0] === "A" ? 100 : 0) + Number(pin.replace(/\D+/, ""));
 const short = (pin: string) => pin.replace(/^D/, "");
 const said = (pin: string) => `Pin ${short(pin)}`;
 /** Pins that carry readable bytes get room for them. */
-const tall = (pin: string) => pin === "D0" || pin === "D1" || pin === "A4";
+const tall = (pin: string, list: Entry[]) => pin === "D0" || pin === "D1" || list.some((e, i) => (i < 40 || i > list.length - 40) && e.k === "i2c" && e.line === "sda");
 
 interface Row { pin: string; y: number; h: number }
 interface Trigger { pin: string; to: 0 | 1; /** Checked up to here. */ seen: number; hit: number | null; on: boolean }
@@ -42,7 +42,7 @@ export function SignalPanel({ names: wired, marked, mark }: { names: Record<stri
   const data = frozen ?? live, span = SQUARES[zoom] * 10;
   const known = Object.keys(data.pins).sort((a, b) => order(a) - order(b)), shown = known.filter((p) => !hidden.has(p));
   const rows: Row[] = [];
-  for (const pin of shown) { const last = rows.at(-1); rows.push({ pin, y: last ? last.y + last.h : 0, h: tall(pin) ? TALL : ROW }); }
+  for (const pin of shown) { const last = rows.at(-1); rows.push({ pin, y: last ? last.y + last.h : 0, h: tall(pin, data.pins[pin]) ? TALL : ROW }); }
   const height = rows.length ? rows.at(-1)!.y + rows.at(-1)!.h : 0;
   let from = (frozen ? end : Math.max(span, data.now)) - span;
   if (!frozen && status === "running" && span <= STEADY_US)
@@ -191,7 +191,7 @@ function paint(g: CanvasRenderingContext2D, { data, rows, from, span, width, hei
   for (const r of rows) {
     g.strokeStyle = "rgb(56 67 79 / .5)"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, r.y + r.h - 0.5); g.lineTo(width, r.y + r.h - 0.5); g.stroke();
     signal(g, data.pins[r.pin], r.y + 7, r.y + 25, { from, to: Math.min(to, data.now), x, per: span / width });
-    if (tall(r.pin)) bytes(g, data.pins, r.pin, r.y + 31, { from, to: Math.min(to, data.now), x, per: span / width });
+    if (r.h === TALL) bytes(g, data.pins, r.pin, r.y + 31, { from, to: Math.min(to, data.now), x, per: span / width });
   }
   const mark = (t: number, color: string, text: string) => {
     if (t < from || t > to) return;
