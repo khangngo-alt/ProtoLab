@@ -3,6 +3,8 @@ import type { Part } from "@protolab/shared";
 import { DIGITS } from "../../parts/lights";
 import type { LedState } from "../../runtime/simulation";
 import { describeMotion, isMotion, motionParts, proveMotion, writeMotion } from "./motion";
+import { describeShow, isShow, proveShow, showParts, writeShow } from "./screens";
+import type { ScreenView } from "../../runtime/devices";
 import type { Gadget, GadgetKind, Job, Plan } from "./plan";
 import type { Bench, Choice, Understood } from "./understand";
 import type { Sketch } from "./write";
@@ -27,13 +29,16 @@ const ADD: Record<GadgetKind, string> = {
   sonar: "a distance sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Trig and Echo to two pins",
   climate: "a temperature sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Data to a pin such as 2",
   motion: "a motion sensor on the bench. Add one, wire VCC to 5V, GND to GND, and Out to a pin such as 4",
+  lcd: "a screen on the bench. Add an LCD screen (I2C), wire VCC to 5V, GND to GND, SDA to A4 and SCL to A5",
+  oled: "an OLED screen on the bench. Add one, wire VCC to 5V, GND to GND, SDA to A4 and SCL to A5",
+  tilt: "a tilt sensor on the bench. Add one, wire VCC to 5V, GND to GND, SDA to A4 and SCL to A5",
 };
-export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor" };
-const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion" };
+export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor" };
+const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt" };
 
 /** The new kinds of part on the bench, with the ones a pin can reach first. */
 export function gadgetsOn(parts: Part[], rig: Rig): { id: string; kind: GadgetKind }[] {
-  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions].some((x) => x.id === id);
+  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts].some((x) => x.id === id);
   return parts.filter((p) => TYPES[p.type]).map((p) => ({ id: p.id, kind: TYPES[p.type] })).sort((a, b) => Number(wired(b.id)) - Number(wired(a.id)));
 }
 
@@ -181,12 +186,13 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
 const plan = (gadget: Gadget): Understood => ({ kind: "plan", plan: { tasks: [], gadget } });
 
 /** Every part this job needs a pin for. */
-export const partsOf = (g: Job): string[] => isMotion(g) ? motionParts(g) : ["lamps" in g ? g.lamps : [], "dial" in g ? g.dial : [], "buzzer" in g ? g.buzzer : [], "button" in g ? g.button ?? [] : [], "rgb" in g ? g.rgb : [], "digit" in g && typeof g.digit === "string" ? g.digit : []].flat();
+export const partsOf = (g: Job): string[] => isMotion(g) ? motionParts(g) : isShow(g) ? showParts(g) : ["lamps" in g ? g.lamps : [], "dial" in g ? g.dial : [], "buzzer" in g ? g.buzzer : [], "button" in g ? g.button ?? [] : [], "rgb" in g ? g.rgb : [], "digit" in g && typeof g.digit === "string" ? g.digit : []].flat();
 
 // ---- describing ----
 
 export function describeGadget(g: Job, rig: Pick<Rig, "lamps" | "switches">): string {
   if (isMotion(g)) return describeMotion(g, rig);
+  if (isShow(g)) return describeShow(g, rig);
   const the = (ids: string[]) => `the ${andList(ids.map((id) => lampName(rig.lamps, id)))}`;
   const held = (id: string) => (rig.switches.some((s) => s.id === id) ? "while the switch is slid to the right" : "while you hold the button");
   switch (g.do) {
@@ -206,6 +212,7 @@ export function describeGadget(g: Job, rig: Pick<Rig, "lamps" | "switches">): st
 const BEEP_MS = 150;
 export function writeGadget(g: Job, rig: Rig): Sketch {
   if (isMotion(g)) return writeMotion(g, rig);
+  if (isShow(g)) return writeShow(g, rig);
   const top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
   const names = new Map<string, string>();
   const lampIds = "lamps" in g ? g.lamps : [];
@@ -282,7 +289,7 @@ export function writeGadget(g: Job, rig: Rig): Sketch {
 
 // ---- proving ----
 
-export interface Bench2Sim { advance(ms: number): void; interact(id: string, act: Record<string, number | boolean>): void; takeSerial(): string; snapshot(): { leds: Record<string, LedState>; sounds: Record<string, number>; live: Record<string, Record<string, number>>; restarts: number; findings: { severity: string }[] }; error: { message: string; line: number } | null; halted: boolean }
+export interface Bench2Sim { advance(ms: number): void; interact(id: string, act: Record<string, number | boolean>): void; takeSerial(): string; snapshot(): { leds: Record<string, LedState>; sounds: Record<string, number>; live: Record<string, Record<string, number>>; screens: Record<string, ScreenView>; restarts: number; findings: { severity: string }[] }; error: { message: string; line: number } | null; halted: boolean }
 /** Runs the sketch, working the knobs and sensors, and checks it does the job. `start` makes a fresh run of any sketch on this bench. */
 export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string) => Bench2Sim): string | null {
   const sim = start(code);
@@ -291,6 +298,7 @@ export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string
   if (problem()) return problem();
   const check = (): string | null => {
     if (isMotion(g)) return proveMotion(g, sim);
+    if (isShow(g)) return proveShow(g, rig, sim);
     switch (g.do) {
       case "dim": {
         const dial = rig.dials.find((d) => d.id === g.dial)!, key = dial.kind === "knob" ? "turn" : "light";

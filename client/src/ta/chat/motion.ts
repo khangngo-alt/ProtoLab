@@ -213,7 +213,7 @@ export function describeMotion(g: Motion, rig: Pick<Rig, "lamps">): string {
 
 // ---- writing ----
 
-const ping = ["// Sends a ping and turns the echo's time into centimetres.", "long readDistance() {", "  digitalWrite(TRIG, LOW);", "  delayMicroseconds(2);", "  digitalWrite(TRIG, HIGH);", "  delayMicroseconds(10);", "  digitalWrite(TRIG, LOW);",
+export const ping = ["// Sends a ping and turns the echo's time into centimetres.", "long readDistance() {", "  digitalWrite(TRIG, LOW);", "  delayMicroseconds(2);", "  digitalWrite(TRIG, HIGH);", "  delayMicroseconds(10);", "  digitalWrite(TRIG, LOW);",
   "  // Gives up after 30 ms.", "  long us = pulseIn(ECHO, HIGH, 30000);", "  if (us == 0) {", "    return 400;  // nothing in range", "  }", "  return us / 58;", "}"];
 export function writeMotion(g: Motion, rig: Rig): Sketch {
   const head: string[] = [], top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];

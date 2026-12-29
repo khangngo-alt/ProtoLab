@@ -1,6 +1,7 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { coach, type Advice } from "../../circuit/coach";
 import { readRig, type Rig } from "../../circuit/hardware";
+import { hex } from "../../circuit/screenChecks";
 import { boardPart } from "../../parts/registry";
 import { describeGadget, GADGET_NAME, gadgetsOn, partsOf, writeGadget } from "./gadgets";
 import { isMotion, motionBlocked, PWM_PINS } from "./motion";
@@ -64,13 +65,14 @@ function offer(asked: Plan, doc: ProjectDoc, rig: Rig, bench: Bench, memory: Cha
   const advice = coach(doc), danger = advice.find((a) => a.kind === "danger");
   if (danger) return no(`Let's make the circuit safe before we add code. ${tell(danger)}`);
   if (asked.gadget) {
-    const g = asked.gadget, ready = [...rig.lamps, ...rig.buttons, ...rig.switches, ...rig.dials, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions];
+    const g = asked.gadget, ready = [...rig.lamps, ...rig.buttons, ...rig.switches, ...rig.dials, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts];
     for (const id of partsOf(g)) {
       if (ready.some((x) => x.id === id)) continue;
       const kind = bench.gadgets!.find((x) => x.id === id)?.kind, name = kind ? GADGET_NAME[kind] : bench.lamps.some((l) => l.id === id) ? lampName(bench.lamps, id).replace(" that isn't wired yet", "") : "button";
       const why = advice.find((a) => a.goal.includes(id) || a.parts.includes(id)), hint = { rgb: "Each of its three colours needs its own pin, through its own resistor.", digit: "Segments a to g each need their own pin, through their own resistor.", knob: "Its outer legs go to 5V and GND, and its middle leg to an analog pin such as A0.", ldr: "It needs 5V on one leg, and the other leg joined to both A0 and a 10 kΩ resistor to GND.",
         servo: "Red goes to 5V, brown to GND, and orange straight to a numbered pin.", motor: "It needs a motor driver: its two wires go to OUT1 and OUT2, IN1 and IN2 go to two pins, a battery feeds 12V and GND, and the board's GND joins the driver's GND.",
-        sonar: "VCC goes to 5V, GND to GND, and Trig and Echo each to a numbered pin of their own.", climate: "VCC goes to 5V, GND to GND, and Data to a numbered pin.", motion: "VCC goes to 5V, GND to GND, and Out to a numbered pin." };
+        sonar: "VCC goes to 5V, GND to GND, and Trig and Echo each to a numbered pin of their own.", climate: "VCC goes to 5V, GND to GND, and Data to a numbered pin.", motion: "VCC goes to 5V, GND to GND, and Out to a numbered pin.",
+        lcd: "The 4-pin kind needs VCC on 5V, GND on GND, SDA on A4 and SCL on A5. The 16-pin kind needs RS, E and D4 to D7 on a pin each, and RW on GND.", oled: "VCC goes to 5V, GND to GND, SDA to A4 and SCL to A5.", tilt: "VCC goes to 5V, GND to GND, SDA to A4 and SCL to A5." };
       return no(`The code is the easy part, but your ${name} isn't ready for it yet. ${why ? tell(why) : hint[kind as keyof typeof hint] ?? "Check that it has its own path from a numbered pin to GND."} Ask me again once it's wired.`);
     }
     const slow = g.do === "dim" ? g.lamps.map((id) => rig.lamps.find((l) => l.id === id)!.pin) : g.do === "color" ? (["red", "green", "blue"] as const).filter((_, i) => g.mix[i] % 255).map((c) => rig.rgbs.find((x) => x.id === g.rgb)!.pins[c]) : [];
@@ -119,11 +121,12 @@ function answer(about: string, doc: ProjectDoc, rig: Rig, bench: Bench): string 
   switch (about) {
     case "hello": return "Hi! Tell me what you want your circuit to do, and I'll write the code for it.";
     case "thanks": return "Any time. What should it do next?";
-    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${EXAMPLES.map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple" "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves" and "turn on the motor when it's hot".`;
+    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${EXAMPLES.map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple" "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves", "turn on the motor when it's hot", "write hello on the screen", "show the temperature on the LCD", "draw a smiley", "print the tilt" and "find the I2C address".`;
     case "pins": {
       const parts = [...bench.lamps.map((l) => ({ name: lampName(bench.lamps, l.id), pin: l.pin })), ...bench.buttons.map((b) => ({ name: "button", pin: b.pin })),
-        ...(bench.gadgets ?? []).filter((g) => !["rgb", "digit"].includes(g.kind) && !rig.motors.some((m) => m.id === g.id) && !rig.sonars.some((x) => x.id === g.id)).map((g) => ({ name: GADGET_NAME[g.kind], pin: [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.servos, ...rig.climates, ...rig.motions].find((x) => x.id === g.id)?.pin }))];
-      const wide = [...rig.sonars.map((x) => `Your distance sensor has Trig on pin ${pinText(x.trig)} and Echo on pin ${pinText(x.echo)}.`), ...rig.motors.map((x) => `Your motor's direction is set by pins ${pinText(x.a)} and ${pinText(x.b)}${x.speed === undefined ? "" : `, and its speed by pin ${pinText(x.speed)}`}.`),
+        ...(bench.gadgets ?? []).filter((g) => !["rgb", "digit", "lcd", "oled", "tilt"].includes(g.kind) && !rig.motors.some((m) => m.id === g.id) && !rig.sonars.some((x) => x.id === g.id)).map((g) => ({ name: GADGET_NAME[g.kind], pin: [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.servos, ...rig.climates, ...rig.motions].find((x) => x.id === g.id)?.pin }))];
+      const bus = [...rig.screens.filter((x) => x.address), ...rig.tilts].map((x) => `the ${GADGET_NAME[bench.gadgets!.find((g) => g.id === x.id)!.kind]} (address ${hex(x.address!)})`);
+      const wide = [...(bus.length ? [`${upper(andList(bus))} ${bus.length > 1 ? "share" : "uses"} the I2C pins, A4 for SDA and A5 for SCL.`] : []), ...rig.screens.filter((x) => x.pins).map((x) => `Your LCD has ${andList(x.pins!.map((p, i) => `${(x.pins!.length === 7 ? ["RS", "RW", "E", "D4", "D5", "D6", "D7"] : ["RS", "E", "D4", "D5", "D6", "D7"])[i]} on pin ${pinText(p)}`))}.`), ...rig.sonars.map((x) => `Your distance sensor has Trig on pin ${pinText(x.trig)} and Echo on pin ${pinText(x.echo)}.`), ...rig.motors.map((x) => `Your motor's direction is set by pins ${pinText(x.a)} and ${pinText(x.b)}${x.speed === undefined ? "" : `, and its speed by pin ${pinText(x.speed)}`}.`),
         ...rig.rgbs.map((x) => `Your RGB LED uses ${andList(Object.entries(x.pins).map(([c, p]) => `pin ${pinText(p)} for ${c}`))}.`), ...rig.digits.map((x) => `Your display's segments a to g are on pins ${andList([..."abcdefg"].map((c) => pinText(x.pins[c])))}.`)];
       if (!parts.length && wide.length) return wide.join(" ");
       if (!parts.length) return "There's nothing wired up yet. Add an LED or a button and I'll tell you which pin it's on.";

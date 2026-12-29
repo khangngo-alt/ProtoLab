@@ -85,3 +85,6 @@ export class LcdDriver {
   /** Bit 2 is left to right, 1 is autoscroll. */
   flow(bit: 1 | 2, on: boolean) { this.entry = on ? this.entry | bit : this.entry & ~bit; this.send(4 | this.entry, false); }
 }
+
+/** What a screen says, for tests and for people who can't see it. */
+export const lcdText = (v: LcdView) => { const t = v.cells.map((c) => (c === 223 ? "°" : c === 255 ? "█" : c < 32 ? "?" : String.fromCharCode(c))).join(""); return `${t.slice(0, 16).trimEnd()}\n${t.slice(16).trimEnd()}`; };

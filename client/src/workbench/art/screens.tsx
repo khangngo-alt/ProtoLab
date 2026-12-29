@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { lcdGlyph } from "../../runtime/font";
-import type { LcdView } from "../../runtime/lcd";
+import { lcdText, type LcdView } from "../../runtime/lcd";
 import { OLED_H, OLED_W, type OledView } from "../../runtime/oled";
 
 const Tag = ({ x, y, children, size = 4.6, fill = "#e8f0f8", mid = true }: { x: number; y: number; children: string; size?: number; fill?: string; mid?: boolean }) => <text x={x} y={y} fontSize={size} fill={fill} fontFamily="var(--font-mono)" textAnchor={mid ? "middle" : "start"}>{children}</text>;
@@ -11,8 +11,6 @@ const Screws = ({ x0, y0, x1, y1 }: { x0: number; y0: number; x1: number; y1: nu
 const DOT = 2.75, CELL_W = 16, CELL_H = 26, PAD = 8;
 const GLASS_W = 16 * CELL_W + PAD * 2, GLASS_H = 2 * CELL_H + PAD * 2;
 const where = (i: number) => ({ x: PAD + (i & 15) * CELL_W + 1, y: PAD + (i >> 4) * CELL_H + 1 });
-/** What a screen says, for tests and for people who can't see it. */
-export const lcdText = (v: LcdView) => { const t = v.cells.map((c) => (c === 223 ? "°" : c === 255 ? "█" : c < 32 ? "?" : String.fromCharCode(c))).join(""); return `${t.slice(0, 16).trimEnd()}\n${t.slice(16).trimEnd()}`; };
 function letters(v: LcdView): string {
   let d = "";
   v.cells.forEach((c, i) => {

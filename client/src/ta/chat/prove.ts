@@ -1,6 +1,7 @@
 import type { ProjectDoc } from "@protolab/shared";
 import type { Rig } from "../../circuit/hardware";
 import { Simulation } from "../../runtime/simulation";
+import { lcdText } from "../../runtime/lcd";
 import { DIGITS } from "../../parts/lights";
 import { proveGadget } from "./gadgets";
 import { cycle, lampsOf, runsOnce, type Action, type Plan } from "./plan";
@@ -101,6 +102,10 @@ export function watch(doc: ProjectDoc, rig: Rig, span: (ms: number) => string, m
       }
     }
     const others = [
+      ...rig.screens.map((x) => {
+        const v = sim.snapshot().screens[x.id], name = x.kind === "oled" ? "OLED screen" : "LCD", rows = v?.kind === "lcd" && v.contrast > 0.3 ? lcdText(v).split("\n").map((r) => r.trim()).filter(Boolean) : [];
+        return v?.kind === "oled" ? `The ${name} ${v.on && v.bits.some(Boolean) ? "shows a picture or text" : "stays blank"}.` : `The ${name} ${rows.length && !rows[0].startsWith("█") ? `shows ${rows.map((r) => `"${r}"`).join(" and below it ")}` : "never gets anything to show"}.`;
+      }),
       ...[...arms.values()].map((a) => { const [low, high] = [Math.min(...a), Math.max(...a)]; return high - low < 4 ? `The servo sits at ${a.at(-1)} degrees.` : `The servo moves between ${low} and ${high} degrees.`; }),
       ...[...spins.values()].map((v) => { const run = v.filter((x) => Math.abs(x) > 0.05).length; return `The motor ${!run ? "stays still" : run > v.length * 0.8 ? (v.at(-1)! < 0 ? "spins backwards" : "spins") : "starts and stops"}.`; }),
       ...(heard.size ? [`The buzzer sounds${hold ? " while you hold the button" : ""}.`] : []), ...(lit.size ? ["The RGB LED lights up."] : []),
