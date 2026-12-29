@@ -53,7 +53,7 @@ export type Run = (args: V[], names: Record<string, V>, vm: Caller) => V;
 export class Native extends Obj { constructor(readonly name: string, readonly run: Run, /** Extra microseconds. */ readonly us = 0) { super(); } }
 export type Method = (self: never, args: V[], names: Record<string, V>, vm: Caller) => V;
 export class Bound extends Obj { constructor(readonly self: V, readonly fn: Func | Native | Method, readonly name: string) { super(); } }
-export class Module extends Obj { constructor(readonly name: string, readonly items: Record<string, V>) { super(); } }
+export class Module extends Obj { constructor(readonly name: string, readonly items: Record<string, V>, /** What to say about things the real library has and this one doesn't. */ readonly absent: Record<string, string> = {}) { super(); } }
 
 /** A class, whether the student's own or a built-in one. */
 export class Class extends Obj {

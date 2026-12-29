@@ -31,7 +31,7 @@ export interface Board {
   /** How messages refer to it: "Uno". */
   short: string;
   /** Which chip runs the code. It decides the size of an int, among other things. */
-  chip: "avr" | "rp2040" | "esp32";
+  chip: "avr" | "rp2040" | "esp32" | "bcm2711";
   /** Every language it can run. A new project starts in the first. */
   languages: Language[];
   /** The language in use. `specOf` sets this to match the project's code. */
@@ -45,7 +45,7 @@ export interface Board {
   /** The pin's number in code, and back again. */
   numberOf(name: string): number;
   nameOf(n: number): string;
-  /** Pins that measure voltage, and what they give at full voltage. */
+  /** Pins that measure voltage, and what they give at full voltage. A Raspberry Pi has none. */
   analog: string[];
   reading: number;
   /** Pins that only work with analogRead(). */
@@ -66,7 +66,7 @@ export interface Board {
   amps: { good: number; most: number };
   /** Pairs of pins that can be SDA and SCL. The first is the usual one. */
   i2c: [sda: string, scl: string][];
-  /** The pin behind the board's own LED. */
+  /** The pin behind the board's own LED, or "" when code can't reach one. */
   led: string;
   /** Pins that carry Serial, if it uses any. */
   serial?: { rx: string; tx: string };

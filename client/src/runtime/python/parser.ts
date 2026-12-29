@@ -125,10 +125,25 @@ class Parser {
         if (!excepts.length && !last.length) this.fail("A try block needs an except block after it, at the same indentation", line);
         return [{ k: "try", line, body, excepts, other, last }];
       }
-      case "with": return this.fail("ProtoLab doesn't have \"with\". On a board it is mostly for files, and there are none here.");
+      case "with": {
+        this.i++;
+        const items: { of: Expr; as?: Expr }[] = [];
+        do { const of = this.expr(); items.push({ of, ...(this.take("as") && { as: this.expr() }) }); } while (this.take(","));
+        return this.within(items, this.block("with"), line);
+      }
       case "async": case "await": return this.fail("ProtoLab doesn't have async. To do several things at once, compare time.ticks_ms() with when each one last happened.");
       default: return this.simple();
     }
+  }
+  private withs = 0;
+  /** `with x as y:` is a try block that opens x first and always closes it. */
+  private within([first, ...more]: { of: Expr; as?: Expr }[], body: Stmt[], line: number): Stmt[] {
+    const id = `%with${this.withs++}`, held: Expr = { k: "name", id, line }, none: Expr = { k: "const", v: null, line };
+    const ask = (name: string, args: Expr[]): Expr => ({ k: "call", line, fn: { k: "attr", of: held, name, line }, args: args.map((value) => ({ value })) }), open = ask("__enter__", []);
+    return [
+      { k: "assign", line, targets: [held], value: first.of }, first.as ? { k: "assign", line, targets: [first.as], value: open } : { k: "expr", line, e: open },
+      { k: "try", line, body: more.length ? this.within(more, body, line) : body, excepts: [], other: [], last: [{ k: "expr", line, e: ask("__exit__", [none, none, none]) }] },
+    ];
   }
   private branch(word: string): Stmt {
     const { line } = this.at; this.i++;

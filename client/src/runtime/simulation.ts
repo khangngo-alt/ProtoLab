@@ -18,7 +18,9 @@ import { CodeError } from "./errors";
 import type { Esp32, Hardware } from "./natives";
 import { Recorder, restsAt, type Level } from "./signals";
 import { compilePython } from "./python/compile";
+import { digits } from "./python/objects";
 import { exportsOf, onBoard, type BoardHardware } from "./python/modules";
+import type { SpiPins } from "./python/pi";
 import { VM, type Runner } from "./vm";
 
 export interface LedState { current: number; brightness: number; burned: boolean }
@@ -79,10 +81,14 @@ const PING_US = 460, NO_ECHO_US = 38_000;
 const DHT_EVERY_US = 2_000_000;
 /** What a Pico's PWM runs at when the code never says, and how long one letter takes to print over USB. */
 const PWM_START_HZ = 1907, USB_US = 20;
+/** What gpiozero gives a Raspberry Pi's pins. */
+const PI_START_HZ = 100;
 /** The same for an ESP32. A new PWM pin starts half on, and printing goes at 115200. */
 const ESP_START_HZ = 5000, ESP_PRINT_US = 87;
 /** The most volts an ESP32 pin can measure at each setting, from ATTN_0DB to ATTN_11DB. The last really reads a little past 3.3. */
 const ATTEN_V = [1, 1.34, 2, 3.3];
+/** How long gpiozero takes over one MCP3008 reading. */
+const MCP_US = 150;
 /** An ESP32's PWM clock. The frequency times the number of steps can't pass it. */
 const LEDC_CLOCK = 80e6;
 /** What touchRead() gives for an empty pin, a pin with a pad, and a pad with a finger on it. */
@@ -206,6 +212,7 @@ export class Simulation {
 
   private load(code: string): (at: number) => Runner {
     if (this.spec!.language === "cpp") { const program = compile(code, targetOf(this.spec!.chip)); return (at) => new VM(program, this.hardware(), at); }
+    digits.single = this.spec!.chip !== "bcm2711";
     const program = compilePython(code, { exports: (m) => exportsOf(m, this.spec!.chip) });
     return (at) => onBoard(program, this.forPython(), at);
   }
@@ -277,7 +284,7 @@ export class Simulation {
   private trackCaps() { this.caps = Object.fromEntries(this.doc.parts.filter((p) => p.type === "capacitor").map((p) => [p.id, this.caps[p.id] ?? 0])); this.stepS = MIN_STEP_S; }
   /** Gives new moving parts and sensors a starting state, and forgets the ones that are gone. */
   private trackParts() {
-    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true }, ...(this.spec && this.spec.vcc < 5 && { dht: { high: true } }) };
+    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true }, ...(this.spec && this.spec.vcc < 5 && { dht: { high: true }, mcp3008: { high: true } }) };
     this.state = Object.fromEntries(this.doc.parts.filter((p) => fresh[p.type]).map((p) => [p.id, this.state[p.id] ?? fresh[p.type]]));
     this.stateKey = JSON.stringify(this.state);
     for (const m of [this.pings, this.pirs, this.spin]) for (const id of m.keys()) if (!this.state[id]) m.delete(id);
@@ -641,7 +648,7 @@ export class Simulation {
     const analog = this.spec!.analog.includes(name);
     this.report({
       rule: "floating-input", severity: "warning", parts: [this.board!], wires: [], title: `${analog ? name : pinLabel(name)} is floating`.replace(/^p/, "P"),
-      message: `Your code reads this pin while nothing holds it HIGH or LOW, so it picks up electrical noise and returns random values. ${analog ? "Connect it to a sensor or a voltage divider." : this.python ? `Use Pin(${this.spec!.numberOf(name)}, Pin.IN, Pin.PULL_UP) and wire the button to GND, or Pin.PULL_DOWN with the button to 3.3V.` : `Use pinMode(${name.slice(1)}, INPUT_PULLUP) and wire the button to GND, or add a 10 kΩ resistor from the pin to GND.`}`,
+      message: `Your code reads this pin while nothing holds it HIGH or LOW, so it picks up electrical noise and returns random values. ${analog ? "Connect it to a sensor or a voltage divider." : this.spec!.chip === "bcm2711" ? `Let the Pi hold it: Button(${this.spec!.numberOf(name)}) does that by itself with the button wired to GND, and in RPi.GPIO it is pull_up_down=GPIO.PUD_UP.` : this.python ? `Use Pin(${this.spec!.numberOf(name)}, Pin.IN, Pin.PULL_UP) and wire the button to GND, or Pin.PULL_DOWN with the button to 3.3V.` : `Use pinMode(${name.slice(1)}, INPUT_PULLUP) and wire the button to GND, or add a 10 kΩ resistor from the pin to GND.`}`,
     });
   }
 
@@ -771,7 +778,8 @@ export class Simulation {
   /** What Python on this board can reach. */
   private forPython(): BoardHardware {
     const hw = this.hardware(), name = (p: number) => this.pinName(p), lastDht = new Map<number, { at: number; bytes: number[] | null; early: number }>();
-    const slice = (p: number) => (this.slices[this.esp ? p : (p >> 1) & 7] ??= { hz: this.esp ? ESP_START_HZ : PWM_START_HZ, duty: this.esp ? [0.5, 0.5] : [0, 0], on: new Set(), set: new Set() });
+    // Only a Pico's pins have to share.
+    const own = this.spec!.chip !== "rp2040", slice = (p: number) => (this.slices[own ? p : (p >> 1) & 7] ??= { hz: this.esp ? ESP_START_HZ : own ? PI_START_HZ : PWM_START_HZ, duty: this.esp ? [0.5, 0.5] : [0, 0], on: new Set(), set: new Set() });
     const drive = (p: number) => { const s = slice(p), duty = s.duty[p & 1]; this.recorder?.free(name(p)); this.set(name(p), duty <= 0 || duty >= 1 ? { mode: 1, level: duty >= 1 ? 1 : 0 } : { mode: 1, level: 1, duty, hz: s.hz }); };
     return {
       ...hw, board: this.spec!,
@@ -798,7 +806,7 @@ export class Simulation {
         for (const o of s.on) drive(o);
         return { hz: s.hz, duty: s.duty[p & 1] };
       },
-      pwmOff: (p) => { const s = slice(p); if (s.on.delete(p)) { s.set.delete(p); s.duty[p & 1] = 0; if (this.esp) delete this.slices[p]; this.set(name(p), { mode: 1, level: 0 }); } },
+      pwmOff: (p) => { const s = slice(p); if (s.on.delete(p)) { s.set.delete(p); s.duty[p & 1] = 0; if (own) delete this.slices[p]; this.set(name(p), { mode: 1, level: 0 }); } },
       pulse: (p, level, timeout) => {
         const n = name(p), vm = this.vm!;
         this.reg(n);
@@ -823,8 +831,22 @@ export class Simulation {
         lastDht.set(p, { at: this.clock, bytes, early: bytes ? 0 : was?.early ?? 0 });
         return bytes;
       },
+      mcp: (pins, channel) => this.askMcp(pins, channel),
       report: (f) => this.report({ parts: [this.board!], wires: [], ...f }),
     };
+  }
+  /** One reading from an MCP3008. Like the real one, a chip that can't hear or answer comes out as 0. */
+  private askMcp(pins: SpiPins, channel: number): number {
+    const vm = this.vm!, s = this.now(), at = (p: number) => this.net.netOf(this.board!, this.pinName(p)), leg = { CLK: pins.clock, DIN: pins.mosi, DOUT: pins.miso, CS: pins.select };
+    vm.wakeAt = Math.max(vm.wakeAt, vm.time) + MCP_US;
+    const chips = this.doc.parts.filter((p) => p.type === "mcp3008"), chip = chips.find((p) => this.powered(p.id, s) && Object.entries(leg).every(([l, n]) => this.net.netOf(p.id, l) === at(n) && !this.dead.has(this.pinName(n))));
+    if (!chip) {
+      this.report({ rule: "mcp-silent", severity: "warning", parts: chips.map((p) => p.id), wires: [], title: chips.length ? "The analog chip isn't answering" : "There is no analog chip on the bench", message: `Your code reads an MCP3008, and gets 0 every time because nothing answers. ${chips.length ? `Check VDD on 3.3V and DGND on GND, then the four data wires: CLK to GPIO${pins.clock}, DOUT to GPIO${pins.miso}, DIN to GPIO${pins.mosi} and CS to GPIO${pins.select}.` : "Add an Analog chip (MCP3008) from the parts list."}` });
+      return 0;
+    }
+    const v = (l: string) => s.voltage(chip.id, l) - s.voltage(chip.id, "AGND"), ref = v("VREF"), input = `CH${channel}`;
+    if (s.isFloating(chip.id, input)) { this.report({ rule: "floating-input", severity: "warning", parts: [chip.id], wires: [], title: `${input} isn't connected to anything`, message: `Your code reads channel ${channel} of the analog chip, but nothing is wired to ${input}, so the numbers mean nothing. Wire a knob's middle leg there, or change the number in MCP3008(${channel}).` }); return 200 + Math.floor(this.noise() * 400); }
+    return ref < 0.25 ? 0 : Math.min(1023, Math.max(0, Math.floor((v(input) / ref) * 1024)));
   }
   private hardware(): Hardware {
     return {

@@ -15,7 +15,8 @@ export interface Finding {
     | "analog-only" | "input-only" | "no-pull" | "adc-range" | "adc-wifi" | "ledc-limit" | "ledc-not-attached" | "touch-loaded" | "touch-pin" | "boot-pin" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady"
     | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming"
     | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-pins" | "i2c-open" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println"
-    | "not-output" | "pwm-shared" | "library-file" | "lcd-size" | "pin-overvolt" | "pin-damaged" | "signal-weak";
+    | "not-output" | "pwm-shared" | "library-file" | "lcd-size" | "pin-overvolt" | "pin-damaged" | "signal-weak"
+    | "callback-none" | "no-echo" | "program-ended" | "mcp-silent" | "mcp-power" | "mcp-wires" | "no-analog" | "pin-numbering";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;
@@ -114,7 +115,7 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
         if (/^GND|^IOREF$/.test(name) || (v <= max && v >= -0.5 && !forced)) continue;
         found.push(v < -0.5
           ? { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `The power going into ${label} is backwards`, message: `The + and - of ${source} are swapped, so ${label} gets a negative voltage. That can destroy the board. Swap the two wires.`, measured: `${v.toFixed(1)} V on ${label}.` }
-          : { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `${src.el.volts} V is too much for ${label}`, message: `${upper(label)} connects straight to the chip, which only survives about ${name === "3V3" ? "3.3" : isRail(spec, name) ? "5" : spec.vcc} V. ${upper(source)} supplies ${src.el.volts} V. ${name !== "5V" ? "Use a voltage divider, or a lower supply." : "Bigger supplies go into VIN, where the board steps the voltage down safely."}` });
+          : { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `${src.el.volts} V is too much for ${label}`, message: `${upper(label)} connects straight to the chip, which only survives about ${name === "3V3" ? "3.3" : isRail(spec, name) ? "5" : spec.vcc} V. ${upper(source)} supplies ${src.el.volts} V. ${name !== "5V" || spec.rails.outside !== "VIN" ? "Use a voltage divider, or a lower supply." : "Bigger supplies go into VIN, where the board steps the voltage down safely."}` });
         break;
       }
     }
@@ -174,7 +175,7 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
       rule: "pin-overcurrent", severity: danger ? "danger" : "warning", parts: [e.part], wires: [],
       title: `Too much current through ${pin}`,
       message: `A pin is a signal, not a power supply. ${danger ? "This is past the chip's absolute limit and can permanently damage the pin." : "It works, but it is more than the chip is meant to give all day."} Add resistance to the path, or switch the load with a transistor.`,
-      measured: `${mA(amps)} through ${pin}; ${mA(spec.amps.good)} recommended, ${mA(spec.amps.most)} absolute maximum${spec.chip === "rp2040" ? " for all pins together" : ""}.`,
+      measured: `${mA(amps)} through ${pin}; ${mA(spec.amps.good)} recommended, ${mA(spec.amps.most)} absolute maximum${spec.chip === "rp2040" || spec.chip === "bcm2711" ? " for all pins together" : ""}.`,
     });
   });
   return found;
