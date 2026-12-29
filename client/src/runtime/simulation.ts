@@ -703,6 +703,10 @@ export class Simulation {
       rule: "adc-range", severity: "warning", parts: [this.board!], wires: [], title: `${name} is reading its maximum`,
       message: `This pin has ${v.toFixed(1)} V on it, but it is set to measure only up to about ${range} V, so everything above that gives the same number. ${this.python ? `Widen the range where you create it: ADC(Pin(${p}), atten=ADC.ATTN_11DB).` : "Use analogSetAttenuation(ADC_11db); to widen the range."}`,
     });
+    if (this.esp && (p < 32 || p > 39)) this.report({
+      rule: "adc-wifi", severity: "info", parts: [this.board!], wires: [], title: `Tip: ${name} can't measure while Wi-Fi is on`,
+      message: "It works fine here. If you ever add Wi-Fi to this project, move the wire to GPIO32 to 36 or 39 first. The radio uses the measuring circuit behind all the others.",
+    });
     return Math.max(0, Math.min(v, range));
   }
   private readonly espOnly: Esp32 = {

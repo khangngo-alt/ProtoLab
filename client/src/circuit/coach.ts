@@ -1,3 +1,4 @@
+import type { Board } from "../parts/types";
 import type { CodeFile, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { LED_MAX_A } from "../parts/led";
 import { boardPart, boardSpec, defOf, findDef, isSmall } from "../parts/registry";
@@ -14,7 +15,7 @@ import { checkCircuit, sourceName, tryPins, type Finding, type Trial } from "./r
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
-export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels";
+export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels" | "touch" | "esp";
 export interface Advice {
   /** Changes when the advice does. */
   id: string;
@@ -285,18 +286,18 @@ const moveLabel = (ch: Change) => (ch.type === "add" ? "Add it for me" : ch.type
 const labelled = (found: { c: Candidate }[]): Move[] => found.map(({ c }, i) => ({ doc: c.doc, label: found.length === 1 ? moveLabel(c.change) : c.change.type === "wire" ? `Move the ${i && wireName(c.change.wire) === "wire" ? "other wire" : wireName(c.change.wire)} to ${place(c.change.to)}` : moveLabel(c.change) }));
 
 /** Rewrites a pin number where the sketch sets it. Null unless a recompile confirms the switch. */
-function changeCodePin({ language, content: code }: CodeFile, from: number, to: number): string | null {
-  const done = (content: string) => { const p = codePins({ language, content }); return !!p && ![...p.outputs, ...p.inputs].includes(from) && [...p.outputs, ...p.inputs].includes(to); };
+function changeCodePin({ language, content: code }: CodeFile, { chip }: Board, from: number, to: number): string | null {
+  const done = (content: string) => { const p = codePins({ language, content }, chip); return !!p && ![...p.outputs, ...p.inputs].includes(from) && [...p.outputs, ...p.inputs].includes(to); };
   if (language === "python") {
-    if (from === 25) { const next = code.replace(/(\bPin\s*\(\s*)(["'])LED\2/g, `$1${to}`); if (next !== code && done(next)) return next; }
+    if (from === 25 && chip === "rp2040") { const next = code.replace(/(\bPin\s*\(\s*)(["'])LED\2/g, `$1${to}`); if (next !== code && done(next)) return next; }
     for (const m of code.matchAll(new RegExp(`(\\bPin\\s*\\(\\s*|\\b\\w+\\s*=\\s*)${from}\\b(?!\\s*[-+*/.])`, "g"))) {
       const next = code.slice(0, m.index) + m[1] + to + code.slice(m.index + m[0].length);
       if (done(next)) return next;
     }
     return null;
   }
-  const text = String(to > 13 ? `A${to - 14}` : to);
-  const calls = code.replace(new RegExp(`\\b((?:pinMode|digitalWrite|analogWrite|digitalRead)\\s*\\(\\s*)${from}\\b`, "g"), `$1${text}`);
+  const text = String(chip === "avr" && to > 13 ? `A${to - 14}` : to);
+  const calls = code.replace(new RegExp(`\\b((?:pinMode|digitalWrite|analogWrite|digitalRead|touchRead|ledcAttach|ledcWrite)\\s*\\(\\s*)${from}\\b`, "g"), `$1${text}`);
   if (done(calls)) return calls;
   for (const m of calls.matchAll(new RegExp(`(\\b\\w+\\s*=\\s*|#define\\s+\\w+\\s+)${from}\\b(?!\\s*[-+*/.])`, "g"))) {
     const next = calls.slice(0, m.index) + m[1] + text + calls.slice(m.index + m[0].length);
@@ -364,6 +365,23 @@ function tame(s: State, f: Finding): Move[] {
   return [];
 }
 
+/** Moves everything on one of an ESP32's pins to a pin that can do the job, in the wiring and the code. */
+function repin(s: State, f: Finding, touch = false): Move[] {
+  const board = boardPart(s.doc)!.id, spec = specOf(s.doc), [from] = f.pins ?? [], before = new Set(s.findings.map(findingKey)), uses = pinsOf(s.doc);
+  if (!from || !spec.touch) return [];
+  for (const n of touch ? [4, 13, 14, 27, 32, 33] : [23, 19, 18, 4, 16, 17, 14, 27, 26, 25, 33, 32]) {
+    const to = spec.nameOf(n), taken = s.net.pinsOnNet(s.net.netOf(board, to)).some((p) => p.ref.part !== board && !findDef(typeOf(s.doc, p.ref.part))?.isBreadboard) || s.doc.wires.some((w) => [w.from, w.to].some((r) => s.net.touches(r, board, to)));
+    if (taken || [...(uses?.outputs ?? []), ...(uses?.inputs ?? [])].includes(n)) continue;
+    const end = (r: PinRef) => (s.net.touches(r, board, from) ? { part: board, pin: to } : r), old = spec.numberOf(from);
+    let doc: ProjectDoc = { ...s.doc, wires: s.doc.wires.map((w) => { const a = end(w.from), b = end(w.to); return a === w.from && b === w.to ? w : { ...w, from: a, to: b, bends: [] }; }) };
+    const named = uses && [...uses.outputs, ...uses.inputs].includes(old);
+    if (named) { const content = changeCodePin(s.doc.files[0], spec, old, n); if (!content) return []; doc = { ...doc, files: [{ ...s.doc.files[0], content }, ...s.doc.files.slice(1)] }; }
+    const after = evaluate(doc);
+    if (after.findings.every((x) => findingKey(x) !== findingKey(f) && before.has(findingKey(x))) && [...s.ok].every((g) => after.ok.has(g))) return [{ label: `Move it to ${to}${named ? ", here and in the code" : ""}`, doc }];
+  }
+  return [];
+}
+
 function forFinding(s: State, f: Finding): Advice {
   const spec = specOf(s.doc);
   const base: Advice = { id: "", goal: findingKey(f), kind: isDanger(f) ? "danger" : UNFINISHED.has(f.rule) ? "next" : "mistake", rule: f.rule, title: f.title, message: f.message, measured: f.measured, volts: f.volts, topic: "ohms", parts: f.parts, wires: f.wires, moves: [] };
@@ -390,6 +408,12 @@ function forFinding(s: State, f: Finding): Advice {
     case "signal-weak": {
       const near = s.doc.parts.filter((p) => p.type === "resistor" && f.wires.length), pairs = near.flatMap((a) => near.filter((b) => b !== a && Number(a.props.ohms) > Number(b.props.ohms)).map((b) => setProp(setProp(s.doc, a.id, "ohms", Number(b.props.ohms)), b.id, "ohms", Number(a.props.ohms))));
       return { ...base, topic: "levels", praise: "A voltage divider is the right idea.", moves: pairs.map((d) => cure("Swap the two resistors", d)).find((m) => m.length) ?? [] };
+    }
+    case "input-only": case "boot-pin": return { ...base, topic: "esp", moves: repin(s, f) };
+    case "touch-pin": return { ...base, topic: "touch", moves: repin(s, f, true) };
+    case "no-pull": {
+      const board = boardPart(s.doc)!.id, rail = f.message.includes("to GND, or") ? "GND1" : spec.rails.signal;
+      return { ...base, topic: "esp", moves: cure("Add a 10 kΩ resistor", bridgeResistor(s.doc, { part: board, pin: f.pins![0] }, { part: board, pin: rail }, 10_000)) };
     }
     case "pin-overvolt": return { ...base, topic: "levels", moves: tame(s, f) };
     case "common-open": return { ...base, topic: "common" };
@@ -506,7 +530,7 @@ function forGoal(s: State, id: string): Advice | null {
     const end = w && s.net.touches(w.from, board.id, wiredPin) ? "from" : "to";
     const rewired = w ? editWire(s.doc, w.id, { [end]: { part: board.id, pin: nameOf(want) } }) : s.doc;
     if (w && !specOf(s.doc).inner.includes(nameOf(want)) && evaluate(rewired).ok.has(`code:${id}`)) moves.push({ label: `Move the wire to ${pinLabel(nameOf(want))}`, doc: rewired });
-    const code = changeCodePin(s.doc.files[0], want, numberOf(wiredPin));
+    const code = changeCodePin(s.doc.files[0], specOf(s.doc), want, numberOf(wiredPin));
     if (code) { const doc = { ...s.doc, files: [{ ...s.doc.files[0], content: code }, ...s.doc.files.slice(1)] }; if (evaluate(doc).ok.has(`code:${id}`)) moves.push({ label: `Change the code to ${pinLabel(wiredPin)}`, doc }); }
     return { ...base, goal: `code:${id}`, kind: "mistake", rule: "code-pin", topic: "code", parts: [id], wires: w ? [w.id] : [], moves, title: `Your code uses ${want === numberOf(specOf(s.doc).led) && specOf(s.doc).inner.includes(nameOf(want)) ? "the board's own LED" : pinLabel(nameOf(want))}, but this ${w ? "wire" : partName(s.doc, id)} is in ${pinLabel(wiredPin)}`, praise: "The wiring itself is good.", message: `The circuit works, but the code ${led ? "switches" : "reads"} a different pin, so nothing would happen. The number in the code and the pin on the board have to match. Change whichever is easier.` };
   }

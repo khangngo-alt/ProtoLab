@@ -14,6 +14,7 @@ import { Controls, hasControls, HEADROOM } from "./art/controls";
 import { Climate, Driver, Eye, Motor, Restarting, Servo, Sonar } from "./art/motion";
 import { Knob, LightSensor, Slide } from "./art/inputs";
 import { Nano } from "./art/nano";
+import { Esp32, TouchPad } from "./art/esp32";
 import { Pico, Scorched } from "./art/pico";
 import { Buzzer, Capacitor, RgbLed, SevenSegment } from "./art/outputs";
 import { Lcd1602, LcdI2c, Oled, Tilt } from "./art/screens";
@@ -153,6 +154,8 @@ export function PartArt({ part, snap, running, pressed, lite, act }: { lite?: bo
     case "arduino-uno": return <><Uno on={on} l={l} />{running && snap?.starting && <Restarting w={270} />}</>;
     case "arduino-nano": return <><Nano on={on} l={l} />{running && snap?.starting && <g transform="translate(0 -110)"><Restarting w={146} /></g>}</>;
     case "raspberry-pi-pico": return <><Pico l={l} />{running && snap && snap.dead.length > 0 && <Scorched pins={defOf(part.type).pins.filter((p) => snap.dead.includes(p.name))} />}{running && snap?.starting && <g transform="translate(0 -110)"><Restarting w={190} /></g>}</>;
+    case "esp32-devkit": return <><Esp32 on={on} l={l} />{running && snap && snap.dead.length > 0 && <Scorched pins={defOf(part.type).pins.filter((p) => snap.dead.includes(p.name))} />}{running && snap?.starting && <g transform="translate(0 -110)"><Restarting w={152} /></g>}</>;
+    case "touch-pad": return <TouchPad pressed={!!pressed} />;
     case "servo": return <Servo live={live} />;
     case "dc-motor": return <Motor live={live} />;
     case "l298n": return <Driver part={part} live={live} />;

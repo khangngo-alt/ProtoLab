@@ -37,7 +37,7 @@ function describe(name: string, x: number, y: number): PinDef {
     TOUCH.includes(n) ? `Can feel a touch (T${TOUCH.indexOf(n)}).` : "", NOTES[n] ?? "",
   ].filter(Boolean).join(" ");
   return {
-    name, x, y, label: PRINTED[name] ? `${name} (${PRINTED[name]})` : name, rating: READ_ONLY.includes(n) ? "3.3V only, input only" : "3.3V only, 20 mA",
+    name, x, y, label: `${name} (${PRINTED[name] ?? `D${n}`})`, rating: READ_ONLY.includes(n) ? "3.3V only, input only" : "3.3V only, 20 mA",
     about: `${READ_ONLY.includes(n) ? "Can only read. It can't switch anything, and it has no pull-up inside." : "Digital input or output that can also fade."} ${extra}`.trim(),
   };
 }

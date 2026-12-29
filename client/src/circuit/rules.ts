@@ -4,6 +4,7 @@ import type { PinStates } from "../parts/types";
 import { boardSpec, defOf, isSmall } from "../parts/registry";
 import { isRail, pinLabel, specOf } from "./board";
 import { pinsOf } from "./codePins";
+import { checkPins } from "./espChecks";
 import { checkParts, isJoined, travel } from "./partChecks";
 import { checkVolts } from "./voltChecks";
 import { buildNetlist, type Netlist } from "./netlist";
@@ -11,7 +12,7 @@ import { solveDoc, type CircuitState, type Solution } from "./solveDoc";
 
 export interface Finding {
   rule: "short-circuit" | "led-no-resistor" | "led-overcurrent" | "led-reversed" | "pin-overcurrent" | "floating-input" | "overvoltage" | "no-common-ground" | "serial-not-started"
-    | "analog-only" | "input-only" | "no-pull" | "adc-range" | "ledc-limit" | "ledc-not-attached" | "touch-loaded" | "touch-pin" | "boot-pin" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady"
+    | "analog-only" | "input-only" | "no-pull" | "adc-range" | "adc-wifi" | "ledc-limit" | "ledc-not-attached" | "touch-loaded" | "touch-pin" | "boot-pin" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady"
     | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming"
     | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-pins" | "i2c-open" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println"
     | "not-output" | "pwm-shared" | "library-file" | "lcd-size" | "pin-overvolt" | "pin-damaged" | "signal-weak";
@@ -87,7 +88,7 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
     found.push({
       rule: "supply-overload", severity: "danger", parts: ids, wires: [], volts: strained.el.volts,
       title: many ? "These motors need more than the board can give" : `This ${what} needs more than the board can give`,
-      message: `The 5V pin shares what comes in over USB, about 500 mA for everything. A motor pulls the most just as it starts. That drags the 5V down, the board loses power for a moment and starts your sketch over. Give ${many ? "them" : "it"} a separate supply and join its GND to the board's GND.`,
+      message: `The ${pinLabel(spec.rails.five)} pin shares what comes in over USB, about 500 mA for everything. A motor pulls the most just as it starts. That drags the 5V down, the board loses power for a moment and starts your sketch over. Give ${many ? "them" : "it"} a separate supply and join its GND to the board's GND.`,
       measured: `About ${mA(strained.amps)} asked for; about 500 mA available.`,
     });
   }
@@ -109,7 +110,7 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
       for (const p of pins) {
         const v = s.voltage(board.id, p.ref.pin), name = p.ref.pin, label = isRail(spec, name) ? `the ${pinLabel(name)} pin` : pinLabel(name);
         const max = spec.most[name] ?? spec.vcc + 0.5;
-        const forced = (name === spec.rails.five || name === "3V3") && supplies.some((x) => x.part === board.id && x.el.pin === name && x.amps < -0.02);
+        const forced = ((name === spec.rails.five && name !== spec.rails.outside) || name === "3V3") && supplies.some((x) => x.part === board.id && x.el.pin === name && x.amps < -0.02);
         if (/^GND|^IOREF$/.test(name) || (v <= max && v >= -0.5 && !forced)) continue;
         found.push(v < -0.5
           ? { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `The power going into ${label} is backwards`, message: `The + and - of ${source} are swapped, so ${label} gets a negative voltage. That can destroy the board. Swap the two wires.`, measured: `${v.toFixed(1)} V on ${label}.` }
@@ -173,7 +174,7 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
       rule: "pin-overcurrent", severity: danger ? "danger" : "warning", parts: [e.part], wires: [],
       title: `Too much current through ${pin}`,
       message: `A pin is a signal, not a power supply. ${danger ? "This is past the chip's absolute limit and can permanently damage the pin." : "It works, but it is more than the chip is meant to give all day."} Add resistance to the path, or switch the load with a transistor.`,
-      measured: `${mA(amps)} through ${pin}; ${mA(spec.amps.good)} recommended, ${mA(spec.amps.most)} absolute maximum${spec.vcc < 5 ? " for all pins together" : ""}.`,
+      measured: `${mA(amps)} through ${pin}; ${mA(spec.amps.good)} recommended, ${mA(spec.amps.most)} absolute maximum${spec.chip === "rp2040" ? " for all pins together" : ""}.`,
     });
   });
   return found;
@@ -263,6 +264,7 @@ export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net
     });
   }
   for (const f of checkParts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
+  for (const f of checkPins(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   if (![...all.values()].some((f) => f.rule === "overvoltage" || f.rule.endsWith("-short") || f.rule === "short-circuit")) for (const f of checkVolts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   return [...all.values()];
 }
