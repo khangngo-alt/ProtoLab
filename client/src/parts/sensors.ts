@@ -1,7 +1,7 @@
 import type { Element, PartDefinition } from "./types";
 
 /** A sensor's output pin: driven when `volts` is known, otherwise not connected to anything inside. */
-const output = (pin: string, volts: number | undefined): Element => volts === undefined ? { kind: "R", a: pin, b: "GND", ohms: 1e8, leak: true } : { kind: "V", p: pin, n: "GND", volts, rs: 1000, role: "signal", pin };
+const output = (pin: string, volts: number | undefined, ohms = 1000): Element => volts === undefined ? { kind: "R", a: pin, b: "GND", ohms: 1e8, leak: true } : { kind: "V", p: pin, n: "GND", volts, rs: ohms, role: "signal", pin };
 const uses = (amps: number): Element => ({ kind: "R", a: "VCC", b: "GND", ohms: 5 / amps });
 const VCC = (rating: string, about = "Power for the sensor. Wire it to 5V.") => ({ name: "VCC", x: 0, y: 0, rating, about });
 
@@ -22,7 +22,7 @@ export const ultrasonic: PartDefinition = {
   joined: [], pluggable: true, defaults: {},
   fields: [{ key: "cm", label: "Distance", kind: "range", live: true, min: RANGE.min, max: RANGE.none, step: 1, start: RANGE.start, unit: "cm" }],
   power: { plus: "VCC", minus: "GND", min: 4.5, max: 5.5, signals: ["TRIG", "ECHO"] },
-  elements: (_p, _pins, act) => [uses(0.015), { kind: "R", a: "TRIG", b: "GND", ohms: 1e7, leak: true }, output("ECHO", act.off ? undefined : act.echo ? 5 : 0)],
+  elements: (_p, _pins, act) => [uses(0.015), { kind: "R", a: "TRIG", b: "GND", ohms: 1e7, leak: true }, output("ECHO", act.off ? undefined : act.echo ? 5 : 0, 300)],
 };
 
 export const CLIMATE = { temp: 22, humid: 45 };
@@ -44,7 +44,8 @@ export const dht: PartDefinition = {
     { key: "humid", label: "Humidity", kind: "range", live: true, min: 0, max: 100, step: 1, start: CLIMATE.humid, unit: "%" },
   ],
   power: { plus: "VCC", minus: "GND", min: 3, max: 5.5, signals: ["DATA"] },
-  elements: () => [uses(0.001), { kind: "R", a: "DATA", b: "GND", ohms: 1e8, leak: true }],
+  // On a 3.3V board it matters that the sensor rests its wire at its own supply. `high` turns that on.
+  elements: (_p, _pins, act) => [uses(0.001), act.high ? { kind: "R", a: "DATA", b: "VCC", ohms: 5000 } : { kind: "R", a: "DATA", b: "GND", ohms: 1e8, leak: true }],
 };
 
 /** A real one can need a minute to settle. Nobody wants to wait that long here. */

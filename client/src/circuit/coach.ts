@@ -14,7 +14,7 @@ import { checkCircuit, sourceName, tryPins, type Finding, type Trial } from "./r
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
-export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast";
+export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels";
 export interface Advice {
   /** Changes when the advice does. */
   id: string;
@@ -43,7 +43,7 @@ interface Candidate { doc: ProjectDoc; cost: number; change: Change }
 
 const REACH = 4;
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
-const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println"]);
+const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println", "signal-weak"]);
 /** Unfinished rather than wrong. */
 const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered", "i2c-open"]);
 const isDanger = (f: Finding) => !MILD.has(f.rule) && !UNFINISHED.has(f.rule);
@@ -318,6 +318,33 @@ function turnAround(s: State, id: string): ProjectDoc {
 
 // ---- the advice itself ----
 
+/** Ways to keep 5V away from a 3.3V pin. Each is offered only if it settles the danger and starts no new trouble. */
+function tame(s: State, f: Finding): Move[] {
+  const board = boardPart(s.doc)!.id, { rails } = specOf(s.doc), id = f.parts[0], type = id ? typeOf(s.doc, id) : "", before = new Set(s.findings.map(findingKey));
+  const works = (doc: ProjectDoc | null): doc is ProjectDoc => { if (!doc) return false; const a = evaluate(doc); return a.findings.every((x) => findingKey(x) !== findingKey(f) && before.has(findingKey(x))) && [...s.ok].every((g) => a.ok.has(g)); };
+  const at = (ref: PinRef) => s.net.pin(ref.part, ref.pin)?.net, five = s.net.netOf(board, rails.five), pins = s.doc.wires.filter((w) => f.wires.includes(w.id)).map((w) => (w.from.part === board ? w.from : w.to));
+  const names = [...new Set(pins.map((p) => p.pin))];
+  if (type === "lcd-i2c") {
+    let doc: ProjectDoc | null = s.doc;
+    for (const pin of names) doc = doc && bridgeResistor(doc, { part: board, pin }, { part: board, pin: "GND1" }, 10_000);
+    return works(doc) ? [{ label: `Add ${names.length > 1 ? "the two resistors" : "a 10 kΩ resistor"}`, doc }] : [];
+  }
+  if (["hc-sr04", "pir"].includes(type)) {
+    if (names.length !== 1) return [];
+    const ends = (d: ProjectDoc) => bridgeResistor(d, { part: board, pin: names[0] }, { part: board, pin: "GND1" }, 2000);
+    const split = insertResistor(s.doc, id, 1000, [type === "pir" ? "OUT" : "ECHO"], (d) => works(ends(d)));
+    return split ? [{ label: "Add the two resistors", doc: ends(split)! }] : [];
+  }
+  // The supply wire moves to the lower voltage, at the board if nothing else needs 5V there, or else at the part's own wire.
+  const mine = new Set(id ? defOf(type).pins.map((p) => s.net.netOf(id, p.name)) : pins.map(at));
+  const ends = s.doc.wires.flatMap((w) => (["from", "to"] as const).filter((e) => at(w[e]) === five).map((e) => ({ w, e, near: mine.has(at(w[e === "from" ? "to" : "from"])!) })));
+  for (const { w, e } of ends.sort((a, b) => Number(b.w[b.e].part === board) - Number(a.w[a.e].part === board) || Number(b.near) - Number(a.near))) {
+    const doc = editWire(s.doc, w.id, { [e]: { part: board, pin: rails.signal } });
+    if (works(doc)) return [{ label: `Move it to ${pinLabel(rails.signal)}`, doc }];
+  }
+  return [];
+}
+
 function forFinding(s: State, f: Finding): Advice {
   const spec = specOf(s.doc);
   const base: Advice = { id: "", goal: findingKey(f), kind: isDanger(f) ? "danger" : UNFINISHED.has(f.rule) ? "next" : "mistake", rule: f.rule, title: f.title, message: f.message, measured: f.measured, volts: f.volts, topic: "ohms", parts: f.parts, wires: f.wires, moves: [] };
@@ -341,6 +368,11 @@ function forFinding(s: State, f: Finding): Advice {
     case "cap-reversed": return { ...base, topic: "capacitor", moves: cure("Turn it for me", turnAround(s, part)) };
     case "cap-overvoltage": return { ...base, topic: "capacitor" };
     case "buzzer-reversed": return { ...base, topic: "buzzer", moves: cure("Turn it for me", turnAround(s, part)) };
+    case "signal-weak": {
+      const near = s.doc.parts.filter((p) => p.type === "resistor" && f.wires.length), pairs = near.flatMap((a) => near.filter((b) => b !== a && Number(a.props.ohms) > Number(b.props.ohms)).map((b) => setProp(setProp(s.doc, a.id, "ohms", Number(b.props.ohms)), b.id, "ohms", Number(a.props.ohms))));
+      return { ...base, topic: "levels", praise: "A voltage divider is the right idea.", moves: pairs.map((d) => cure("Swap the two resistors", d)).find((m) => m.length) ?? [] };
+    }
+    case "pin-overvolt": return { ...base, topic: "levels", moves: tame(s, f) };
     case "common-open": return { ...base, topic: "common" };
     case "common-wrong": {
       const other = s.doc.parts.find((p) => p.id === part)!.props.common === "anode" ? "cathode" : "anode";

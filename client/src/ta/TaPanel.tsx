@@ -47,6 +47,7 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   address: "Every part on the I2C wires hears every message. Each message starts with an address, like a house number on a letter, and only the part with that number answers. That is how two wires can serve many parts.",
   lcd: "The screen reads its data wires at the moment E pulses. RS tells it whether they hold a letter or a command, and RW must be LOW for writing. Each wire has its own job, so the order in the code has to match.",
   contrast: "Liquid crystal twists when it feels a voltage, and that blocks or passes the light behind it. V0 sets how strong that voltage is. Too weak and nothing shows, too strong and every cell shows.",
+  levels: "Boards don't all speak at the same voltage. An Uno's HIGH is 5 V and a Pico's is 3.3 V, and the thin layers inside a 3.3 V chip break down when they get more. Two resistors in a row share the voltage in proportion to their size. With 1 kΩ and then 2 kΩ to GND, the point between them sits at two thirds of 5 V, about 3.3 V.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 

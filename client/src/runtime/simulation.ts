@@ -3,6 +3,7 @@ import { pwmSlices } from "../circuit/meter";
 import { buildNetlist } from "../circuit/netlist";
 import { analogRange, pinLabel, specOf } from "../circuit/board";
 import { inspect, type Finding } from "../circuit/rules";
+import { tooHigh } from "../circuit/voltChecks";
 import { solveDoc, type Solution } from "../circuit/solveDoc";
 import { ACTIVE_HZ } from "../parts/buzzers";
 import { MOTOR_DRAG_V, MOTOR_FULL_V, MOTOR_START_V, SERVO_MAX_US, SERVO_MIN_US, SERVO_SPEED } from "../parts/motors";
@@ -262,7 +263,7 @@ export class Simulation {
   private trackCaps() { this.caps = Object.fromEntries(this.doc.parts.filter((p) => p.type === "capacitor").map((p) => [p.id, this.caps[p.id] ?? 0])); this.stepS = MIN_STEP_S; }
   /** Gives new moving parts and sensors a starting state, and forgets the ones that are gone. */
   private trackParts() {
-    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true } };
+    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true }, ...(this.spec && this.spec.vcc < 5 && { dht: { high: true } }) };
     this.state = Object.fromEntries(this.doc.parts.filter((p) => fresh[p.type]).map((p) => [p.id, this.state[p.id] ?? fresh[p.type]]));
     this.stateKey = JSON.stringify(this.state);
     for (const m of [this.pings, this.pirs, this.spin]) for (const id of m.keys()) if (!this.state[id]) m.delete(id);
@@ -427,6 +428,10 @@ export class Simulation {
   private check(s: Solution) {
     for (const f of inspect(this.doc, s)) { this.report(f); if (HALTS.has(f.rule)) this.halted = true; if (f.rule === "supply-overload") this.sagging = true; }
     let blew = false;
+    if (this.spec && this.spec.vcc < 5) for (const { pin, volts } of tooHigh(this.doc, s)) if (!this.dead.has(pin) && !this.halted) {
+      this.dead.add(pin); blew = true;
+      this.report({ rule: "pin-damaged", severity: "danger", parts: [this.board!], wires: [], title: `${pin} is damaged`, message: `It got ${volts.toFixed(1)} V, and this board's pins only take ${this.spec!.vcc} V. On a real board that pin may never work again, and sometimes the whole chip goes with it. Here it stays dead until you press Run again. Fix the wiring first.`, measured: `${volts.toFixed(1)} V on ${pin}; ${(this.spec!.vcc + 0.5).toFixed(1)} V is the most it can take.` });
+    }
     s.elements.forEach((e, k) => {
       if (e.el.kind !== "D" || e.el.silent || s.amps[k] <= LED_BURN_A || this.halted) return;
       this.burned.add(lightKey(e.part, e.el.name)); blew = true;
