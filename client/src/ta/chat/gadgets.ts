@@ -1,5 +1,6 @@
 import type { Rig } from "../../circuit/hardware";
 import type { Part } from "@protolab/shared";
+import type { Board } from "../../parts/types";
 import { DIGITS } from "../../parts/lights";
 import type { LedState } from "../../runtime/simulation";
 import { describeMotion, isMotion, motionParts, proveMotion, writeMotion } from "./motion";
@@ -10,7 +11,7 @@ import type { Bench, Choice, Understood } from "./understand";
 import type { Sketch } from "./write";
 import { writePython } from "./python";
 import { howToAdd } from "./wiring";
-import { andList, lampName, pinText, span, write } from "./write";
+import { andList, codePin, lampName, pinText, serialBegin, span, write } from "./write";
 
 /** How much red, green and blue make each colour. The eye sees green as brighter, so mixes hold it back. */
 export const MIXES: Record<string, [number, number, number]> = {
@@ -18,12 +19,12 @@ export const MIXES: Record<string, [number, number, number]> = {
   orange: [255, 60, 0], yellow: [255, 150, 0], cyan: [0, 255, 255], turquoise: [0, 255, 140], teal: [0, 160, 120], white: [255, 255, 255],
 };
 export const PLAIN = ["red", "yellow", "green", "blue"];
-export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor" };
-const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt" };
+export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor", pad: "touch pad" };
+const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt", "touch-pad": "pad" };
 
 /** The new kinds of part on the bench, with the ones a pin can reach first. */
 export function gadgetsOn(parts: Part[], rig: Rig): { id: string; kind: GadgetKind }[] {
-  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts].some((x) => x.id === id);
+  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts, ...rig.pads].some((x) => x.id === id);
   return parts.filter((p) => TYPES[p.type]).map((p) => ({ id: p.id, kind: TYPES[p.type] })).sort((a, b) => Number(wired(b.id)) - Number(wired(a.id)));
 }
 
@@ -195,36 +196,39 @@ export function describeGadget(g: Job, rig: Pick<Rig, "lamps" | "switches">): st
 // ---- writing ----
 
 const BEEP_MS = 150;
+/** What the simulator leaves out about measuring with an ESP32. */
+export const roughly = (board: Board) => (board.chip === "esp32" ? ["On a real ESP32 the numbers are a little off close to 0 V and 3.3 V, and a knob reaches the top before the end of its turn."] : []);
 export function writeGadget(g: Job, rig: Rig): Sketch {
   if (rig.board.language === "python") return writePython({ tasks: [], gadget: g }, rig);
   if (isMotion(g)) return writeMotion(g, rig);
   if (isShow(g)) return writeShow(g, rig);
+  const pin = (n: number) => codePin(n, rig.board), full = rig.board.reading;
   const top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
   const names = new Map<string, string>();
   const lampIds = "lamps" in g ? g.lamps : [];
   for (const id of lampIds) {
     const l = rig.lamps.find((x) => x.id === id)!;
     let n = `${l.color.toUpperCase()}_LED`; for (let i = 2; [...names.values()].includes(n); i++) n = `${l.color.toUpperCase()}_LED_${i}`;
-    names.set(id, n); top.push(`const int ${n} = ${pinText(l.pin)};`); setup.push(`pinMode(${n}, OUTPUT);`);
+    names.set(id, n); top.push(`const int ${n} = ${pin(l.pin)};`); setup.push(`pinMode(${n}, OUTPUT);`);
   }
   const lampSet = (on: boolean) => lampIds.map((id) => `digitalWrite(${names.get(id)}, ${on === !!rig.lamps.find((l) => l.id === id)!.on ? "HIGH" : "LOW"});`);
   const dial = "dial" in g ? rig.dials.find((d) => d.id === g.dial)! : null;
   const input = dial && (dial.kind === "knob" ? "KNOB" : "SENSOR");
-  if (dial) { top.unshift(`const int ${input} = ${pinText(dial.pin)};`); explain.push(`analogRead(${input}) measures the voltage on ${pinText(dial.pin)} as a number from 0 (0 V) to 1023 (5 V).`); }
+  if (dial) { top.unshift(`const int ${input} = ${pin(dial.pin)};`); explain.push(`analogRead(${input}) measures the voltage on ${pinText(dial.pin, rig.board)} as a number from 0 (0 V) to ${full} (${rig.board.vcc} V).`, ...roughly(rig.board)); }
   const held = "button" in g && g.button ? [...rig.buttons, ...rig.switches].find((b) => b.id === g.button)! : null;
   const isSwitch = rig.switches.some((s) => s.id === held?.id), hold = isSwitch ? "SWITCH" : "BUTTON";
-  if (held) { top.push(`const int ${hold} = ${pinText(held.pin)};`); setup.push(`pinMode(${hold}, ${held.mode === "input" ? "INPUT" : "INPUT_PULLUP"});`); explain.push(`${held.pressed ? "HIGH" : "LOW"} means the ${isSwitch ? "switch is slid to the right" : "button is pressed"}.`); }
+  if (held) { top.push(`const int ${hold} = ${pin(held.pin)};`); setup.push(`pinMode(${hold}, ${held.mode === "input" ? "INPUT" : "INPUT_PULLUP"});`); explain.push(`${held.pressed ? "HIGH" : "LOW"} means the ${isSwitch ? "switch is slid to the right" : "button is pressed"}.`); }
   const isHeld = held && `digitalRead(${hold}) == ${held.pressed ? "HIGH" : "LOW"}`;
   const either = (cond: string, yes: string[], no: string[]) => loop.push(`if (${cond}) {`, ...yes.map((l) => `  ${l}`), "} else {", ...no.map((l) => `  ${l}`), "}");
 
   switch (g.do) {
     case "dim": {
-      loop.push(`int reading = analogRead(${input});`, `int level = map(reading, ${dial!.rising ? "0, 1023, 0, 255" : "0, 1023, 255, 0"});`, ...lampIds.map((id) => `analogWrite(${names.get(id)}, ${rig.lamps.find((l) => l.id === id)!.on ? "level" : "255 - level"});`), "delay(10);");
+      loop.push(`int reading = analogRead(${input});`, `int level = map(reading, 0, ${full}, ${dial!.rising ? "0, 255" : "255, 0"});`, ...lampIds.map((id) => `analogWrite(${names.get(id)}, ${rig.lamps.find((l) => l.id === id)!.on ? "level" : "255 - level"});`), "delay(10);");
       explain.push("map() rescales that to 0-255, which is the range analogWrite uses for brightness.");
       break;
     }
     case "readout":
-      setup.push("Serial.begin(9600);"); loop.push(`Serial.println(analogRead(${input}));`, `delay(${g.every});`);
+      setup.push(serialBegin(rig.board)); loop.push(`Serial.println(analogRead(${input}));`, `delay(${g.every});`);
       explain.push("Serial.println sends each reading to the computer. The Serial monitor lists them and the Plotter draws them.");
       break;
     case "sense":
@@ -235,7 +239,7 @@ export function writeGadget(g: Job, rig: Rig): Sketch {
     case "follow": either(isHeld!, lampSet(true), lampSet(false)); loop.push("delay(10);"); break;
     case "beep": {
       const b = rig.buzzers.find((x) => x.id === g.buzzer)!, on = b.active ? `digitalWrite(BUZZER, ${b.on ? "HIGH" : "LOW"});` : "tone(BUZZER, 880);", off = b.active ? `digitalWrite(BUZZER, ${b.on ? "LOW" : "HIGH"});` : "noTone(BUZZER);";
-      top.unshift(`const int BUZZER = ${pinText(b.pin)};`); setup.unshift("pinMode(BUZZER, OUTPUT);", ...(b.active && !b.on ? [off] : []));
+      top.unshift(`const int BUZZER = ${pin(b.pin)};`); setup.unshift("pinMode(BUZZER, OUTPUT);", ...(b.active && !b.on ? [off] : []));
       explain.push(b.active ? "Your buzzer is the active kind, so it makes its own note whenever its pin gives it power." : "Your buzzer is the passive kind. tone(BUZZER, 880) switches the pin 880 times a second, and you hear that as a note.");
       if (held) { either(isHeld!, [on], [off]); loop.push("delay(10);"); }
       else if (g.every) loop.push(on, `delay(${BEEP_MS});`, off, `delay(${g.every - BEEP_MS});`);
@@ -250,7 +254,7 @@ export function writeGadget(g: Job, rig: Rig): Sketch {
       const r = rig.rgbs.find((x) => x.id === g.rgb)!, legs = ["red", "green", "blue"] as const;
       legs.forEach((c, i) => {
         const n = `${c.toUpperCase()}_PIN`, v = r.on ? g.mix[i] : 255 - g.mix[i];
-        top.push(`const int ${n} = ${pinText(r.pins[c])};`); setup.push(`pinMode(${n}, OUTPUT);`); loop.push(`analogWrite(${n}, ${v});`);
+        top.push(`const int ${n} = ${pin(r.pins[c])};`); setup.push(`pinMode(${n}, OUTPUT);`); loop.push(`analogWrite(${n}, ${v});`);
       });
       // Setting the colour once is enough.
       setup.push(...loop.splice(0)); loop.push("// Nothing to repeat: the colour stays as setup() left it.");
@@ -259,7 +263,7 @@ export function writeGadget(g: Job, rig: Rig): Sketch {
     }
     case "count": case "digit": {
       const d = rig.digits.find((x) => x.id === g.digit)!, segs = [..."abcdefg"], digits = g.do === "digit" ? [g.n] : Array.from({ length: 10 }, (_, i) => i);
-      top.push(`const int PINS[7] = {${segs.map((s) => pinText(d.pins[s])).join(", ")}};  // segments a to g`);
+      top.push(`const int PINS[7] = {${segs.map((s) => pin(d.pins[s])).join(", ")}};  // segments a to g`);
       top.push("", "// One row per digit. 1 lights that segment.", `const byte DIGITS[${digits.length}][7] = {`, ...digits.map((n) => `  {${segs.map((s) => (DIGITS[n].includes(s) ? 1 : 0)).join(", ")}},  // ${n}`), "};");
       setup.push("for (int i = 0; i < 7; i++) {", "  pinMode(PINS[i], OUTPUT);", "}");
       helper.push("void show(int digit) {", "  for (int i = 0; i < 7; i++) {", `    digitalWrite(PINS[i], ${d.on ? "DIGITS[digit][i]" : "!DIGITS[digit][i]"});`, "  }", "}");

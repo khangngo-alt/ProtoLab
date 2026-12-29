@@ -8,7 +8,7 @@ import { layout } from "./layout";
 import { ping } from "./motion";
 import type { GadgetKind, Job, Plan, Show } from "./plan";
 import type { Bench, Choice, Understood } from "./understand";
-import { andList, lampName, pinText, type Sketch } from "./write";
+import { andList, codePin, lampName, serialBegin, type Sketch } from "./write";
 
 const JOBS = new Set(["words", "live", "smile", "tilts", "lean", "scan"]);
 export const isShow = (g: Job): g is Show => JOBS.has(g.do);
@@ -125,8 +125,10 @@ interface Feed { rows: { label: string; short: string; expr: string; places?: nu
 export function writeShow(g: Show, rig: Rig): Sketch {
   const head: string[] = [], top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
   const pad = (l: string[]) => l.map((x) => (x ? `  ${x}` : x));
+  // An ESP32 can have the I2C wires on almost any pins, so the sketch says which when they aren't the usual two.
+  const own = rig.board.chip === "esp32" && rig.bus.join() !== rig.board.i2c[0].join();
   const screen = "screen" in g ? rig.screens.find((x) => x.id === g.screen)! : null, lcd = screen?.kind !== "oled";
-  if (screen) startScreen(screen, head, top, setup, explain);
+  if (screen) startScreen(screen, rig, head, top, setup, explain);
   const tiltId = "tilt" in g ? g.tilt : g.do === "live" && g.what === "tilt" ? g.part! : null;
   if (tiltId) {
     const { address } = rig.tilts.find((t) => t.id === tiltId)!;
@@ -165,29 +167,30 @@ export function writeShow(g: Show, rig: Rig): Sketch {
       const lost = lcd ? ["lcd.setCursor(0, 0);", `lcd.print("No reading      ");`] : ["display.clearDisplay();", "display.setTextSize(1);", "display.setCursor(0, 0);", `display.print("No reading");`, "display.display();"];
       loop.push(...f.read, ...(f.guard ? [`if (${f.guard}) {`, ...pad(lost), "} else {", ...pad(show), "}"] : show), `delay(${f.pause});`); break;
     }
-    case "tilts": setup.push("Serial.begin(9600);"); loop.push(...readTilt, "float right = atan2(a.acceleration.x, a.acceleration.z) * 57.3;  // 57.3 turns radians into degrees", "float back = atan2(a.acceleration.y, a.acceleration.z) * 57.3;", `Serial.print("right:");`, "Serial.print(right);", `Serial.print(",back:");`, "Serial.println(back);", "delay(100);"); break;
+    case "tilts": setup.push(serialBegin(rig.board)); loop.push(...readTilt, "float right = atan2(a.acceleration.x, a.acceleration.z) * 57.3;  // 57.3 turns radians into degrees", "float back = atan2(a.acceleration.y, a.acceleration.z) * 57.3;", `Serial.print("right:");`, "Serial.print(right);", `Serial.print(",back:");`, "Serial.println(back);", "delay(100);"); break;
     case "lean": {
       const on: string[] = [], off: string[] = [], names: string[] = [];
-      for (const id of g.lamps) { const l = rig.lamps.find((x) => x.id === id)!; let n = `${l.color.toUpperCase()}_LED`; for (let i = 2; names.includes(n); i++) n = `${l.color.toUpperCase()}_LED_${i}`; names.push(n); top.push(`const int ${n} = ${pinText(l.pin)};`); setup.push(`pinMode(${n}, OUTPUT);`); on.push(`digitalWrite(${n}, ${l.on ? "HIGH" : "LOW"});`); off.push(`digitalWrite(${n}, ${l.on ? "LOW" : "HIGH"});`); }
-      if (g.buzzer) { const b = rig.buzzers.find((x) => x.id === g.buzzer)!; top.push(`const int BUZZER = ${pinText(b.pin)};`); setup.push("pinMode(BUZZER, OUTPUT);"); on.push(b.active ? `digitalWrite(BUZZER, ${b.on ? "HIGH" : "LOW"});` : "tone(BUZZER, 880);"); off.push(b.active ? `digitalWrite(BUZZER, ${b.on ? "LOW" : "HIGH"});` : "noTone(BUZZER);"); }
+      for (const id of g.lamps) { const l = rig.lamps.find((x) => x.id === id)!; let n = `${l.color.toUpperCase()}_LED`; for (let i = 2; names.includes(n); i++) n = `${l.color.toUpperCase()}_LED_${i}`; names.push(n); top.push(`const int ${n} = ${codePin(l.pin, rig.board)};`); setup.push(`pinMode(${n}, OUTPUT);`); on.push(`digitalWrite(${n}, ${l.on ? "HIGH" : "LOW"});`); off.push(`digitalWrite(${n}, ${l.on ? "LOW" : "HIGH"});`); }
+      if (g.buzzer) { const b = rig.buzzers.find((x) => x.id === g.buzzer)!; top.push(`const int BUZZER = ${codePin(b.pin, rig.board)};`); setup.push("pinMode(BUZZER, OUTPUT);"); on.push(b.active ? `digitalWrite(BUZZER, ${b.on ? "HIGH" : "LOW"});` : "tone(BUZZER, 880);"); off.push(b.active ? `digitalWrite(BUZZER, ${b.on ? "LOW" : "HIGH"});` : "noTone(BUZZER);"); }
       top.push("const float LIMIT = 4.0;  // about 25 degrees");
       const [yes, no] = g.off ? [off, on] : [on, off];
       loop.push(...readTilt, "if (abs(a.acceleration.x) > LIMIT || abs(a.acceleration.y) > LIMIT) {", ...pad(yes), "} else {", ...pad(no), "}", "delay(50);"); explain.push("abs() ignores the sign, so it works whichever way you tilt it."); break;
     }
     case "scan":
-      head.push("#include <Wire.h>"); setup.push("Wire.begin();", "Serial.begin(9600);", "for (int address = 1; address < 127; address++) {", "  Wire.beginTransmission(address);", "  if (Wire.endTransmission() == 0) {  // 0 means somebody answered", `    Serial.print("Found 0x");`, "    Serial.println(address, HEX);", "  }", "}", `Serial.println("Done");`);
+      head.push("#include <Wire.h>"); setup.push(...(own ? [] : ["Wire.begin();"]), serialBegin(rig.board), "for (int address = 1; address < 127; address++) {", "  Wire.beginTransmission(address);", "  if (Wire.endTransmission() == 0) {  // 0 means somebody answered", `    Serial.print("Found 0x");`, "    Serial.println(address, HEX);", "  }", "}", `Serial.println("Done");`);
       loop.push("// Nothing to repeat."); explain.push("Every I2C part answers to its own number, its address. LCDs are usually 0x27 or 0x3F, OLEDs 0x3C or 0x3D, and this tilt sensor 0x68 or 0x69.");
   }
+  if (own && head.includes("#include <Wire.h>")) { setup.unshift(`Wire.begin(${rig.bus.map(rig.board.numberOf).join(", ")});  // SDA, SCL`); explain.push(`An ESP32 can use almost any two pins for I2C. Wire.begin() names yours, and it has to come before anything that uses them.`); }
   return { explain, code: ["// Written by the Lab TA.", ...head, "", ...top, ...(top.length ? [""] : []), "void setup() {", ...pad(setup), "}", ...(helper.length ? ["", ...helper] : []), "", "void loop() {", ...pad(loop), "}", ""].join("\n") };
 }
-function startScreen(x: ScreenRig, head: string[], top: string[], setup: string[], explain: string[]) {
+function startScreen(x: ScreenRig, rig: Rig, head: string[], top: string[], setup: string[], explain: string[]) {
   if (x.kind === "oled") {
     head.push("#include <Wire.h>", "#include <Adafruit_GFX.h>", "#include <Adafruit_SSD1306.h>"); top.push("Adafruit_SSD1306 display(128, 64, &Wire, -1);"); setup.push(`display.begin(SSD1306_SWITCHCAPVCC, ${hex(x.address!)});`);
     explain.push("The library draws in the board's memory. display.display() sends the finished picture to the screen.");
   } else if (x.kind === "lcd-i2c") {
     head.push("#include <Wire.h>", "#include <LiquidCrystal_I2C.h>"); top.push(`LiquidCrystal_I2C lcd(${hex(x.address!)}, 16, 2);  // address, columns, rows`); setup.push("lcd.init();", "lcd.backlight();"); explain.push(`${hex(x.address!)} is the screen's address on the I2C wires. setCursor() takes the column first, then the row, both counted from 0.`);
   } else {
-    head.push("#include <LiquidCrystal.h>"); top.push(`LiquidCrystal lcd(${x.pins!.map((p) => pinText(p)).join(", ")});  // ${x.pins!.length === 7 ? "RS, RW, E" : "RS, E"}, D4, D5, D6, D7`); setup.push("lcd.begin(16, 2);  // columns, rows"); explain.push("The numbers in the brackets are the pins your screen is wired to, in a fixed order. setCursor() takes the column first, then the row, both counted from 0.");
+    head.push("#include <LiquidCrystal.h>"); top.push(`LiquidCrystal lcd(${x.pins!.map((p) => codePin(p, rig.board)).join(", ")});  // ${x.pins!.length === 7 ? "RS, RW, E" : "RS, E"}, D4, D5, D6, D7`); setup.push("lcd.begin(16, 2);  // columns, rows"); explain.push("The numbers in the brackets are the pins your screen is wired to, in a fixed order. setCursor() takes the column first, then the row, both counted from 0.");
   }
 }
 const value = (r: Feed["rows"][number], obj: "lcd" | "display") => [`${obj}.print(${r.expr}${r.places === undefined ? "" : `, ${r.places}`});`, ...(r.unit === "°C" ? [`${obj}.print((char)${obj === "lcd" ? 223 : 247});  // the ° sign on this screen`, `${obj}.print("C");`] : r.unit ? [`${obj}.print(${str(r.unit)});`] : [])];
@@ -195,15 +198,15 @@ function feed(g: Extract<Show, { do: "live" }>, rig: Rig, head: string[], top: s
   const t = { label: "Temperature", short: "Temp", expr: "temperature", places: 1, unit: "°C" }, h = { label: "Humidity", short: "Humidity", expr: "humidity", places: 0, unit: "%" };
   switch (g.what) {
     case "temperature": case "humidity": case "weather": {
-      const c = rig.climates.find((x) => x.id === g.part)!; head.push("#include <DHT.h>"); top.push(`DHT dht(${pinText(c.pin)}, ${c.kind});`); setup.push("dht.begin();"); explain.push("The sensor needs 2 seconds between readings. isnan() means \"is not a number\", which is what you get when the sensor doesn't answer.");
+      const c = rig.climates.find((x) => x.id === g.part)!; head.push("#include <DHT.h>"); top.push(`DHT dht(${codePin(c.pin, rig.board)}, ${c.kind});`); setup.push("dht.begin();"); explain.push("The sensor needs 2 seconds between readings. isnan() means \"is not a number\", which is what you get when the sensor doesn't answer.");
       const read = [...(g.what === "humidity" ? [] : ["float temperature = dht.readTemperature();"]), ...(g.what === "temperature" ? [] : ["float humidity = dht.readHumidity();"])];
       return { rows: g.what === "weather" ? [t, h] : g.what === "humidity" ? [h] : [t], read, guard: `isnan(${g.what === "humidity" ? "humidity" : "temperature"})`, pause: 2000 };
     }
     case "distance": {
-      const x = rig.sonars.find((y) => y.id === g.part)!; top.push(`const int TRIG = ${pinText(x.trig)};`, `const int ECHO = ${pinText(x.echo)};`); setup.push("pinMode(TRIG, OUTPUT);", "pinMode(ECHO, INPUT);"); helper.push(...ping); explain.push("readDistance() sends a ping and times the echo. Sound takes about 58 microseconds to travel 1 cm and back.");
+      const x = rig.sonars.find((y) => y.id === g.part)!; top.push(`const int TRIG = ${codePin(x.trig, rig.board)};`, `const int ECHO = ${codePin(x.echo, rig.board)};`); setup.push("pinMode(TRIG, OUTPUT);", "pinMode(ECHO, INPUT);"); helper.push(...ping); explain.push("readDistance() sends a ping and times the echo. Sound takes about 58 microseconds to travel 1 cm and back.");
       return { rows: [{ label: "Distance", short: "Distance", expr: "cm", unit: " cm" }], read: ["long cm = readDistance();"], pause: 200 };
     }
-    case "knob": case "light": { const d = rig.dials.find((x) => x.id === g.part)!, n = g.what === "knob" ? "KNOB" : "SENSOR"; top.push(`const int ${n} = ${pinText(d.pin)};`); return { rows: [{ label: g.what === "knob" ? "Knob" : "Light", short: "", expr: "reading", unit: "" }], read: [`int reading = analogRead(${n});  // 0 to 1023`], pause: 100 }; }
+    case "knob": case "light": { const d = rig.dials.find((x) => x.id === g.part)!, n = g.what === "knob" ? "KNOB" : "SENSOR"; top.push(`const int ${n} = ${codePin(d.pin, rig.board)};`); return { rows: [{ label: g.what === "knob" ? "Knob" : "Light", short: "", expr: "reading", unit: "" }], read: [`int reading = analogRead(${n});  // 0 to ${rig.board.reading}`], pause: 100 }; }
     case "seconds": explain.push("millis() is the time since the board started, in thousandths of a second."); return { rows: [{ label: "Seconds", short: "", expr: "seconds", unit: "" }], read: ["long seconds = millis() / 1000;"], pause: 100 };
     case "tilt": return { rows: [{ label: "Tilt right", short: "Right", expr: "right", unit: "" }, { label: "Tilt back", short: "Back", expr: "back", unit: "" }], read: ["sensors_event_t a, g, temp;", "mpu.getEvent(&a, &g, &temp);", "int right = atan2(a.acceleration.x, a.acceleration.z) * 57.3;  // 57.3 turns radians into degrees", "int back = atan2(a.acceleration.y, a.acceleration.z) * 57.3;"], pause: 100 };
   }

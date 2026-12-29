@@ -14,11 +14,13 @@ import { battery9v, benchSupply } from "./power";
 import { resistor } from "./resistor";
 import type { Part } from "@protolab/shared";
 import { nano } from "./nano";
+import { esp32 } from "./esp32";
 import { pico } from "./pico";
+import { touchPad } from "./touchPad";
 import type { Board, PartDefinition } from "./types";
 import { uno } from "./uno";
 
-export const PARTS: PartDefinition[] = [uno, nano, pico, battery9v, benchSupply, breadboardHalf, breadboardFull, resistor, capacitor, pushbutton, slideSwitch, potentiometer, ldr, ultrasonic, dht, pir, mpu6050, led, rgbLed, sevenSegment, activeBuzzer, passiveBuzzer, servo, dcMotor, l298n, lcdI2c, lcd1602, oled];
+export const PARTS: PartDefinition[] = [uno, nano, pico, esp32, battery9v, benchSupply, breadboardHalf, breadboardFull, resistor, capacitor, pushbutton, touchPad, slideSwitch, potentiometer, ldr, ultrasonic, dht, pir, mpu6050, led, rgbLed, sevenSegment, activeBuzzer, passiveBuzzer, servo, dcMotor, l298n, lcdI2c, lcd1602, oled];
 const byType = new Map(PARTS.map((p) => [p.type, p]));
 export const findDef = (type: string): PartDefinition | undefined => byType.get(type);
 export function defOf(type: string): PartDefinition {

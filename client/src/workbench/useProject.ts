@@ -1,7 +1,7 @@
 import type { Project, ProjectDoc } from "@protolab/shared";
 import { create } from "zustand";
 import { AutoSaver, type SaveStatus } from "../storage/autosave";
-import { matchCode } from "../lib/starter";
+import { matchCode, speak } from "../lib/starter";
 import type { ProjectStore } from "../storage/types";
 
 const HISTORY = 100;
@@ -28,8 +28,8 @@ export const useProject = create<ProjectState>((set, get) => {
   const travel = (from: "past" | "future", to: "past" | "future") => {
     const s = get(), doc = s[from].at(-1);
     if (!doc || !s.doc) return;
-    // Undo covers the workbench; the code editor keeps its own history. A board that comes back brings its language.
-    set({ doc: matchCode({ ...doc, files: s.doc.files }), [from]: s[from].slice(0, -1), [to]: [...s[to], s.doc], selected: null } as Partial<ProjectState>);
+    // Undo covers the workbench and which language is showing. What was typed stays, because the code editor keeps its own history.
+    set({ doc: matchCode(speak({ ...doc, files: s.doc.files }, doc.files[0].language)), [from]: s[from].slice(0, -1), [to]: [...s[to], s.doc], selected: null } as Partial<ProjectState>);
     changed();
   };
   return {

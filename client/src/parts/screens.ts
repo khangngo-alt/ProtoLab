@@ -2,8 +2,8 @@ import type { Element, PartDefinition } from "./types";
 
 const volts = (rating: string, about: string) => ({ rating, about });
 const GND = volts("0V", "Wire it to GND.");
-const SDA = volts("Same voltage as VCC", "The I2C data wire. On an Uno or Nano it goes to A4, and on a Pico to the SDA pin your code names. Several parts can share it.");
-const SCL = volts("Same voltage as VCC", "The I2C clock wire. On an Uno or Nano it goes to A5, and on a Pico to the SCL pin your code names. Several parts can share it.");
+const SDA = volts("Same voltage as VCC", "The I2C data wire. On an Uno or Nano it goes to A4, on an ESP32 usually to GPIO21, and on a Pico to the SDA pin your code names. Several parts can share it.");
+const SCL = volts("Same voltage as VCC", "The I2C clock wire. On an Uno or Nano it goes to A5, on an ESP32 usually to GPIO22, and on a Pico to the SCL pin your code names. Several parts can share it.");
 const uses = (plus: string, minus: string, amps: number): Element => ({ kind: "R", a: plus, b: minus, ohms: 5 / amps });
 /** I2C wires rest at the supply voltage. Boards like these carry the two resistors that hold them there. */
 const pulled = (pin: string): Element => ({ kind: "R", a: pin, b: "VCC", ohms: 4700 });
@@ -55,7 +55,7 @@ export const oled: PartDefinition = {
   type: "oled", name: "OLED screen", category: "Outputs", spoken: "OLED screen",
   summary: "128 by 64 glowing dots for letters, shapes and small pictures. Its address is 0x3C on most and 0x3D on some.",
   keywords: ["oled", "screen", "display", "ssd1306", "i2c", "graphics", "pixels", "128x64"],
-  pins: [{ name: "GND", x: 0, y: 0, ...GND }, { name: "VCC", x: 1, y: 0, ...volts("3.3-5V, about 20 mA", "Power. Wire it to 5V, or to 3.3V on a Pico.") }, { name: "SCL", x: 2, y: 0, ...SCL }, { name: "SDA", x: 3, y: 0, ...SDA }],
+  pins: [{ name: "GND", x: 0, y: 0, ...GND }, { name: "VCC", x: 1, y: 0, ...volts("3.3-5V, about 20 mA", "Power. Wire it to 5V, or to 3.3V on a Pico or ESP32.") }, { name: "SCL", x: 2, y: 0, ...SCL }, { name: "SDA", x: 3, y: 0, ...SDA }],
   box: { x: -4.2, y: -11.4, w: 11.4, h: 11.8 },
   joined: [], pluggable: true, defaults: { address: "0x3C" }, fields: [{ key: "address", label: "Address", kind: "choice", choices: ["0x3C", "0x3D"] }],
   power: { plus: "VCC", minus: "GND", min: 3, max: 5.5, signals: ["SDA", "SCL"] },
@@ -67,7 +67,7 @@ export const mpu6050: PartDefinition = {
   summary: "Feels which way is down, and how fast it is being turned. Its address is 0x68, or 0x69 with AD0 wired to its power. While it runs, drag the pad above it.",
   keywords: ["mpu6050", "accelerometer", "gyroscope", "tilt", "motion", "imu", "gy-521", "i2c", "sensor"],
   pins: [
-    { name: "VCC", x: 0, y: 0, ...volts("3.3-5V, about 4 mA", "Power. Wire it to 5V, or to 3.3V on a Pico.") }, { name: "GND", x: 1, y: 0, ...GND }, { name: "SCL", x: 2, y: 0, ...SCL }, { name: "SDA", x: 3, y: 0, ...SDA },
+    { name: "VCC", x: 0, y: 0, ...volts("3.3-5V, about 4 mA", "Power. Wire it to 5V, or to 3.3V on a Pico or ESP32.") }, { name: "GND", x: 1, y: 0, ...GND }, { name: "SCL", x: 2, y: 0, ...SCL }, { name: "SDA", x: 3, y: 0, ...SDA },
     { name: "XDA", x: 4, y: 0, about: "For chaining another sensor. Leave it empty." }, { name: "XCL", x: 5, y: 0, about: "For chaining another sensor. Leave it empty." },
     { name: "AD0", x: 6, y: 0, about: "Changes the address. Empty is 0x68, and joining it to VCC makes it 0x69, so two can share the wires." }, { name: "INT", x: 7, y: 0, about: "Signals the board when a new reading is ready. ProtoLab doesn't use it, so leave it empty." },
   ],

@@ -1,4 +1,6 @@
 import type { Finding } from "../../circuit/rules";
+import { aBoard, analogRange, noPin } from "../../circuit/board";
+import type { Board } from "../../parts/types";
 import type { Hardware } from "../natives";
 import type { OledDriver } from "../oled";
 import { inputs, need } from "./builtins";
@@ -11,8 +13,9 @@ import {
 } from "./objects";
 import { Machine } from "./vm";
 
-/** The Pico, as seen by running Python. Pins go by the number after GP, and times are microseconds. */
-export interface PicoHardware extends Hardware {
+/** The board, as seen by running Python. Pins go by the number after GP or GPIO, and times are microseconds. */
+export interface BoardHardware extends Hardware {
+  board: Board;
   exists(pin: number): boolean;
   /** What the code last set the pin to. */
   level(pin: number): 0 | 1;
@@ -33,6 +36,9 @@ export interface PicoHardware extends Hardware {
 
 /** Libraries that aren't part of MicroPython, and the file each needs on a real board. */
 export const COPIED: Record<string, string> = { ssd1306: "ssd1306.py", pico_i2c_lcd: "pico_i2c_lcd.py and lcd_api.py", gpio_lcd: "gpio_lcd.py and lcd_api.py", imu: "imu.py and vector3d.py" };
+const isEsp = (hw: BoardHardware) => hw.board.chip === "esp32";
+/** For things only one of the boards has. */
+function lacks(hw: BoardHardware, what: string, instead: string): never { return raise("AttributeError", `object has no attribute '${what}'`, `${aBoard(hw.board)} doesn't have .${what}(). ${instead}`); }
 const fn = (name: string, run: Run, us = 0) => new Native(name, run, us);
 const EIO = "[Errno 5] EIO", TIMEOUT = "[Errno 110] ETIMEDOUT";
 
@@ -56,7 +62,7 @@ const PIN: Class = new Class("Pin", [], new Map<string, V>(Object.entries({ IN: 
 class PinThing extends Thing {
   readonly cls = PIN;
   mode: number | null = null;
-  constructor(readonly hw: PicoHardware, readonly n: number) { super(); }
+  constructor(readonly hw: BoardHardware, readonly n: number) { super(); }
   put(v: 0 | 1) { this.hw.digitalWrite(this.n, v); return null; }
   value(args: V[], vm: Caller): V { need("value", args, 0, 1); return args.length ? this.put(truth(args[0], vm) ? 1 : 0) : this.mode === 1 ? this.hw.level(this.n) : this.hw.digitalRead(this.n); }
   setUp(mode: V, pull: V, value: V, vm: Caller) {
@@ -65,21 +71,23 @@ class PinThing extends Thing {
       if (int(mode) === 2) raise("ValueError", "open drain isn't available", "ProtoLab doesn't have Pin.OPEN_DRAIN. Use Pin.OUT.");
       this.mode = int(mode);
     }
-    const up = pull === null || int(pull) < 0 ? 0 : int(pull);
+    const up = pull === null || int(pull) < 0 ? 0 : int(pull), name = this.hw.board.nameOf(this.n);
+    if (this.mode === 1 && this.hw.board.inputOnly?.includes(name)) raise("ValueError", "pin can only be input", `${name} can only read. GPIO34, 35, 36 and 39 can't switch anything, so use another pin, such as Pin(23, Pin.OUT).`);
     if (this.mode === 1) this.hw.pinMode(this.n, 1); else if (mode !== null || up) this.hw.pinMode(this.n, up === 1 ? 2 : up === 2 ? 3 : 0);
   }
   repr() { return `Pin(GPIO${this.n}, mode=${this.mode === 1 ? "OUT" : "IN"})`; }
 }
-function pinNumber(v: V, hw: PicoHardware): number {
+function pinNumber(v: V, hw: BoardHardware): number {
   if (v instanceof PinThing) return v.n;
   if (typeof v === "string") {
+    if (isEsp(hw)) return raise("ValueError", "invalid pin", v === "LED" ? "On an ESP32 the blue LED is an ordinary pin. Use Pin(2, Pin.OUT)." : `Use the pin's number, without quotes: Pin(${/\d+$/.exec(v)?.[0] ?? 4}).`);
     if (v === "LED") return 25;
     const m = /^(?:GP|GPIO)(\d+)$/.exec(v);
     if (m && hw.exists(Number(m[1]))) return Number(m[1]);
     return raise("ValueError", `unknown named pin "${v}"`, `There is no pin called "${v}". Use a number such as Pin(15) for GP15, or "LED" for the light on the board.`);
   }
   const n = int(v, "a pin");
-  return hw.exists(n) ? n : raise("ValueError", "invalid pin", `A Pico has no pin ${n} you can use. Its pins are GP0 to GP22 and GP26 to GP28, and the number is the one after GP, not the position on the board.`);
+  return hw.exists(n) ? n : raise("ValueError", "invalid pin", noPin(hw.board, n));
 }
 
 // ---- PWM ----
@@ -87,6 +95,7 @@ const PWM: Class = new Class("PWM", [], new Map(), {
   is: (v) => v instanceof PwmThing,
   methods: {
     freq: (p: PwmThing, args) => (args.length ? p.change({ freq: args[0] }) : Math.round(p.state().hz)),
+    duty: (p: PwmThing, args) => (!isEsp(p.hw) ? lacks(p.hw, "duty", "Use duty_u16(), which goes from 0 to 65535.") : args.length ? p.change({ duty: args[0] }) : Math.round(p.state().duty * 1023)),
     duty_u16: (p: PwmThing, args) => (args.length ? p.change({ duty_u16: args[0] }) : Math.round(p.state().duty * 65535)),
     duty_ns: (p: PwmThing, args) => (args.length ? p.change({ duty_ns: args[0] }) : Math.round((p.state().duty * 1e9) / p.state().hz)),
     init: (p: PwmThing, _a, names) => p.change(names), deinit: (p: PwmThing) => { p.hw.pwmOff(p.n); return null; },
@@ -95,26 +104,51 @@ const PWM: Class = new Class("PWM", [], new Map(), {
 class PwmThing extends Thing {
   readonly cls = PWM;
   private ns: number | null = null;
-  constructor(readonly hw: PicoHardware, readonly n: number) { super(); }
+  constructor(readonly hw: BoardHardware, readonly n: number) { super(); }
   state() { return this.hw.pwm(this.n, {}); }
   change(o: Record<string, V>) {
     const next: { hz?: number; duty?: number } = {};
     for (const k in o) {
-      if (k === "freq") { next.hz = int(o[k], "a frequency"); if (next.hz < 8 || next.hz > 62_500_000) raise("ValueError", next.hz < 8 ? "freq too small" : "freq too large", `A Pico's PWM runs from 8 Hz up, and this asks for ${next.hz}. To switch slower than that, use time.sleep().${next.hz === 0 ? " To stop a sound, use duty_u16(0)." : ""}`); }
+      if (k === "freq") {
+        const esp = isEsp(this.hw), least = esp ? 1 : 8;
+        next.hz = int(o[k], "a frequency");
+        if (next.hz < least || next.hz > (esp ? 40_000_000 : 62_500_000)) raise("ValueError", next.hz < least ? "freq too small" : "freq too large", `${aBoard(this.hw.board)}'s PWM runs from ${least} Hz up, and this asks for ${next.hz}.${next.hz < least ? " To switch slower than that, use time.sleep()." : ""}${next.hz === 0 ? " To stop a sound, use duty_u16(0)." : ""}`);
+      }
+      else if (k === "duty" && isEsp(this.hw)) { const d = int(o[k], "the duty"); this.ns = null; if (d < 0 || d > 1023) raise("ValueError", "duty must be 0 to 1023", `duty() goes from 0 to 1023, and this gives ${d}. duty_u16() goes up to 65535.`); next.duty = d / 1023; }
       else if (k === "duty_u16") { const d = int(o[k], "the duty"); this.ns = null; if (d < 0) raise("ValueError", "duty_u16 must be 0 to 65535", `The duty goes from 0 to 65535, and this gives ${d}`); next.duty = Math.min(1, d / 65535); }
       else if (k === "duty_ns") this.ns = int(o[k], "the pulse length");
-      else if (k !== "invert") raise("TypeError", "extra keyword arguments given", `PWM() has no input called "${k}". It has: freq, duty_u16, duty_ns.`);
+      else if (k !== "invert") raise("TypeError", "extra keyword arguments given", `PWM() has no input called "${k}". It has: freq, ${isEsp(this.hw) ? "duty, " : ""}duty_u16, duty_ns.`);
     }
     if (this.ns !== null) next.duty = Math.min(1, (this.ns * (next.hz ?? this.state().hz)) / 1e9);
     this.hw.pwm(this.n, next);
     return null;
   }
-  repr() { return `<PWM slice=${(this.n >> 1) & 7} channel=${this.n & 1} invert=0>`; }
+  repr() { return isEsp(this.hw) ? `PWM(Pin(${this.n}), freq=${Math.round(this.state().hz)}, duty=${Math.round(this.state().duty * 1023)})` : `<PWM slice=${(this.n >> 1) & 7} channel=${this.n & 1} invert=0>`; }
 }
 
 // ---- ADC ----
-class AdcThing extends Thing { readonly cls = ADC; constructor(readonly hw: PicoHardware, /** Null is the chip's own thermometer. */ readonly n: number | null) { super(); } }
-const ADC: Class = new Class("ADC", [], new Map<string, V>([["CORE_TEMP", 4]]), { is: (v) => v instanceof AdcThing, methods: { read_u16: (a: AdcThing) => (a.n === null ? a.hw.temperature() : a.hw.analogRead(a.n)) } });
+class AdcThing extends Thing {
+  readonly cls = ADC; bits = 12;
+  constructor(readonly hw: BoardHardware, /** Null is a Pico's own thermometer. */ readonly n: number | null) { super(); }
+  atten(v: V) { const k = int(v, "the range"); if (k < 0 || k > 3) raise("ValueError", "invalid atten", "Use ADC.ATTN_0DB, ADC.ATTN_2_5DB, ADC.ATTN_6DB or ADC.ATTN_11DB"); this.hw.esp32.attenuate(this.n, k); return null; }
+  width(v: V) { const k = int(v, "the width"); if (k < 9 || k > 12) raise("ValueError", "invalid bits", "Use ADC.WIDTH_9BIT, WIDTH_10BIT, WIDTH_11BIT or WIDTH_12BIT"); this.bits = k; return null; }
+}
+const esp32Only = (name: string, run: (a: AdcThing, v: V) => V): Method => (a: AdcThing, args) => (isEsp(a.hw) ? run(a, args[0] ?? null) : lacks(a.hw, name, "Use read_u16(), which goes from 0 to 65535."));
+const ADC: Class = new Class("ADC", [], new Map<string, V>([["CORE_TEMP", 4]]), {
+  is: (v) => v instanceof AdcThing,
+  methods: {
+    read_u16: (a: AdcThing) => (a.n === null ? a.hw.temperature() : a.hw.analogRead(a.n)),
+    read: esp32Only("read", (a) => a.hw.analogRead(a.n!) >> (16 - a.bits)), read_uv: esp32Only("read_uv", (a) => a.hw.esp32.millivolts(a.n!) * 1000),
+    atten: esp32Only("atten", (a, v) => a.atten(v)), width: esp32Only("width", (a, v) => a.width(v)),
+  },
+});
+const ESP_ADC = new Map<string, V>([["ATTN_0DB", 0], ["ATTN_2_5DB", 1], ["ATTN_6DB", 2], ["ATTN_11DB", 3], ["WIDTH_9BIT", 9], ["WIDTH_10BIT", 10], ["WIDTH_11BIT", 11], ["WIDTH_12BIT", 12]]);
+
+// ---- TouchPad ----
+/** MicroPython counts a touch in bigger numbers than touchRead() does. */
+const TOUCH_SCALE = 7;
+class TouchThing extends Thing { readonly cls = TOUCH; constructor(readonly hw: BoardHardware, readonly n: number) { super(); } }
+const TOUCH: Class = new Class("TouchPad", [], new Map(), { is: (v) => v instanceof TouchThing, methods: { read: (t: TouchThing) => { t.hw.sleep(500); return t.hw.esp32.touch(t.n) * TOUCH_SCALE; }, config: () => null } });
 
 // ---- I2C ----
 const SDA = [[0, 4, 8, 12, 16, 20], [2, 6, 10, 14, 18, 26]];
@@ -132,12 +166,12 @@ const I2C_METHODS: Record<string, Method> = {
 };
 const I2C: Class = new Class("I2C", [], new Map(), { is: (v) => v instanceof BusThing && v.cls === I2C, methods: I2C_METHODS }), SOFT: Class = new Class("SoftI2C", [], new Map(), { is: (v) => v instanceof BusThing && v.cls === SOFT, methods: I2C_METHODS });
 export class BusThing extends Thing {
-  constructor(readonly hw: PicoHardware, readonly cls: Class, readonly bus: [number, number], readonly hz: number) { super(); hw.devices.open(bus); }
+  constructor(readonly hw: BoardHardware, readonly cls: Class, readonly bus: [number, number], readonly hz: number, readonly n = 0) { super(); hw.devices.open(bus); }
   /** Microseconds for one bit. */
   get bit() { return 1e6 / this.hz; }
   write(address: number, bytes: number[]) { if (!this.hw.devices.put(this.bus, address & 127, bytes, this.bit)) lost(address, hex(address)); }
   read(address: number, count: number) { return this.hw.devices.get(this.bus, address & 127, count, this.bit) ?? lost(address, hex(address)); }
-  repr() { return `${this.cls.name}(${SDA[0].includes(this.bus[0]) ? 0 : 1}, freq=${this.hz}, scl=${this.bus[1]}, sda=${this.bus[0]})`; }
+  repr() { return `${this.cls.name}(${this.n}, freq=${this.hz}, scl=${this.bus[1]}, sda=${this.bus[0]})`; }
 }
 const busOf = (v: V | undefined, who: string): BusThing => (v instanceof BusThing ? v : raise("TypeError", "expected an I2C object", `${who} needs the I2C object first, such as i2c = I2C(0, sda=Pin(4), scl=Pin(5)), not ${aType(v ?? null)}`));
 
@@ -162,10 +196,10 @@ const TIMER: Class = new Class("Timer", [], new Map<string, V>([["ONE_SHOT", 0],
 });
 
 // ---- dht ----
-class DhtThing extends Thing { bytes = [0, 0, 0, 0]; constructor(readonly hw: PicoHardware, readonly cls: Class, readonly pin: number) { super(); } }
+class DhtThing extends Thing { bytes = [0, 0, 0, 0]; constructor(readonly hw: BoardHardware, readonly cls: Class, readonly pin: number) { super(); } }
 const dhtClass = (kind: "DHT11" | "DHT22"): Class => new Class(kind, [], new Map(), {
   methods: {
-    measure: (d: DhtThing) => { d.bytes = d.hw.dht(d.pin, kind) ?? raise("OSError", TIMEOUT, `The ${kind} on GP${d.pin} didn't answer. Check its power, its GND and the data wire. On a real board this also happens now and then, so many programs put measure() inside try and except OSError.`); return null; },
+    measure: (d: DhtThing) => { d.bytes = d.hw.dht(d.pin, kind) ?? raise("OSError", TIMEOUT, `The ${kind} on ${d.hw.board.nameOf(d.pin)} didn't answer. Check its power, its GND and the data wire. On a real board this also happens now and then, so many programs put measure() inside try and except OSError.`); return null; },
     temperature: (d: DhtThing) => (kind === "DHT11" ? d.bytes[2] : flt(((d.bytes[2] & 127) * 256 + d.bytes[3]) * 0.1 * (d.bytes[2] & 128 ? -1 : 1))),
     humidity: (d: DhtThing) => (kind === "DHT11" ? d.bytes[0] : flt((d.bytes[0] * 256 + d.bytes[1]) * 0.1)),
   },
@@ -238,7 +272,7 @@ class FrameThing extends Canvas {
 const FRAME: Class = new Class("FrameBuffer", [], new Map(), { is: (v) => v instanceof Canvas, methods: DRAW, make: (args, _n, _vm) => { need("FrameBuffer", args, 4, 5); if (!(args[0] instanceof Bytes)) raise("TypeError", "object with buffer protocol required", `FrameBuffer() draws into a bytearray, not ${aType(args[0])}`); return new FrameThing(args[0] as Bytes, int(args[1]), int(args[2]), int(args[3])); } });
 class OledThing extends Canvas {
   readonly cls = OLED; readonly pic: Picture;
-  constructor(readonly hw: PicoHardware, readonly id: number, readonly address: number) {
+  constructor(readonly hw: BoardHardware, readonly id: number, readonly address: number) {
     super();
     const d: OledDriver = hw.devices.oledOf(id), { w, h } = d;
     this.pic = { w, h, touch: () => { hw.devices.oledDraw(id); }, dot: (x, y) => (d.bits![x + (y >> 3) * w] >> (y & 7)) & 1, set: (x, y, c) => d.pixel(x, y, c ? 1 : 0), fill: (c) => { d.bits!.fill(c ? 255 : 0); } };
@@ -259,7 +293,7 @@ const OLED: Class = new Class("SSD1306_I2C", [], new Map(), {
 // ---- character screens ----
 class LcdThing extends Thing {
   x = 0; y = 0; private wrapped = false;
-  constructor(readonly hw: PicoHardware, readonly cls: Class, readonly id: number, readonly rows: number, readonly cols: number, /** Its I2C address, or null when it's wired pin by pin. */ readonly address: number | null) { super(); }
+  constructor(readonly hw: BoardHardware, readonly cls: Class, readonly id: number, readonly rows: number, readonly cols: number, /** Its I2C address, or null when it's wired pin by pin. */ readonly address: number | null) { super(); }
   get lcd() { if (this.address !== null && !this.hw.devices.answers(this.id)) lost(this.address, hex(this.address)); return this.hw.devices.lcdOf(this.id); }
   go(x: number, y: number) { this.x = x; this.y = y; this.lcd.setCursor(x, y); }
   /** Prints like the real library: a new line starts at \n or at the right edge, and the last row is followed by the first. */
@@ -304,7 +338,7 @@ const IMU: Class = new Class("MPU6050", [], new Map(), {
 // ---- all of them ----
 const TICKS = 2 ** 30;
 /** The libraries, tied to one board. */
-export function libraries(hw: PicoHardware): Record<string, () => Record<string, V>> {
+export function libraries(hw: BoardHardware, esp: boolean): Record<string, () => Record<string, V>> {
   const makes = (c: Class, make: Run): Class => new Class(c.name, [], c.items, { ...c.native, make });
   const wait = (us: number) => { hw.sleep(Math.max(0, us)); return null; }, ticks = (us: number) => Math.floor(hw.now() / us) % TICKS;
   const pin = makes(PIN, (args, names, vm) => {
@@ -314,14 +348,15 @@ export function libraries(hw: PicoHardware): Record<string, () => Record<string,
   });
   const bus = (cls: Class): Run => (args, names) => {
     const soft = cls === SOFT, [id = 0, scl, sda, freq = 400_000] = inputs(cls.name, soft ? [null, ...args] : args, names, ["id", "scl", "sda", "freq", "timeout"]), n = soft ? 0 : int(id, "the I2C number");
-    if (n !== 0 && n !== 1) raise("ValueError", `I2C(${n}) doesn't exist`, "A Pico has two I2C blocks: I2C(0, ...) and I2C(1, ...)");
+    if (n !== 0 && n !== 1) raise("ValueError", `I2C(${n}) doesn't exist`, `${aBoard(hw.board)} has two I2C blocks: I2C(0, ...) and I2C(1, ...)`);
     if (soft && (sda === undefined || scl === undefined)) raise("ValueError", "scl and sda needed", "SoftI2C needs both wires: SoftI2C(scl=Pin(5), sda=Pin(4))");
-    const d = sda === undefined ? [4, 6][n] : pinNumber(sda, hw), c = scl === undefined ? [5, 7][n] : pinNumber(scl, hw);
-    if (!soft) for (const [p, name, off] of [[d, "SDA", 0], [c, "SCL", 1]] as const) if (!SDA[n].includes(p - off)) {
+    const d = sda === undefined ? (esp ? [19, 26] : [4, 6])[n] : pinNumber(sda, hw), c = scl === undefined ? (esp ? [18, 25] : [5, 7])[n] : pinNumber(scl, hw);
+    if (esp) for (const p of [d, c]) if (hw.board.inputOnly!.includes(hw.board.nameOf(p))) raise("ValueError", "invalid pin", `${hw.board.nameOf(p)} can only read, so it can't carry I2C. Use pins such as sda=Pin(21), scl=Pin(22).`);
+    if (!soft && !esp) for (const [p, name, off] of [[d, "SDA", 0], [c, "SCL", 1]] as const) if (!SDA[n].includes(p - off)) {
       const other = SDA[1 - n].includes(p - off), wrong = SDA.flat().includes(p - 1 + off);
       raise("ValueError", `bad ${name} pin`, `GP${p} can't be ${name} for I2C(${n}). ${other ? `It works with I2C(${1 - n}).` : wrong ? `It can only be ${name === "SDA" ? "SCL" : "SDA"}, so swap sda and scl.` : `Use one of ${SDA[n].map((x) => `GP${x + off}`).join(", ")}.`}`);
     }
-    return new BusThing(hw, cls, [d, c], Math.max(1000, int(freq, "freq")));
+    return new BusThing(hw, cls, [d, c], Math.max(1000, int(freq, "freq")), n);
   };
   const typedLine = (vm: Caller): V => {
     const m = vm as Machine, rx = hw.typed(); let text = "";
@@ -333,14 +368,16 @@ export function libraries(hw: PicoHardware): Record<string, () => Record<string,
     readline: fn("readline", (_a, _n, vm) => { typedLine(vm); const m = vm as Machine, was = m.answer; m.answer = (v) => `${String(was(v))}\n`; return null; }),
     read: fn("read", ([n], _k, vm) => { const m = vm as Machine, rx = hw.typed(), k = Math.max(1, int(n ?? 1)); m.waiting = (until) => { if (rx.length >= k) return 1; m.time = until; }; m.answer = () => new TextDecoder().decode(new Uint8Array(rx.splice(0, k))); return null; }),
   });
+  // An ESP32 counts from 2000 and starts there. A Pico counts from 1970, and starts in 2021.
+  const born = esp ? 0 : 1_609_459_200, epoch = esp ? 946_684_800 : 0, clock = () => born + Math.floor(hw.now() / 1e6);
   const time = (): Record<string, V> => ({
     sleep: fn("sleep", (args) => { need("sleep", args, 1); const s = real(args[0], "sleep()'s input"); if (s < 0) raise("ValueError", "sleep length must be non-negative", "time.sleep() can't wait a negative time"); return wait(s * 1e6); }),
     sleep_ms: fn("sleep_ms", (args) => { need("sleep_ms", args, 1); return wait(int(args[0], "sleep_ms()'s input") * 1000); }), sleep_us: fn("sleep_us", (args) => { need("sleep_us", args, 1); return wait(int(args[0], "sleep_us()'s input")); }),
     ticks_ms: fn("ticks_ms", () => ticks(1000)), ticks_us: fn("ticks_us", () => ticks(1)), ticks_cpu: fn("ticks_cpu", () => ticks(1)),
     ticks_diff: fn("ticks_diff", (args) => { need("ticks_diff", args, 2); return ((int(args[0]) - int(args[1]) + TICKS / 2 + TICKS * 4) % TICKS) - TICKS / 2; }), ticks_add: fn("ticks_add", (args) => { need("ticks_add", args, 2); return (((int(args[0]) + int(args[1])) % TICKS) + TICKS) % TICKS; }),
-    time: fn("time", () => 1_609_459_200 + Math.floor(hw.now() / 1e6)),
-    time_ns: fn("time_ns", () => BigInt(1_609_459_200 + Math.floor(hw.now() / 1e6)) * 1_000_000_000n),
-    localtime: fn("localtime", () => { const d = new Date((1_609_459_200 + Math.floor(hw.now() / 1e6)) * 1000); return new Tuple([d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), (d.getUTCDay() + 6) % 7, 1]); }),
+    time: fn("time", clock),
+    time_ns: fn("time_ns", () => BigInt(clock()) * 1_000_000_000n),
+    localtime: fn("localtime", () => { const d = new Date((clock() + epoch) * 1000); return new Tuple([d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), (d.getUTCDay() + 6) % 7, 1]); }),
   });
   const random = (): Record<string, V> => {
     const upTo = (n: number) => Math.floor(hw.random() * n), range = (name: string, args: V[]) => {
@@ -364,17 +401,28 @@ export function libraries(hw: PicoHardware): Record<string, () => Record<string,
   const constant = fn("const", ([v]) => v);
   return {
     machine: () => ({
-      Pin: pin, Timer: makes(TIMER, (args, names, vm) => { need("Timer", args, 0, 1); const t = new TimerThing(); if (Object.keys(names).length) t.start(names, vm as Machine); return t; }),
-      PWM: makes(PWM, (args, names) => { need("PWM", args, 1); const p = new PwmThing(hw, pinNumber(args[0], hw)); p.change(names); return p; }),
-      ADC: makes(ADC, (args) => {
+      Pin: pin, Timer: makes(TIMER, (args, names, vm) => { need("Timer", args, 0, 1); if (esp && !args.length) raise("TypeError", "function missing 1 required positional argument", "An ESP32's Timer needs a number from 0 to 3: Timer(0)"); if (esp && int(args[0]) > 3) raise("ValueError", "invalid Timer number", "An ESP32 has four timers, Timer(0) to Timer(3)"); const t = new TimerThing(); if (Object.keys(names).length) t.start(names, vm as Machine); return t; }),
+      PWM: makes(PWM, (args, names) => { need("PWM", args, 1); const p = new PwmThing(hw, pinNumber(args[0], hw)), at = hw.board.nameOf(p.n); if (hw.board.inputOnly?.includes(at)) raise("ValueError", "invalid pin", `${at} can only read, so it can't fade anything. Use another pin, such as Pin(23).`); p.change(names); return p; }),
+      ...(esp && { TouchPad: makes(TOUCH, (args) => {
+        need("TouchPad", args, 1);
+        const n = pinNumber(args[0], hw), { touch, nameOf, numberOf } = hw.board;
+        return touch!.includes(nameOf(n)) ? new TouchThing(hw, n) : raise("ValueError", "invalid pin for touchpad", `${nameOf(n)} can't feel a touch. These can: ${touch!.map(numberOf).sort((a, b) => a - b).join(", ")}.`);
+      }) }),
+      ADC: makes(esp ? new Class("ADC", [], ESP_ADC, ADC.native!) : ADC, (args, names) => {
         need("ADC", args, 1);
+        if (esp) {
+          const n = pinNumber(args[0], hw), a = new AdcThing(hw, n);
+          if (!hw.board.analog.includes(hw.board.nameOf(n))) raise("ValueError", "invalid pin", `GPIO${n} can't measure voltage. ${analogRange(hw.board)} can. GPIO32 to 36 and 39 are the best choice.`);
+          for (const k in names) if (k === "atten") a.atten(names[k]); else raise("TypeError", "extra keyword arguments given", `ADC() has no input called "${k}". It has: atten.`);
+          return a;
+        }
         if (args[0] === 4) return new AdcThing(hw, null);
         const n = isInt(args[0]) && int(args[0]) < 3 ? int(args[0]) + 26 : pinNumber(args[0], hw);
         return n >= 26 && n <= 28 ? new AdcThing(hw, n) : raise("ValueError", "Pin doesn't have ADC capabilities", `GP${n} can't measure voltage. Only GP26, GP27 and GP28 can, so move the wire to one of them.`);
       }),
       I2C: makes(I2C, bus(I2C)), SoftI2C: makes(SOFT, bus(SOFT)),
       time_pulse_us: fn("time_pulse_us", (args) => { need("time_pulse_us", args, 2, 3); if (!(args[0] instanceof PinThing)) raise("TypeError", "expected a Pin", `time_pulse_us() needs a Pin object first, not ${aType(args[0])}`); hw.pulse((args[0] as PinThing).n, int(args[1]), args[2] === undefined ? 1e6 : int(args[2])); return null; }),
-      freq: fn("freq", (args) => (args.length ? null : 125_000_000)), idle: fn("idle", () => wait(1000)), lightsleep: fn("lightsleep", ([ms]) => wait(int(ms ?? 0) * 1000)), unique_id: fn("unique_id", () => new Bytes([0xe6, 0x60, 0x58, 0x38, 0x83, 0x1c, 0x2b, 0x2a], true)),
+      freq: fn("freq", (args) => (args.length ? null : esp ? 160_000_000 : 125_000_000)), idle: fn("idle", () => wait(1000)), lightsleep: fn("lightsleep", ([ms]) => wait(int(ms ?? 0) * 1000)), unique_id: fn("unique_id", () => new Bytes([0xe6, 0x60, 0x58, 0x38, 0x83, 0x1c, 0x2b, 0x2a], true)),
     }),
     time, utime: time, math: mathItems, random, urandom: random,
     dht: () => ({ DHT11: makes(dhtClass("DHT11"), (args) => { need("DHT11", args, 1); return new DhtThing(hw, DHT11, pinNumber(args[0], hw)); }), DHT22: makes(dhtClass("DHT22"), (args) => { need("DHT22", args, 1); return new DhtThing(hw, DHT22, pinNumber(args[0], hw)); }) }),
@@ -395,7 +443,7 @@ export function libraries(hw: PicoHardware): Record<string, () => Record<string,
     imu: () => ({ MPU6050: makes(IMU, (args) => { need("MPU6050", args, 1, 3); const b = busOf(args[0], "MPU6050()"), address = args[1] === undefined ? 0x68 : 0x68 + (int(args[1]) & 1); b.write(address, [0x6b, 0]); b.write(address, [0x1c, 0]); b.write(address, [0x1b, 0]); return new ImuThing(b, address); }) }),
     micropython: () => ({ const: constant }),
     gc: () => ({ collect: fn("collect", () => 0, 1000), mem_free: fn("mem_free", () => 180_000), enable: fn("enable", () => null), disable: fn("disable", () => null) }),
-    sys: () => ({ stdin, platform: "rp2", version: "3.4.0; MicroPython in ProtoLab", exit: fn("exit", ([v]) => { throw new PyError(makeError(ERRORS.SystemExit, v === undefined ? [] : [v])); }) }),
+    sys: () => ({ stdin, platform: esp ? "esp32" : "rp2", version: "3.4.0; MicroPython in ProtoLab", exit: fn("exit", ([v]) => { throw new PyError(makeError(ERRORS.SystemExit, v === undefined ? [] : [v])); }) }),
     select: () => ({ POLLIN: 1, poll: fn("poll", () => new Module("poll", { register: fn("register", () => null), poll: fn("poll", ([ms], _n, vm) => {
       const m = vm as Machine, rx = hw.typed(), end = ms === undefined || int(ms) < 0 ? Infinity : m.time + int(ms) * 1000;
       m.waiting = (until) => { if (rx.length || m.time >= end) return rx.length ? 1 : 0; m.time = Math.min(until, end); }; m.answer = (v) => new List(v ? [new Tuple([stdin, 1])] : []); return null;
@@ -407,16 +455,18 @@ const ALIAS: Record<string, string> = { uselect: "select", usys: "sys", ugc: "gc
 /** Things a Pico could do that ProtoLab can't. */
 const ABSENT: Record<string, string> = { network: "Wi-Fi isn't part of this board", _thread: "ProtoLab runs one core only", rp2: "ProtoLab doesn't have the PIO blocks", neopixel: "ProtoLab doesn't have that light yet", asyncio: "ProtoLab doesn't have async code. A Timer or ticks_ms() can do several things at once", uasyncio: "ProtoLab doesn't have async code. A Timer or ticks_ms() can do several things at once", os: "There are no files on ProtoLab's board", RPi: "That library is for a Raspberry Pi computer. On a Pico, use: from machine import Pin", gpiozero: "That library is for a Raspberry Pi computer. On a Pico, use: from machine import Pin", board: "That library is CircuitPython's. ProtoLab's Pico runs MicroPython: from machine import Pin", digitalio: "That library is CircuitPython's. ProtoLab's Pico runs MicroPython: from machine import Pin" };
 
+const ON_ESP: Record<string, string> = { network: "Wi-Fi isn't in ProtoLab yet. Everything on the pins works", bluetooth: "Bluetooth isn't in ProtoLab yet", socket: "Wi-Fi isn't in ProtoLab yet", urequests: "Wi-Fi isn't in ProtoLab yet", requests: "Wi-Fi isn't in ProtoLab yet", espnow: "ESP-NOW isn't in ProtoLab yet", esp32: "ProtoLab doesn't have the ESP32's sleep and memory tools yet", esp: "ProtoLab doesn't have the ESP32's sleep and memory tools yet", rp2: "That library is for the Raspberry Pi Pico" };
+
 const names = new Map<string, string[]>();
 /** What `from library import *` brings in. */
-export function exportsOf(module: string): string[] {
-  if (!names.size) { const all = libraries(null as never); for (const k in all) names.set(k, Object.keys(all[k]())); }
-  return names.get(ALIAS[module] ?? module) ?? [];
+export function exportsOf(module: string, chip: Board["chip"] = "rp2040"): string[] {
+  if (!names.size) for (const c of ["rp2040", "esp32"]) { const all = libraries(null as never, c === "esp32"); for (const k in all) names.set(`${c} ${k}`, Object.keys(all[k]())); }
+  return names.get(`${chip} ${ALIAS[module] ?? module}`) ?? [];
 }
 
-/** A Pico running this program. */
-export function onBoard(program: Program, hw: PicoHardware, at: number): Machine {
-  const all = libraries(hw);
+/** A board running this program. */
+export function onBoard(program: Program, hw: BoardHardware, at: number): Machine {
+  const esp = isEsp(hw), all = libraries(hw, esp), absent = esp ? { ...ABSENT, ...ON_ESP } : ABSENT;
   const print = fn("print", (args, named, vm) => {
     for (const k in named) if (k !== "sep" && k !== "end") raise("TypeError", "extra keyword arguments given", `print() has no input called "${k}". It has: sep, end.`);
     hw.print(args.map((a) => str(a, vm)).join(named.sep === undefined ? " " : String(named.sep)) + (named.end === undefined ? "\n" : String(named.end)));
@@ -425,8 +475,8 @@ export function onBoard(program: Program, hw: PicoHardware, at: number): Machine
   const input = fn("input", (args, _n, vm) => { need("input", args, 0, 1); if (args.length) hw.print(str(args[0], vm)); const m = vm as Machine, rx = hw.typed(); let text = ""; m.waiting = (until) => { const i = rx.findIndex((b) => b === 10 || b === 13); if (i < 0) { m.time = until; return; } text = new TextDecoder().decode(new Uint8Array(rx.splice(0, i))); rx.shift(); if (rx[0] === 10) rx.shift(); return 1; }; m.answer = () => text; return null; });
   return new Machine(program, (name) => {
     const key = ALIAS[name] ?? name, items = Object.hasOwn(all, key) ? all[key]() : null;
-    if (!items && Object.hasOwn(ABSENT, name)) raise("ImportError", `no module named '${name}'`, `${ABSENT[name]}.`);
-    if (items && COPIED[key]) hw.report({ rule: "library-file", severity: "info", title: `${key} isn't built into a Pico`, message: `It works here straight away. On a real Pico, first save ${COPIED[key]} onto the board. In Thonny: open the file, then File, Save as, Raspberry Pi Pico.` });
+    if (!items && Object.hasOwn(absent, name)) raise("ImportError", `no module named '${name}'`, `${absent[name]}.`);
+    if (items && COPIED[key]) hw.report({ rule: "library-file", severity: "info", title: `${key} isn't built into ${aBoard(hw.board).toLowerCase().replace(hw.board.short.toLowerCase(), hw.board.short)}`, message: `It works here straight away. On a real one, first save ${COPIED[key]} onto the board. In Thonny: open the file, then File, Save as, ${esp ? "MicroPython device" : "Raspberry Pi Pico"}.` });
     return items && new Module(name, items);
   }, at, { print, input });
 }

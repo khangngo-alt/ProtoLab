@@ -98,7 +98,7 @@ export class VM implements Runner {
         case "incIndex": { const [a, k] = this.element(i.line); const old = a[k] as number; a[k] = wrap(old + i.delta, i.t); st.push(i.post ? old : a[k]); break; }
         case "bin": {
           const b = st.pop() as number, a = st.pop() as number;
-          if (b === 0 && i.t !== "float" && (i.k === "/" || i.k === "%")) throw new CodeError("This divides by zero", i.line);
+          if (b === 0 && i.t !== "float" && i.t !== "double" && (i.k === "/" || i.k === "%")) throw new CodeError("This divides by zero", i.line);
           st.push(arith(i.k, a, b, i.t));
           break;
         }

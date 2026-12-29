@@ -32,6 +32,8 @@ const SLOP = 4;
 
 const showLabel = (p: PlacedPin) => p.def.label ?? p.def.name;
 
+/** Parts that respond to being held down while the project runs. */
+const PRESSED = new Set(["pushbutton", "touch-pad"]);
 export function Workbench({ net, fault, hint, ghost, marked, swap }: { net: Netlist; /** Puts another board in place of the one on the bench. */ swap(type: string): void; fault: Marks; hint: Marks; ghost: ProjectDoc | null; marked: string | null }) {
   const { doc: maybeDoc, selected, select, edit, checkpoint, undo, redo, past, future } = useProject();
   const doc = maybeDoc!;
@@ -133,7 +135,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap }: { net: Netl
     }
     const hit = hitTest(doc, net, p.x, p.y);
     const end = draft || placing ? null : wireEndAt(doc, net, p.x, p.y, selected);
-    if (end && !(running && hit?.kind === "part" && doc.parts.find((x) => x.id === hit.id)!.type === "pushbutton")) {
+    if (end && !(running && hit?.kind === "part" && PRESSED.has(doc.parts.find((x) => x.id === hit.id)!.type))) {
       drag.current = { kind: "end", at: end, pin: hit?.kind === "pin" ? hit.pin.ref : null, sx: e.clientX, sy: e.clientY, moved: false };
       return;
     }
@@ -147,7 +149,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap }: { net: Netl
     if (draft) { setDraft({ ...draft, bends: [...draft.bends, p] }); return; }
     const part = hit && doc.parts.find((x) => x.id === hit.id)!;
     // A wire lying across a button mustn't stop it being pressed.
-    if (part && running && part.type === "pushbutton") { drag.current = { kind: "press", id: part.id }; setPressed(part.id); interact(part.id, { pressed: true }); return; }
+    if (part && running && PRESSED.has(part.type)) { drag.current = { kind: "press", id: part.id }; setPressed(part.id); interact(part.id, { pressed: true }); return; }
     const wire = target.closest<SVGElement>("[data-wire]");
     if (wire) { select(wire.dataset.wire!); return; }
     if (part) {

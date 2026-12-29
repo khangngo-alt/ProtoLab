@@ -17,12 +17,12 @@ type Bends = Wire["bends"];
 const around = (x: number, lane: number): Bends => [{ x, y: 21.6 + lane }, { x: 28 + lane, y: 21.6 + lane }, { x: 28 + lane, y: -3 }];
 
 /** Places parts by the hole their first leg goes in, or at "x,y" on the grid, and wires written as "uno.D13 > c9". */
-function build(code: string, parts: [id: string, type: string, hole: string, props?: Part["props"], rotation?: Part["rotation"]][], wires: [path: string, color: string, bends?: Bends][], board = "arduino-uno"): ProjectDoc {
+function build(code: string | { cpp: string; python: string }, parts: [id: string, type: string, hole: string, props?: Part["props"], rotation?: Part["rotation"]][], wires: [path: string, color: string, bends?: Bends][], board = "arduino-uno"): ProjectDoc {
   const base = newProjectDoc(board);
   const ref = (s: string): PinRef => { const [p, pin] = s.split("."); return pin ? { part: p, pin } : { part: "breadboard", pin: s }; };
   return {
     ...base,
-    files: [{ ...base.files[0], content: code }],
+    files: typeof code === "string" ? [{ ...base.files[0], content: code }] : [{ name: "sketch.ino", language: "cpp", content: code.cpp }, { name: "main.py", language: "python", content: code.python }],
     parts: [...base.parts, ...parts.map(([id, type, h, props = {}, rotation = 0]): Part => {
       const [x, y] = h.includes(",") ? h.split(",").map(Number) : [BB.x + 1 + Number(h.slice(1)), BB.y + ROW[h[0]]];
       return { id, type, x, y, rotation, props };
@@ -36,6 +36,10 @@ const PICO = "raspberry-pi-pico";
 const on = (x: number, y: number) => ({ x: BB.x + x, y: BB.y + y });
 /** From the Pico's 3V3 pin around the left side to the + rail at the bottom. */
 const PICO_POWER: [string, string, Bends] = ["a5 > bp1", RED, [on(6, -1.4), on(-1.6, -1.4), on(-1.6, 20)]];
+
+const ESP = "esp32-devkit";
+/** From the ESP32's 3V3 pin around the left side to the + rail at the top. */
+const ESP_POWER: [string, string, Bends] = ["j1 > tp1", RED, [on(2, 17.4), on(-1.6, 17.4), on(-1.6, 2)]];
 
 export const TEMPLATES: Template[] = [
   {
@@ -726,5 +730,253 @@ while True:
 `, [["screen1", "oled", "13,-29", { address: "0x3C" }], ["climate1", "dht", "i23", { kind: "DHT11" }], ["r1", "resistor", "j20", { ohms: 10_000 }, 90]],
     [["a5 > tp3", RED], ["a3 > tn1", BLACK], ["tn10 > screen1.GND", BLACK], ["tp11 > screen1.VCC", RED], ["screen1.SCL > a14", YELLOW], ["screen1.SDA > b15", BLUE],
       ["tp25 > bp25", RED, [on(34.6, 2), on(34.6, 20)]], ["j23 > bp18", RED], ["i20 > j24", GREEN], ["j26 > bn21", BLACK], ["j18 > bn15", BLACK]], PICO),
+  },
+  {
+    name: "ESP32 blink", level: "Beginner", about: "One LED on GPIO23, in both languages. Switch between C++ and Python above the code.",
+    doc: () => build({ cpp: `// Blinks an LED on GPIO23. Click Python above to see the same thing in Python.
+const int LED = 23;  // the number after GPIO
+
+void setup() {
+  pinMode(LED, OUTPUT);
+  Serial.begin(115200);
+}
+
+void loop() {
+  digitalWrite(LED, HIGH);
+  Serial.println("on");
+  delay(1000);  // thousandths of a second
+  digitalWrite(LED, LOW);
+  Serial.println("off");
+  delay(1000);
+}
+`, python: `# Blinks an LED on GPIO23. Click C++ above to see the same thing in C++.
+from machine import Pin
+import time
+
+led = Pin(23, Pin.OUT)  # the number after GPIO
+
+while True:
+    led.on()
+    print("on")
+    time.sleep(1)  # seconds
+    led.off()
+    print("off")
+    time.sleep(1)
+` }, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "green" }]], [["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j2 > bn1", BLACK]], ESP),
+  },
+  {
+    name: "Touch lamp", level: "Beginner", about: "A bare metal pad switches an LED on and off. Press Run, then touch the pad.",
+    doc: () => build({ cpp: `// Touch the pad to switch the lamp on, and again to switch it off.
+const int PAD = 4;
+const int LED = 23;
+const int LIMIT = 35;  // a touch reads lower than this
+
+bool lit = false;
+bool wasTouched = false;
+
+void setup() {
+  pinMode(LED, OUTPUT);
+  Serial.begin(115200);
+}
+
+void loop() {
+  int reading = touchRead(PAD);  // drops when a finger is on the pad
+  bool touched = reading < LIMIT;
+  if (touched && !wasTouched) {  // only at the start of each touch
+    lit = !lit;
+    digitalWrite(LED, lit);
+  }
+  wasTouched = touched;
+  Serial.println(reading);
+  delay(30);
+}
+`, python: `# Touch the pad to switch the lamp on, and again to switch it off.
+from machine import Pin, TouchPad
+import time
+
+pad = TouchPad(Pin(4))
+led = Pin(23, Pin.OUT)
+LIMIT = 250  # a touch reads lower than this
+
+lit = False
+was_touched = False
+
+while True:
+    reading = pad.read()  # drops when a finger is on the pad
+    touched = reading < LIMIT
+    if touched and not was_touched:  # only at the start of each touch
+        lit = not lit
+        led.value(lit)
+    was_touched = touched
+    print(reading)
+    time.sleep(0.03)
+` }, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["pad1", "touch-pad", "3,-3", {}, 180]], [["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j2 > bn1", BLACK], ["j5 > pad1.PAD", ORANGE]], ESP),
+  },
+  {
+    name: "Smart night light", level: "Intermediate", about: "An LED that glows brighter as the room gets darker. Touch the pad to switch it off for the night.",
+    doc: () => build({ cpp: `// The darker the room, the brighter the light. The pad switches it on and off.
+const int SENSOR = 34;  // can only read, which is all a sensor needs
+const int PAD = 4;
+const int LED = 23;
+const int LIMIT = 35;    // a touch reads lower than this
+const int DARK = 500;    // full brightness below this
+const int BRIGHT = 2000; // off above this
+
+bool enabled = true;
+bool wasTouched = false;
+
+void setup() {
+  pinMode(LED, OUTPUT);
+  Serial.begin(115200);
+}
+
+void loop() {
+  bool touched = touchRead(PAD) < LIMIT;
+  if (touched && !wasTouched) {
+    enabled = !enabled;
+  }
+  wasTouched = touched;
+
+  int light = analogRead(SENSOR);  // 0 to 4095, higher means brighter
+  int level = map(constrain(light, DARK, BRIGHT), DARK, BRIGHT, 255, 0);
+  analogWrite(LED, enabled ? level : 0);
+
+  Serial.print("light:");
+  Serial.print(light);
+  Serial.print(",level:");
+  Serial.println(enabled ? level : 0);
+  delay(30);
+}
+`, python: `# The darker the room, the brighter the light. The pad switches it on and off.
+from machine import ADC, PWM, Pin, TouchPad
+import time
+
+sensor = ADC(Pin(34), atten=ADC.ATTN_11DB)  # measures all the way to 3.3 V
+pad = TouchPad(Pin(4))
+led = PWM(Pin(23), freq=1000, duty_u16=0)
+LIMIT = 250     # a touch reads lower than this
+DARK = 8000     # full brightness below this
+BRIGHT = 32000  # off above this
+
+enabled = True
+was_touched = False
+
+while True:
+    touched = pad.read() < LIMIT
+    if touched and not was_touched:
+        enabled = not enabled
+    was_touched = touched
+
+    light = sensor.read_u16()  # 0 to 65535, higher means brighter
+    level = 0
+    if enabled:
+        inside = min(max(light, DARK), BRIGHT)
+        level = (BRIGHT - inside) * 65535 // (BRIGHT - DARK)
+    led.duty_u16(level)
+
+    print(f"light:{light},level:{level}")
+    time.sleep(0.03)
+` }, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["sensor1", "ldr", "d20"], ["r2", "resistor", "e22", { ohms: 10_000 }], ["pad1", "touch-pad", "3,-3", {}, 180]],
+    [ESP_POWER, ["a2 > tn3", BLACK], ["j2 > bn1", BLACK], ["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j5 > pad1.PAD", ORANGE], ["a20 > tp16", RED], ["a12 > a22", BLUE, [on(13, 3.9), on(23, 3.9)]], ["a26 > tn21", BLACK]], ESP),
+  },
+  {
+    name: "Climate alarm", level: "Advanced", about: "Temperature and humidity on an OLED, and a buzzer when it gets too hot. Everything runs on 3.3V.",
+    doc: () => build({ cpp: `// Shows the climate on an OLED, and sounds an alarm when it gets too hot.
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <DHT.h>
+
+const int SDA_PIN = 25;  // an ESP32 can use almost any two pins for I2C
+const int SCL_PIN = 26;
+const int BUZZER = 32;
+const float LIMIT = 28.0;  // degrees C
+
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+DHT dht(23, DHT11);
+
+void setup() {
+  Wire.begin(SDA_PIN, SCL_PIN);  // before anything that uses I2C
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.setTextColor(SSD1306_WHITE);
+  dht.begin();
+  pinMode(BUZZER, OUTPUT);
+}
+
+// One reading: a small name with a big number under it.
+void row(int y, const char* name, float value, const char* unit) {
+  display.setTextSize(1);
+  display.setCursor(0, y);
+  display.print(name);
+  display.setTextSize(2);
+  display.setCursor(0, y + 10);
+  display.print(value, 1);
+  display.print(unit);
+}
+
+void loop() {
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+  bool tooHot = !isnan(temperature) && temperature > LIMIT;
+
+  display.clearDisplay();
+  if (isnan(temperature)) {
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print("Check the sensor");
+  } else {
+    row(0, tooHot ? "TOO HOT!" : "Temperature", temperature, " C");
+    row(34, "Humidity", humidity, " %");
+  }
+  display.display();
+
+  // The sensor needs 2 seconds between readings. Beep while waiting.
+  for (int i = 0; i < 4; i++) {
+    if (tooHot) {
+      tone(BUZZER, 1500);
+    }
+    delay(200);
+    noTone(BUZZER);
+    delay(300);
+  }
+}
+`, python: `# Shows the climate on an OLED, and sounds an alarm when it gets too hot.
+# On a real ESP32, first save ssd1306.py onto the board.
+from machine import I2C, PWM, Pin
+from ssd1306 import SSD1306_I2C
+import dht
+import time
+
+i2c = I2C(0, sda=Pin(25), scl=Pin(26))  # almost any two pins will do
+oled = SSD1306_I2C(128, 64, i2c)
+sensor = dht.DHT11(Pin(23))
+buzzer = PWM(Pin(32), freq=1500, duty_u16=0)
+LIMIT = 28  # degrees C
+
+while True:
+    too_hot = False
+    oled.fill(0)
+    try:
+        sensor.measure()
+        temperature = sensor.temperature()
+        too_hot = temperature > LIMIT
+        oled.text("TOO HOT!" if too_hot else "Temperature", 0, 0)
+        oled.text(f"{temperature} C", 0, 12)
+        oled.text("Humidity", 0, 34)
+        oled.text(f"{sensor.humidity()} %", 0, 46)
+    except OSError:  # no answer
+        oled.text("Check the sensor", 0, 0)
+    oled.show()
+
+    # The sensor needs 2 seconds between readings. Beep while waiting.
+    for i in range(4):
+        if too_hot:
+            buzzer.duty_u16(32768)  # half on, half off makes a note
+        time.sleep(0.2)
+        buzzer.duty_u16(0)
+        time.sleep(0.3)
+` }, [["screen1", "oled", "3,-29", { address: "0x3C" }], ["climate1", "dht", "i26", { kind: "DHT11" }], ["r1", "resistor", "j22", { ohms: 10_000 }, 90], ["buzzer1", "buzzer-passive", "b18"]],
+    [["j1 > bp1", RED], ["j2 > bn2", BLACK], ["a2 > tn1", BLACK], ["tn4 > screen1.GND", BLACK], ["tp5 > screen1.VCC", RED], ["screen1.SCL > a7", YELLOW], ["screen1.SDA > a8", BLUE],
+      ["tp25 > bp25", RED, [on(34.6, 2), on(34.6, 20)]], ["j26 > bp21", RED], ["j15 > h22", GREEN], ["i22 > j27", GREEN], ["j29 > bn24", BLACK], ["a10 > a18", ORANGE, [on(11, 3.9), on(19, 3.9)]], ["a21 > tn17", BLACK]], ESP),
   },
 ];

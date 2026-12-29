@@ -2,7 +2,7 @@ import type { Part, ProjectDoc } from "@protolab/shared";
 import { CONTRAST, I2C_PARTS } from "../parts/screens";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { DeviceUse, PinUse } from "../runtime/vm";
-import { codePins } from "./codePins";
+import { pinsOf } from "./codePins";
 import type { Netlist } from "./netlist";
 import { isJoined, pinOn } from "./partChecks";
 import { pinLabel, specOf } from "./board";
@@ -25,14 +25,19 @@ export function busOf(doc: ProjectDoc, net: Netlist, uses: PinUse | null): [sda:
 export function wiredBus(doc: ProjectDoc, net: Netlist): [sda: string, scl: string] {
   const board = boardPart(doc), { i2c } = specOf(doc), mine = doc.parts.filter((p) => I2C_PARTS.includes(p.type));
   const fits = ([a, b]: [string, string]) => mine.some((p) => { const at = ["SDA", "SCL"].map((leg) => net.netOf(p.id, leg)).sort().join(), to = [a, b].map((n) => net.netOf(board!.id, n)).sort().join(); return at === to; });
-  return (i2c.length > 1 && board && i2c.find(fits)) || i2c[0];
+  const pair = i2c.length > 1 && board && i2c.find(fits);
+  if (pair) return pair;
+  // An ESP32 can join any two of its output pins to its I2C block, not only neighbours.
+  const { chip, io, inputOnly } = specOf(doc), on = (p: Part, leg: string) => io.find((n) => !inputOnly?.includes(n) && net.netOf(board!.id, n) === net.netOf(p.id, leg));
+  if (chip === "esp32" && board) for (const p of mine) { const sda = on(p, "SDA"), scl = on(p, "SCL"); if (sda && scl && sda !== scl) return [sda, scl]; }
+  return i2c[0];
 }
 
 /** Mistakes with screens and with the two wires that I2C parts share. None of these are dangerous. */
 export function checkScreens(doc: ProjectDoc, net: Netlist): Finding[] {
   const board = boardPart(doc), mine = doc.parts.filter((p) => I2C_PARTS.includes(p.type)), classic = doc.parts.filter((p) => p.type === "lcd-1602");
   if (!board || !(mine.length || classic.length)) return [];
-  const out: Finding[] = [], uses = codePins(doc.files[0]), devices = uses?.devices ?? [], spec = specOf(doc), { nameOf } = spec, five = pinLabel(spec.rails.five);
+  const out: Finding[] = [], uses = pinsOf(doc), devices = uses?.devices ?? [], spec = specOf(doc), { nameOf } = spec, five = pinLabel(spec.rails.five);
   const joined = (p: Part, pin: string) => isJoined(doc, net, p.id, pin), name = (p: Part) => defOf(p.type).spoken!;
   const say = (rule: Finding["rule"], parts: Part[], title: string, message: string) => out.push({ rule, severity: "warning", parts: parts.map((p) => p.id), wires: [], title, message });
   const [SDA, SCL] = busOf(doc, net, uses), [sda, scl] = [SDA, SCL].map((n) => net.netOf(board.id, n));

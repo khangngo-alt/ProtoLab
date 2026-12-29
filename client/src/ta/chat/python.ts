@@ -5,7 +5,9 @@ import { PIR_WARM_S } from "../../parts/sensors";
 import { COPIED } from "../../runtime/python/modules";
 import { lampsOf, runsOnce, type Action, type Job, type Plan, type Show, type Task } from "./plan";
 import { layout } from "./layout";
-import { andList, type Sketch } from "./write";
+import { roughly } from "./gadgets";
+import { TOUCH_LIMIT, TOUCH_TIP } from "./motion";
+import { andList, pinText, type Sketch } from "./write";
 
 const FULL = 65535, STEP = 1285, BEEP_MS = 150, NOTE = 880;
 const sec = (ms: number) => String(+(ms / 1000).toFixed(4)), wait = (ms: number) => `time.sleep(${sec(ms)})`;
@@ -21,11 +23,13 @@ class Program {
   readonly top: string[] = []; readonly begin: string[] = []; readonly loop: string[] = [];
   private readonly helpers = new Map<string, string[]>();
   private readonly names = new Map<string, string>();
-  constructor(readonly rig: Rig) {}
+  readonly esp: boolean;
+  constructor(readonly rig: Rig) { this.esp = rig.board.chip === "esp32"; }
+  pin(n: number) { return pinText(n, this.rig.board); }
   use(...names: string[]) { for (const n of names) this.machine.add(n); }
   import(m: string) { this.plain.add(m); }
   library(module: string, name: string) { this.from.push(`from ${module} import ${name}`); this.copied(module); }
-  private copied(module: string) { if (COPIED[module]) this.explain.push(`${module} isn't built into a Pico. It works here straight away, but on a real one you first save ${COPIED[module]} onto the board.`); }
+  private copied(module: string) { if (COPIED[module]) this.explain.push(`${module} isn't built into ${this.rig.board.chip === "esp32" ? "an" : "a"} ${this.rig.board.short}. It works here straight away, but on a real one you first save ${COPIED[module]} onto the board.`); }
   tell(...t: string[]) { for (const x of t) if (!this.explain.includes(x)) this.explain.push(x); }
   helper(name: string, lines: string[]) { this.helpers.set(name, lines); }
   name(id: string, base: string) { let n = base; for (let i = 2; [...this.names.values()].includes(n); i++) n = `${base}_${i}`; this.names.set(id, n); return n; }
@@ -42,7 +46,7 @@ class Program {
       if (slow) { this.fading.add(id); this.use("PWM"); }
       this.top.push(slow ? `${n} = PWM(Pin(${l.pin}), freq=1000${l.on ? "" : `, duty_u16=${FULL}`})` : `${n} = Pin(${l.pin}, Pin.OUT${l.on ? "" : ", value=1"})${l.on ? "" : "  # HIGH keeps it dark"}`);
     }
-    if (ids.length) this.tell(`The lines at the top give each pin a name. ${this.of(ids[0])} is GP${this.lamp(ids[0]).pin}, and the number in the brackets is the one after GP.`);
+    if (ids.length) this.tell(`The lines at the top give each pin a name. ${this.of(ids[0])} is ${this.pin(this.lamp(ids[0]).pin)}, and the number in the brackets is the one after ${this.esp ? "GPIO" : "GP"}.`);
     const flipped = ids.filter((id) => !this.lamp(id).on);
     if (flipped.length) this.tell(`${andList(flipped.map((id) => this.of(id)))} is wired from the + side, so a LOW pin lights it and a HIGH pin turns it off.`);
   }
@@ -59,7 +63,7 @@ class Program {
   }
   dial(id: string) {
     const d = this.rig.dials.find((x) => x.id === id)!, n = this.name(id, d.kind === "knob" ? "knob" : "sensor");
-    this.use("ADC"); this.top.push(`${n} = ADC(Pin(${d.pin}))`); this.tell(`${n}.read_u16() measures the voltage on GP${d.pin} as a number from 0 (0 V) to 65535 (3.3 V).`);
+    this.use("ADC"); this.top.push(`${n} = ADC(Pin(${d.pin})${this.esp ? ", atten=ADC.ATTN_11DB" : ""})`); this.tell(`${n}.read_u16() measures the voltage on ${this.pin(d.pin)} as a number from 0 (0 V) to 65535 (3.3 V).`, ...(this.esp ? ["Without ATTN_11DB, an ESP32 can only measure up to about 1 V."] : []), ...roughly(this.rig.board));
     return { ...d, read: `${n}.read_u16()` };
   }
   buzzer(id: string): { on: string; off: string } {
@@ -74,13 +78,14 @@ class Program {
     this.helper("read_distance", ["# Sends a ping and turns the echo's time into centimetres.", ...block("def read_distance()", ["trig.off()", "time.sleep_us(2)", "trig.on()", "time.sleep_us(10)", "trig.off()", "us = time_pulse_us(echo, 1, 30000)  # gives up after 30 ms", "if us < 0:", "    return 400  # nothing in range", "return us // 58"])]);
     this.tell("read_distance() sends a ping and times the echo. Sound takes about 58 microseconds to travel 1 cm and back.");
   }
+  pad(id: string, limit: boolean) { this.use("TouchPad"); this.top.push(`pad = TouchPad(Pin(${this.rig.pads.find((x) => x.id === id)!.pin}))`, ...(limit ? [`LIMIT = ${TOUCH_LIMIT.python}  # a touch reads lower than this`] : [])); this.tell(TOUCH_TIP("pad.read()", limit)); return "pad.read()"; }
   climate(id: string) { const x = this.rig.climates.find((y) => y.id === id)!; this.import("dht"); this.top.push(`sensor = dht.${x.kind}(Pin(${x.pin}))`); this.tell("The sensor needs 2 seconds between readings. When it doesn't answer, measure() stops with an OSError, and the except part deals with that."); }
-  i2c() { if (this.machine.has("I2C")) return; const { board, bus } = this.rig, [sda, scl] = bus.map(board.numberOf); this.use("I2C"); this.top.push(`i2c = I2C(${(sda >> 1) & 1}, sda=Pin(${sda}), scl=Pin(${scl}))`); this.tell(`The Pico has two I2C blocks, 0 and 1. GP${sda} and GP${scl} belong to block ${(sda >> 1) & 1}.`); }
+  i2c() { if (this.machine.has("I2C")) return; const { board, bus } = this.rig, [sda, scl] = bus.map(board.numberOf); this.use("I2C"); this.top.push(`i2c = I2C(${this.esp ? 0 : (sda >> 1) & 1}, sda=Pin(${sda}), scl=Pin(${scl}))`); if (this.esp) this.tell("The ESP32 has two I2C blocks, 0 and 1. Either one works with almost any two pins, as long as the code names the ones you wired."); else this.tell(`The Pico has two I2C blocks, 0 and 1. GP${sda} and GP${scl} belong to block ${(sda >> 1) & 1}.`); }
   tilt(id: string) { const { address } = this.rig.tilts.find((t) => t.id === id)!; this.i2c(); this.library("imu", "MPU6050"); this.top.push(`tilt = MPU6050(i2c${address === 0x68 ? "" : ", 1"})${address === 0x68 ? "" : "  # 1 picks address 0x69"}`); this.tell("The sensor feels gravity, in g. Flat, all of it is on z. As it tilts, some of that moves to x or y."); }
   /** Reads the tilt in degrees. */
   angles() { this.import("math"); return ["a = tilt.accel", "right = math.degrees(math.atan2(a.x, a.z))", "back = math.degrees(math.atan2(a.y, a.z))"]; }
   screen(x: ScreenRig) {
-    if (x.kind === "oled") { this.i2c(); this.library("ssd1306", "SSD1306_I2C"); this.top.push(`oled = SSD1306_I2C(128, 64, i2c, addr=${hex(x.address!)})`); this.tell("Drawing happens in the Pico's memory. oled.show() sends the finished picture to the screen. Each letter is 8 dots wide, and positions count from the top left."); return; }
+    if (x.kind === "oled") { this.i2c(); this.library("ssd1306", "SSD1306_I2C"); this.top.push(`oled = SSD1306_I2C(128, 64, i2c, addr=${hex(x.address!)})`); this.tell("Drawing happens in the board's memory. oled.show() sends the finished picture to the screen. Each letter is 8 dots wide, and positions count from the top left."); return; }
     if (x.kind === "lcd-i2c") { this.i2c(); this.library("pico_i2c_lcd", "I2cLcd"); this.top.push(`lcd = I2cLcd(i2c, ${hex(x.address!)}, 2, 16)  # address, rows, columns`); }
     else {
       const p = x.pins!, [rs, e, ...d] = p.length === 7 ? [p[0], p[2], ...p.slice(3)] : p;
@@ -232,6 +237,11 @@ function job(g: Job, p: Program) {
       if (g.do === "steer") { const d = p.dial(g.dial); p.loop.push(`angle = ${d.read} * 180 // ${FULL}`, `turn_to(${d.rising ? "angle" : "180 - angle"})`, wait(15)); p.tell("Multiplying by 180 and dividing by 65535 turns the reading into an angle."); return; }
       const step = wait(Math.max(2, Math.round(g.ms / (g.to - g.from)))); p.loop.push(...block(`for angle in range(${g.from}, ${g.to + 1})`, ["turn_to(angle)", step]), ...block(`for angle in range(${g.to}, ${g.from - 1}, -1)`, ["turn_to(angle)", step])); p.tell("Each loop moves one degree at a time. A longer sleep makes a slower sweep."); return;
     }
+    case "feel": p.loop.push(`print(${p.pad(g.pad, false)})`, wait(g.every)); return;
+    case "tap": {
+      const read = p.pad(g.pad, true); p.lamps(g.lamps); p.top.push("lit = False", "was_touched = False");
+      p.loop.push(`touched = ${read} < LIMIT`, ...block("if touched and not was_touched", ["lit = not lit  # each new touch flips it"]), ...g.lamps.map((id) => p.setIf(id, "lit")), "was_touched = touched", wait(20)); p.tell("was_touched remembers the last look. That way one long touch counts once."); return;
+    }
     case "measure": p.sonar(g.sonar); p.loop.push("print(read_distance())", wait(g.every)); return;
     case "weather": {
       p.climate(g.climate);
@@ -249,6 +259,7 @@ function job(g: Job, p: Program) {
       if (g.on === "near") { p.sonar(g.sensor); p.top.push(`LIMIT = ${g.limit}  # cm`); cond = "read_distance() < LIMIT"; pause = 60; }
       else if (climate) { p.climate(g.sensor); p.top.push(`LIMIT = ${g.limit}  # degrees C`); cond = `sensor.temperature() ${g.on === "hot" ? ">=" : "<="} LIMIT`; pause = 2000; }
       else if (g.on === "moved") { p.top.push(`sensor = Pin(${rig.motions.find((x) => x.id === g.sensor)!.pin}, Pin.IN)`); cond = "sensor.value() == 1"; p.tell("The sensor's pin reads 1 when something moves, and stays at 1 for a few seconds."); }
+      else if (g.on === "touched") cond = `${p.pad(g.sensor, true)} < LIMIT`;
       else cond = p.hold(g.sensor);
       p.lamps(g.lamps); start.push(...lit(g.lamps, true)); stop.push(...lit(g.lamps, false));
       if (g.buzzer) { const b = p.buzzer(g.buzzer); start.push(b.on); stop.push(b.off); }
@@ -256,7 +267,7 @@ function job(g: Job, p: Program) {
       const [yes, no] = g.off ? [stop, start] : [start, stop];
       if (g.on === "moved") p.begin.push(...no, `${wait(PIR_WARM_S * 1000)}  # lets the sensor warm up`);
       if (climate) { const was = p.loop.length; either(cond, yes, no); const body = p.loop.splice(was); p.loop.push(...block("try", ["sensor.measure()", ...body]), ...block("except OSError", ["pass  # no answer from the sensor, so change nothing"])); } else either(cond, yes, no);
-      p.loop.push(wait(pause)); if (g.on !== "moved" && g.on !== "pressed") p.tell("Change LIMIT to make it react sooner or later."); return;
+      p.loop.push(wait(pause)); if (!["moved", "pressed", "touched"].includes(g.on)) p.tell("Change LIMIT to make it react sooner or later."); return;
     }
     // ---- screens and tilt ----
     case "tilts": p.tilt(g.tilt); p.loop.push(...p.angles(), `print(f"right:{right:.1f},back:{back:.1f}")`, wait(100)); return;

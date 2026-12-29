@@ -62,7 +62,7 @@ function benchOf(doc: ProjectDoc, rig: Rig): Bench {
 function pick(text: string, what: "lamp" | "button", bench: Bench): Choice | null {
   const t = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ");
   if (/\b(blink|fade|turn|print|flash|when|what|why|help|undo)\b/.test(t)) return null;
-  const pin = /\b(?:gp)?(\d+)\b/.exec(t)?.[1], list = what === "lamp" ? bench.lamps : bench.buttons;
+  const pin = /\b(?:gp(?:io)?)?(\d+)\b/.exec(t)?.[1], list = what === "lamp" ? bench.lamps : bench.buttons;
   let ids = pin ? list.filter((x) => x.pin === Number(pin)).map((x) => x.id) : /\b(all|both|every)\b/.test(t) ? list.map((x) => x.id) : what === "lamp" ? bench.lamps.filter((l) => t.includes(l.color)).map((l) => l.id) : [];
   if (what === "button") ids = ids.slice(0, 1);
   return ids.length ? (what === "lamp" ? { lamps: ids } : { button: ids[0] }) : null;
@@ -76,7 +76,7 @@ function offer(asked: Plan, doc: ProjectDoc, rig: Rig, bench: Bench, memory: Cha
   const advice = coach(doc), danger = advice.find((a) => a.kind === "danger");
   if (danger) return no(`Let's make the circuit safe before we add code. ${tell(danger)}`);
   if (asked.gadget) {
-    const g = asked.gadget, ready = [...rig.lamps, ...rig.buttons, ...rig.switches, ...rig.dials, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts];
+    const g = asked.gadget, ready = [...rig.lamps, ...rig.buttons, ...rig.switches, ...rig.dials, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts, ...rig.pads];
     for (const id of partsOf(g)) {
       if (ready.some((x) => x.id === id)) continue;
       const kind = bench.gadgets!.find((x) => x.id === id)?.kind, name = kind ? GADGET_NAME[kind] : bench.lamps.some((l) => l.id === id) ? lampName(bench.lamps, id).replace(" that isn't wired yet", "") : "button";
@@ -129,10 +129,10 @@ function answer(about: string, doc: ProjectDoc, rig: Rig, bench: Bench): string 
   switch (about) {
     case "hello": return "Hi! Tell me what you want your circuit to do, and I'll write the code for it.";
     case "thanks": return "Any time. What should it do next?";
-    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${EXAMPLES.map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple" "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves", "turn on the motor when it's hot", "write hello on the screen", "show the temperature on the LCD", "draw a smiley", "print the tilt" and "find the I2C address". Ask "what is pin 9 doing?" or "is anything on the I2C wires?" and I'll run your sketch and look.`;
+    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${[...EXAMPLES, ...(rig.board.touch ? ["turn on the LED when I touch the pad"] : [])].map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple", "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves", "turn on the motor when it's hot", "write hello on the screen", "show the temperature on the LCD", "draw a smiley", "print the tilt" and "find the I2C address". Ask "what is pin 9 doing?" or "is anything on the I2C wires?" and I'll run your sketch and look.`;
     case "pins": {
       const parts = [...bench.lamps.map((l) => ({ name: lampName(bench.lamps, l.id), pin: l.pin })), ...bench.buttons.map((b) => ({ name: "button", pin: b.pin })),
-        ...(bench.gadgets ?? []).filter((g) => !["rgb", "digit", "lcd", "oled", "tilt"].includes(g.kind) && !rig.motors.some((m) => m.id === g.id) && !rig.sonars.some((x) => x.id === g.id)).map((g) => ({ name: GADGET_NAME[g.kind], pin: [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.servos, ...rig.climates, ...rig.motions].find((x) => x.id === g.id)?.pin }))];
+        ...(bench.gadgets ?? []).filter((g) => !["rgb", "digit", "lcd", "oled", "tilt"].includes(g.kind) && !rig.motors.some((m) => m.id === g.id) && !rig.sonars.some((x) => x.id === g.id)).map((g) => ({ name: GADGET_NAME[g.kind], pin: [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.servos, ...rig.climates, ...rig.motions, ...rig.pads].find((x) => x.id === g.id)?.pin }))];
       const bus = [...rig.screens.filter((x) => x.address), ...rig.tilts].map((x) => `the ${GADGET_NAME[bench.gadgets!.find((g) => g.id === x.id)!.kind]} (address ${hex(x.address!)})`);
       const wide = [...(bus.length ? [`${upper(andList(bus))} ${bus.length > 1 ? "share" : "uses"} the I2C pins, ${rig.bus[0]} for SDA and ${rig.bus[1]} for SCL.`] : []), ...rig.screens.filter((x) => x.pins).map((x) => `Your LCD has ${andList(x.pins!.map((p, i) => `${(x.pins!.length === 7 ? ["RS", "RW", "E", "D4", "D5", "D6", "D7"] : ["RS", "E", "D4", "D5", "D6", "D7"])[i]} on pin ${pinText(p, rig.board)}`))}.`), ...rig.sonars.map((x) => `Your distance sensor has Trig on pin ${pinText(x.trig, rig.board)} and Echo on pin ${pinText(x.echo, rig.board)}.`), ...rig.motors.map((x) => `Your motor's direction is set by pins ${pinText(x.a, rig.board)} and ${pinText(x.b, rig.board)}${x.speed === undefined ? "" : `, and its speed by pin ${pinText(x.speed, rig.board)}`}.`),
         ...rig.rgbs.map((x) => `Your RGB LED uses ${andList(Object.entries(x.pins).map(([c, p]) => `pin ${pinText(p, rig.board)} for ${c}`))}.`), ...rig.digits.map((x) => `Your display's segments a to g are on pins ${andList([..."abcdefg"].map((c) => pinText(x.pins[c], rig.board)))}.`)];

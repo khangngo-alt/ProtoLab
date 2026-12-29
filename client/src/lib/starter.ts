@@ -1,6 +1,6 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { boardPart, boardSpec } from "../parts/registry";
-import type { Board } from "../parts/types";
+import type { Board, Language } from "../parts/types";
 
 export const BLINK_CODE = `// Blink: pin 13 on for 1 s, then off for 1 s.
 
@@ -32,23 +32,40 @@ while True:
     print("off")
     time.sleep(1)
 `;
+/** The same two programs for an ESP32, whose own LED is on GPIO2. */
+const BLINK_ESP = BLINK_CODE.replace("Blink: pin 13", "Blink: the blue LED (GPIO2)").replace("void setup", "const int LED = 2;\n\nvoid setup").replaceAll("(13,", "(LED,").replace("9600", "115200");
+const BLINK_ESP_PYTHON = BLINK_PYTHON.replace("the Pico's own LED", "the blue LED (GPIO2)").replace('"LED"', "2");
+const STARTERS: Record<Board["chip"], Partial<Record<Language, string>>> = { avr: { cpp: BLINK_CODE }, rp2040: { python: BLINK_PYTHON }, esp32: { cpp: BLINK_ESP, python: BLINK_ESP_PYTHON } };
+const untouched = new Set(Object.values(STARTERS).flatMap((s) => Object.values(s)));
+/** Every program a new project can start with. */
+export const isStarter = (code: string) => untouched.has(code);
 const BLACK = "#24282d";
 const part = (id: string, type: string, x: number, y: number, props: Part["props"] = {}): Part => ({ id, type, x, y, rotation: 0, props });
 const file = (content: string): ProjectDoc["files"] => [{ name: "sketch.ino", language: "cpp", content }];
-const starter = (language: Board["language"]): ProjectDoc["files"][number] => (language === "python" ? { name: "main.py", language, content: BLINK_PYTHON } : file(BLINK_CODE)[0]);
+export const starter = (board: Board, language = board.language): ProjectDoc["files"][number] => ({ name: language === "python" ? "main.py" : "sketch.ino", language, content: STARTERS[board.chip][language]! });
 
 /** Small boards start out pushed into the breadboard, across its gap. */
-const START: Record<string, [id: string, x: number, y: number]> = { "arduino-uno": ["uno", 0, 0], "arduino-nano": ["nano", -1, -18], "raspberry-pi-pico": ["pico", -1, -19] };
+const START: Record<string, [id: string, x: number, y: number]> = { "arduino-uno": ["uno", 0, 0], "arduino-nano": ["nano", -1, -18], "raspberry-pi-pico": ["pico", -1, -19], "esp32-devkit": ["esp32", -1, -20] };
 export function newProjectDoc(board = "arduino-uno"): ProjectDoc {
   const [id, x, y] = START[board];
-  return { version: 1, wires: [], files: [starter(boardSpec(board)!.language)], parts: [part(id, board, x, y), part("breadboard", "breadboard-half", -3, -26)] };
+  return { version: 1, wires: [], files: [starter(boardSpec(board)!)], parts: [part(id, board, x, y), part("breadboard", "breadboard-half", -3, -26)] };
 }
-/** Puts the code for this board's language first. Code in the other language stays behind it, for when that board returns. */
+/** Puts code this board can run first. Code in another language stays behind it, for when it's wanted again. */
 export function matchCode(doc: ProjectDoc): ProjectDoc {
-  const language = boardSpec(boardPart(doc)?.type)?.language;
-  if (!language || doc.files[0].language === language) return doc;
+  const board = boardSpec(boardPart(doc)?.type);
+  if (!board) return doc;
+  const { language, content } = doc.files[0];
+  if (!board.languages.includes(language)) return speak(doc, board.language);
+  // Each board's first program blinks its own LED, so an untouched one changes with the board.
+  const own = STARTERS[board.chip][language]!;
+  return content !== own && isStarter(content) ? { ...doc, files: [{ ...doc.files[0], content: own }, ...doc.files.slice(1)] } : doc;
+}
+/** Changes the project to its code in this language, or to a first program if it has none yet. */
+export function speak(doc: ProjectDoc, language: Language): ProjectDoc {
+  const board = boardSpec(boardPart(doc)?.type);
+  if (!board?.languages.includes(language) || doc.files[0].language === language) return doc;
   const kept = doc.files.find((f) => f.language === language);
-  return { ...doc, files: [kept ?? starter(language), ...doc.files.filter((f) => f !== kept)] };
+  return matchCode({ ...doc, files: [kept ?? starter(board, language), ...doc.files.filter((f) => f !== kept)] });
 }
 
 const wire = (id: string, from: string, to: string, color: string, bends: Wire["bends"]): Wire => {

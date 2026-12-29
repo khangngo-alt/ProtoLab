@@ -125,7 +125,7 @@ class Parser {
         if (!excepts.length && !last.length) this.fail("A try block needs an except block after it, at the same indentation", line);
         return [{ k: "try", line, body, excepts, other, last }];
       }
-      case "with": return this.fail("ProtoLab doesn't have \"with\". On a Pico it is mostly for files, and there are none here.");
+      case "with": return this.fail("ProtoLab doesn't have \"with\". On a board it is mostly for files, and there are none here.");
       case "async": case "await": return this.fail("ProtoLab doesn't have async. To do several things at once, compare time.ticks_ms() with when each one last happened.");
       default: return this.simple();
     }

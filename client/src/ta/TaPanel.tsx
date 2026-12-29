@@ -24,6 +24,12 @@ function OhmsLaw({ doc, led, volts = specOf(doc).vcc }: { doc: ProjectDoc; led?:
     </>
   );
 }
+/** Where an ESP32 needs another explanation than an Arduino. */
+const ON_ESP32: Partial<Record<Topic, string>> = {
+  code: "GPIO23 in the code is the pin marked D23. The board has no idea what you wired where, so the number in the code has to match the hole the wire is in.",
+  supply: "Every pin has a highest voltage it can survive. VIN carries the 5 V from the USB cable, and without USB it takes 5 to 12 V. The board makes its own 3.3 V from that, and 3.3 V is the most any GPIO pin can take.",
+  i2c: "I2C lets many parts share two wires. SCL ticks like a clock, and on each tick SDA carries one bit. An ESP32 can use almost any two pins for it. Arduino code uses 21 for SDA and 22 for SCL unless Wire.begin() names others, and Python uses the ones you name.",
+};
 /** Where a Pico needs another explanation than an Arduino. */
 const ON_PYTHON: Partial<Record<Topic, string>> = {
   code: "Pin(15, Pin.OUT) only controls the pin marked GP15. The board has no idea what you wired where, so the number in the code has to match the hole the wire is in.",
@@ -54,7 +60,9 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   address: "Every part on the I2C wires hears every message. Each message starts with an address, like a house number on a letter, and only the part with that number answers. That is how two wires can serve many parts.",
   lcd: "The screen reads its data wires at the moment E pulses. RS tells it whether they hold a letter or a command, and RW must be LOW for writing. Each wire has its own job, so the order in the code has to match.",
   contrast: "Liquid crystal twists when it feels a voltage, and that blocks or passes the light behind it. V0 sets how strong that voltage is. Too weak and nothing shows, too strong and every cell shows.",
-  levels: "Boards don't all speak at the same voltage. An Uno's HIGH is 5 V and a Pico's is 3.3 V, and the thin layers inside a 3.3 V chip break down when they get more. Two resistors in a row share the voltage in proportion to their size. With 1 kΩ and then 2 kΩ to GND, the point between them sits at two thirds of 5 V, about 3.3 V.",
+  levels: "Boards don't all speak at the same voltage. An Uno's HIGH is 5 V and on a Pico or ESP32 it is 3.3 V, and the thin layers inside a 3.3 V chip break down when they get more. Two resistors in a row share the voltage in proportion to their size. With 1 kΩ and then 2 kΩ to GND, the point between them sits at two thirds of 5 V, about 3.3 V.",
+  touch: "Your body stores a little electric charge, and so does any piece of metal. A touch pin fills and empties the pad thousands of times a second and counts how long that takes. A finger adds its own share, so the number drops. It works through thin plastic too.",
+  esp: "Not every pin on an ESP32 is the same. 34, 35, 36 and 39 can only read and have no pull-up inside. 0, 2, 5, 12 and 15 are looked at while the board starts, so a part that pulls on them can change how it starts. 16 to 19, 21 to 23, 25 to 27, 32 and 33 are safe for anything.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 
@@ -113,7 +121,7 @@ function Main({ a, doc, shown, onShow, onApply }: { a: Advice; doc: ProjectDoc; 
         {a.moves.map((m) => <button key={m.label} className="btn btn-quiet" onClick={() => onApply(m)}>{m.label}</button>)}
         <button className="btn btn-bare" aria-expanded={why} onClick={() => setWhy(!why)}>{a.topic === "ohms" ? (why ? "Hide Ohm's Law" : "Show me Ohm's Law") : why ? "Got it" : "Why?"}</button>
       </div>
-      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} volts={a.volts} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : (specOf(doc).language === "python" && ON_PYTHON[a.topic]) || WHY[a.topic]}</div>}
+      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} volts={a.volts} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : (specOf(doc).chip === "esp32" ? ON_ESP32[a.topic] : specOf(doc).language === "python" && ON_PYTHON[a.topic]) || WHY[a.topic]}</div>}
     </article>
   );
 }

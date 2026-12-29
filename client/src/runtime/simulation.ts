@@ -1,7 +1,7 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { pwmSlices } from "../circuit/meter";
 import { buildNetlist } from "../circuit/netlist";
-import { analogRange, pinLabel, specOf } from "../circuit/board";
+import { analogRange, noPin, pinLabel, specOf } from "../circuit/board";
 import { inspect, type Finding } from "../circuit/rules";
 import { tooHigh } from "../circuit/voltChecks";
 import { solveDoc, type Solution } from "../circuit/solveDoc";
@@ -9,15 +9,16 @@ import { ACTIVE_HZ } from "../parts/buzzers";
 import { MOTOR_DRAG_V, MOTOR_FULL_V, MOTOR_START_V, SERVO_MAX_US, SERVO_MIN_US, SERVO_SPEED } from "../parts/motors";
 import { Devices, type Bench, type ScreenView } from "./devices";
 import { CLIMATE, DHT_LIMITS, dhtKind, PIR_HOLD_S, PIR_WARM_S, RANGE, US_PER_CM } from "../parts/sensors";
-import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
+import { boardPart, defOf, findDef } from "../parts/registry";
 import { LED_BURN_A } from "../parts/led";
 import type { Board, Interaction, PinState, PinStates } from "../parts/types";
 import { compile } from "./cpp/compile";
+import { targetOf } from "./cpp/target";
 import { CodeError } from "./errors";
-import type { Hardware } from "./natives";
+import type { Esp32, Hardware } from "./natives";
 import { Recorder, restsAt, type Level } from "./signals";
 import { compilePython } from "./python/compile";
-import { exportsOf, onBoard, type PicoHardware } from "./python/modules";
+import { exportsOf, onBoard, type BoardHardware } from "./python/modules";
 import { VM, type Runner } from "./vm";
 
 export interface LedState { current: number; brightness: number; burned: boolean }
@@ -78,6 +79,14 @@ const PING_US = 460, NO_ECHO_US = 38_000;
 const DHT_EVERY_US = 2_000_000;
 /** What a Pico's PWM runs at when the code never says, and how long one letter takes to print over USB. */
 const PWM_START_HZ = 1907, USB_US = 20;
+/** The same for an ESP32. A new PWM pin starts half on, and printing goes at 115200. */
+const ESP_START_HZ = 5000, ESP_PRINT_US = 87;
+/** The most volts an ESP32 pin can measure at each setting, from ATTN_0DB to ATTN_11DB. The last really reads a little past 3.3. */
+const ATTEN_V = [1, 1.34, 2, 3.3];
+/** An ESP32's PWM clock. The frequency times the number of steps can't pass it. */
+const LEDC_CLOCK = 80e6;
+/** What touchRead() gives for an empty pin, a pin with a pad, and a pad with a finger on it. */
+const TOUCHED = { bare: 78, pad: 62, finger: 12 };
 /** A motor gets most of the way to a new speed in this time. */
 const MOTOR_LAG_US = 80_000;
 /** Enough for every PWM and sensor combination in use at once. */
@@ -121,7 +130,7 @@ export class Simulation {
       sim.mark();
       make(rec, name, Math.max(vm.wakeAt, vm.time));
     },
-    output: (pin) => { const name = sim.pinName(pin); if (!sim.analogOnly(name)) sim.set(name, { mode: 1, level: 0 }); },
+    output: (pin) => { const name = sim.pinName(pin); if (!sim.undrivable(name)) sim.set(name, { mode: 1, level: 0 }); },
     release: (pin) => sim.set(sim.pinName(pin), { mode: 2, level: 1 }),
     report: (f) => sim.report({ parts: [], wires: [], ...f }),
   }; }
@@ -145,6 +154,11 @@ export class Simulation {
   private readonly watches = new Map<string, { level: Level | null; changed(level: 0 | 1): void }>();
   /** A Pico's pins share eight PWM timers, two neighbours to each. */
   private slices: { hz: number; duty: [number, number]; on: Set<number>; set: Set<number> }[] = [];
+  /** Pins an ESP32 sketch gave their own PWM. */
+  private readonly ledcs = new Map<number, { hz: number; bits: number; duty: number }>();
+  /** How far each ESP32 pin can measure, with null for all the others, and the bits in each reading. */
+  private readonly atten = new Map<number | null, number>();
+  private bits = 12;
   private readonly pirs = new Map<string, { on: number; until: number }>();
   private readonly spin = new Map<string, number>();
   /** Volts times microseconds across each motor in this window. */
@@ -178,7 +192,7 @@ export class Simulation {
     this.net = buildNetlist(doc);
     const board = boardPart(doc);
     this.board = board?.id;
-    this.spec = boardSpec(board?.type);
+    this.spec = board && specOf(doc);
     this.devices = new Devices(this.bench());
     this.trackCaps();
     this.trackParts();
@@ -191,9 +205,9 @@ export class Simulation {
   }
 
   private load(code: string): (at: number) => Runner {
-    if (this.spec!.language === "cpp") { const program = compile(code); return (at) => new VM(program, this.hardware(), at); }
-    const program = compilePython(code, { exports: exportsOf });
-    return (at) => onBoard(program, this.pico(), at);
+    if (this.spec!.language === "cpp") { const program = compile(code, targetOf(this.spec!.chip)); return (at) => new VM(program, this.hardware(), at); }
+    const program = compilePython(code, { exports: (m) => exportsOf(m, this.spec!.chip) });
+    return (at) => onBoard(program, this.forPython(), at);
   }
   private get clock() { return this.vm?.time ?? this.idleClock; }
   get timeMs() { return this.clock / 1000; }
@@ -355,7 +369,7 @@ export class Simulation {
   private restart() {
     this.settle();
     for (const name in this.regs) delete this.regs[name];
-    this.toning = null; this.watches.clear(); this.slices = []; this.servos = []; this.dhts = []; this.rx.length = 0; this.byteUs = 0; this.txEnd = 0; this.sagged = 0;
+    this.toning = null; this.watches.clear(); this.slices = []; this.ledcs.clear(); this.atten.clear(); this.bits = 12; this.servos = []; this.dhts = []; this.rx.length = 0; this.byteUs = 0; this.txEnd = 0; this.sagged = 0;
     this.devices.restart();
     this.bootAt = this.clock + BOOT_US;
     this.vm = this.boot!(this.clock);
@@ -392,7 +406,7 @@ export class Simulation {
   private report(f: Finding) { const k = `${f.rule}:${f.parts}:${f.title}`; if (!this.found.has(k)) this.found.set(k, f); }
 
   private pinState(r: { mode: 0 | 1 | 2 | 3; duty?: number; hz?: number }, level: 0 | 1): PinState {
-    return r.mode === 1 ? { mode: "output", level, ...(r.duty !== undefined && { duty: r.duty, ...(r.hz && { hz: r.hz }) }) } : { mode: r.mode === 3 ? "input_pulldown" : r.mode === 2 || (level && this.spec!.language === "cpp") ? "input_pullup" : "input", level: 0 };
+    return r.mode === 1 ? { mode: "output", level, ...(r.duty !== undefined && { duty: r.duty, ...(r.hz && { hz: r.hz }) }) } : { mode: r.mode === 3 ? "input_pulldown" : r.mode === 2 || (level && this.spec!.chip === "avr") ? "input_pullup" : "input", level: 0 };
   }
 
   private pins(): PinStates { return Object.fromEntries(Object.entries(this.regs).map(([k, r]) => [k, this.dead.has(k) ? { mode: "input", level: 0 } : this.pinState(r, r.level)])); }
@@ -539,10 +553,9 @@ export class Simulation {
   private silence() { const pin = this.toning?.pin; this.toning = null; if (pin && this.regs[pin]?.hz) this.set(pin, { level: 0 }); }
 
   private pinName(n: number): string {
-    const { io, inner, short, language, nameOf } = this.spec!, name = nameOf(n);
+    const { io, inner, nameOf } = this.spec!, name = nameOf(n);
     if (io.includes(name) || inner.includes(name)) return name;
-    if (language === "python") throw new CodeError(`A ${short} has no pin ${n} you can use. Its pins are ${io[0]} to ${io.at(-1)}, and the number is the one after GP.`, 0);
-    throw new CodeError(`${/^[AEIOU]/.test(short) ? "An" : "A"} ${short} has no pin ${n > 13 && n < 22 ? name : n}. Use 0 to 13, or A0 to ${io.at(-1)}.`, 0);
+    throw new CodeError(noPin(this.spec!, n), 0);
   }
   /** A pin that only reaches something on the board, so the circuit has nothing to say about it. */
   private inner(name: string) { return this.spec!.inner.includes(name); }
@@ -552,6 +565,16 @@ export class Simulation {
     this.report({
       rule: "analog-only", severity: "warning", parts: [this.board!], wires: [], title: `${name} only works with analogRead()`,
       message: `A6 and A7 on a Nano go straight to the part of the chip that measures voltage, so digitalRead() and digitalWrite() do nothing there. Use D2 to D13, or A0 to A5, for this job.`,
+    });
+    return true;
+  }
+  private get esp() { return this.spec?.chip === "esp32"; }
+  /** True, with a note for the student, when this pin can't switch anything. */
+  private undrivable(name: string): boolean {
+    if (!this.spec!.inputOnly?.includes(name)) return this.analogOnly(name);
+    this.report({
+      rule: "input-only", severity: "warning", parts: [this.board!], wires: [], title: `${name} can only read`,
+      message: `GPIO34, 35, 36 and 39 have nothing inside to switch a pin on or off, so your code's request does nothing. Move the wire to another pin, such as GPIO23, and change the number in your code to match.`,
     });
     return true;
   }
@@ -611,6 +634,8 @@ export class Simulation {
   }
   /** What the code sees. A Pico measures in 4096 steps and stretches them to fill 16 bits. */
   private reading(raw: number, steps: number) { if (this.spec!.reading < steps) return raw; const x = Math.round((raw * 4095) / (steps - 1)); return (x << 4) | (x >> 8); }
+  /** analogRead() on an ESP32 sketch that asked for more or fewer bits. */
+  private scaled(v: number) { return this.bits === 12 || this.python ? v : this.bits < 12 ? v >> (12 - this.bits) : v << (this.bits - 12); }
   private get python() { return this.spec?.language === "python"; }
   private reportFloating(name: string) {
     const analog = this.spec!.analog.includes(name);
@@ -643,6 +668,7 @@ export class Simulation {
   }
   /** Asks the sensor on a pin for its four bytes. Null when nothing answers. */
   private askDht(name: string, expected: "DHT11" | "DHT22", type: number | string = expected.slice(3)): number[] | null {
+    if (this.undrivable(name)) return null; // the board has to pull the wire LOW to ask
     const s = this.now(), pin = this.net.netOf(this.board!, name), feed = this.spec!.rails.signal === "3V3" ? "3V3" : "5V";
     const part = this.dead.has(name) ? undefined : this.doc.parts.find((p) => p.type === "dht" && this.net.netOf(p.id, "DATA") === pin && this.powered(p.id, s));
     const began = this.vm!.time, line = (v: 0 | 1, at: number) => this.recorder?.put(name, { t: began + at, k: "level", v });
@@ -668,14 +694,88 @@ export class Simulation {
     return bytes;
   }
 
-  /** What Python on a Pico can reach. */
-  private pico(): PicoHardware {
+  /** Volts this pin can measure before the reading tops out. */
+  private rangeOf(p: number) { return this.esp ? ATTEN_V[this.atten.get(p) ?? this.atten.get(null) ?? (this.python ? 0 : 3)] : this.spec!.vcc; }
+  /** The voltage on a pin an ESP32 is measuring, no higher than its range. */
+  private measured(p: number, name: string, s: Solution): number {
+    const v = s.voltage(this.board!, name), range = this.rangeOf(p);
+    if (this.esp && range < this.spec!.vcc && v > range * 1.03) this.report({
+      rule: "adc-range", severity: "warning", parts: [this.board!], wires: [], title: `${name} is reading its maximum`,
+      message: `This pin has ${v.toFixed(1)} V on it, but it is set to measure only up to about ${range} V, so everything above that gives the same number. ${this.python ? `Widen the range where you create it: ADC(Pin(${p}), atten=ADC.ATTN_11DB).` : "Use analogSetAttenuation(ADC_11db); to widen the range."}`,
+    });
+    if (this.esp && (p < 32 || p > 39)) this.report({
+      rule: "adc-wifi", severity: "info", parts: [this.board!], wires: [], title: `Tip: ${name} can't measure while Wi-Fi is on`,
+      message: "It works fine here. If you ever add Wi-Fi to this project, move the wire to GPIO32 to 36 or 39 first. The radio uses the measuring circuit behind all the others.",
+    });
+    return Math.max(0, Math.min(v, range));
+  }
+  private readonly espOnly: Esp32 = {
+    ledcAttach: (p, hz, bits) => {
+      const name = this.pinName(p);
+      if (this.undrivable(name)) return false;
+      if (bits < 1 || bits > 20 || hz < 1 || hz * 2 ** bits > LEDC_CLOCK) {
+        this.report({ rule: "ledc-limit", severity: "warning", parts: [this.board!], wires: [], title: `${name} can't fade with those settings`, message: `The frequency times the number of steps can't go past 80 million, and ${hz} Hz with ${bits} bits does. Nothing was set up, so the pin stays off. ledcAttach(${p}, 5000, 8) is a good start for an LED.` });
+        return false;
+      }
+      this.ledcs.set(p, { hz, bits, duty: 0 }); this.recorder?.free(name); this.set(name, { mode: 1, level: 0 });
+      return true;
+    },
+    ledc: (p, duty) => {
+      const c = this.ledcs.get(p);
+      if (!c) { this.notAttached(p); return -1; }
+      if (duty === undefined) return c.duty;
+      const top = 2 ** c.bits - 1, name = this.pinName(p);
+      c.duty = Math.min(top + 1, duty);
+      this.set(name, duty <= 0 || duty >= top ? { mode: 1, level: duty > 0 ? 1 : 0 } : { mode: 1, level: 1, duty: duty / (top + 1), hz: c.hz });
+      return c.duty;
+    },
+    ledcTone: (p, hz) => {
+      const c = this.ledcs.get(p);
+      if (!c) { this.notAttached(p); return 0; }
+      Object.assign(c, { hz: hz || c.hz, bits: 10 });
+      this.espOnly.ledc(p, hz ? 512 : 0);
+      return hz;
+    },
+    ledcDetach: (p) => { if (!this.ledcs.delete(p)) return false; this.set(this.pinName(p), { mode: 0, level: 0 }); return true; },
+    touch: (p) => {
+      const name = this.pinName(p), { touch } = this.spec!;
+      if (!touch!.includes(name)) throw new CodeError(`${name} can't feel a touch. These can: ${touch!.map(this.spec!.numberOf).sort((a, b) => a - b).join(", ")}.`, 0);
+      if (this.dead.has(name)) return 0;
+      const net = this.net.netOf(this.board!, name), pads = this.doc.parts.filter((x) => x.type === "touch-pad" && this.net.netOf(x.id, "PAD") === net);
+      if (!this.now().isFloating(this.board!, name)) {
+        this.report({ rule: "touch-loaded", severity: "warning", parts: [this.board!], wires: [], title: `Something else is on ${name}`, message: "A touch pin feels tiny changes on a bare piece of metal. A resistor, an LED or a power wire on the same pin drowns them out, so it always reads near 0. Give the pad a pin of its own." });
+        return Math.floor(this.noise() * 2);
+      }
+      const at = pads.some((x) => this.act[x.id]?.pressed) ? TOUCHED.finger : pads.length ? TOUCHED.pad : TOUCHED.bare;
+      return at + Math.floor(this.noise() * 5) - 2;
+    },
+    millivolts: (p) => {
+      const name = this.pinName(p);
+      if (!this.spec!.analog.includes(name)) throw new CodeError(`${name} can't measure voltage. Only ${analogRange(this.spec!)} can.`, 0);
+      this.reg(name);
+      if (this.dead.has(name)) return 0;
+      const s = this.now();
+      if (s.isFloating(this.board!, name)) { this.reportFloating(name); return Math.round(this.noise() * 1500); }
+      return Math.round(this.measured(p, name, s) * 1000);
+    },
+    resolution: (bits) => { if (bits < 1 || bits > 16) throw new CodeError("analogReadResolution() takes 1 to 16 bits. The usual 12 gives 0 to 4095.", 0); this.bits = bits; },
+    attenuate: (p, step) => { if (!(step in ATTEN_V)) throw new CodeError("Use ADC_0db, ADC_2_5db, ADC_6db or ADC_11db here", 0); if (p !== null) this.pinName(p); else this.atten.clear(); this.atten.set(p, step); },
+  };
+  private notAttached(p: number) {
+    this.report({
+      rule: "ledc-not-attached", severity: "warning", parts: [this.board!], wires: [], title: `Pin ${p} hasn't been set up for fading`,
+      message: `Call ledcAttach(${p}, 5000, 8) in setup() first. ledcWrite() takes the pin number. Older examples give it a channel instead, which no longer works.`,
+    });
+  }
+
+  /** What Python on this board can reach. */
+  private forPython(): BoardHardware {
     const hw = this.hardware(), name = (p: number) => this.pinName(p), lastDht = new Map<number, { at: number; bytes: number[] | null; early: number }>();
-    const slice = (p: number) => (this.slices[(p >> 1) & 7] ??= { hz: PWM_START_HZ, duty: [0, 0], on: new Set(), set: new Set() });
+    const slice = (p: number) => (this.slices[this.esp ? p : (p >> 1) & 7] ??= { hz: this.esp ? ESP_START_HZ : PWM_START_HZ, duty: this.esp ? [0.5, 0.5] : [0, 0], on: new Set(), set: new Set() });
     const drive = (p: number) => { const s = slice(p), duty = s.duty[p & 1]; this.recorder?.free(name(p)); this.set(name(p), duty <= 0 || duty >= 1 ? { mode: 1, level: duty >= 1 ? 1 : 0 } : { mode: 1, level: 1, duty, hz: s.hz }); };
     return {
-      ...hw,
-      exists: (p) => this.spec!.io.includes(`GP${p}`) || this.spec!.inner.includes(`GP${p}`),
+      ...hw, board: this.spec!,
+      exists: (p) => [...this.spec!.io, ...this.spec!.inner].includes(this.spec!.nameOf(p)),
       digitalWrite: (p, v) => {
         for (const s of this.slices) if (s?.on.has(p)) return; // PWM holds the pin until deinit()
         const n = name(p), r = this.reg(n);
@@ -698,7 +798,7 @@ export class Simulation {
         for (const o of s.on) drive(o);
         return { hz: s.hz, duty: s.duty[p & 1] };
       },
-      pwmOff: (p) => { const s = slice(p); if (s.on.delete(p)) { s.set.delete(p); s.duty[p & 1] = 0; this.set(name(p), { mode: 1, level: 0 }); } },
+      pwmOff: (p) => { const s = slice(p); if (s.on.delete(p)) { s.set.delete(p); s.duty[p & 1] = 0; if (this.esp) delete this.slices[p]; this.set(name(p), { mode: 1, level: 0 }); } },
       pulse: (p, level, timeout) => {
         const n = name(p), vm = this.vm!;
         this.reg(n);
@@ -714,7 +814,7 @@ export class Simulation {
         };
       },
       watch: (p, changed) => { if (changed) { this.watches.set(name(p), { level: null, changed }); this.look(); } else this.watches.delete(name(p)); },
-      print: (text) => { this.out += text; const vm = this.vm!; vm.wakeAt = Math.max(vm.wakeAt, vm.time) + text.length * USB_US; },
+      print: (text) => { this.out += text; const vm = this.vm!; vm.wakeAt = Math.max(vm.wakeAt, vm.time) + text.length * (this.esp ? ESP_PRINT_US : USB_US); },
       typed: () => this.rx,
       dht: (p, kind) => {
         const was = lastDht.get(p);
@@ -731,19 +831,28 @@ export class Simulation {
       pinMode: (p, m) => {
         const mode = (m === 1 || m === 2 || m === 3 ? m : 0) as 0 | 1 | 2 | 3;
         const name = this.pinName(p);
-        if (mode === 1 && this.analogOnly(name)) return;
+        if (mode === 1 && this.undrivable(name)) return;
+        this.ledcs.delete(p);
+        if (mode > 1 && this.spec!.inputOnly?.includes(name)) this.report({
+          rule: "no-pull", severity: "warning", parts: [this.board!], wires: [], title: `${name} has no ${mode === 2 ? "pull-up" : "pull-down"} inside`,
+          message: `GPIO34, 35, 36 and 39 ignore ${this.python ? `Pin.PULL_${mode === 2 ? "UP" : "DOWN"}` : `INPUT_PULL${mode === 2 ? "UP" : "DOWN"}`}, so nothing holds the pin steady while a button is open. Add a 10 kΩ resistor from the pin to ${mode === 2 ? "3.3V" : "GND"}, or move the wire to another pin.`,
+        });
         this.set(name, { mode, level: mode === 2 ? 1 : mode === 0 || mode === 3 ? 0 : this.reg(name).level });
       },
       digitalWrite: (p, v) => {
         const name = this.pinName(p);
-        if (this.analogOnly(name)) return;
+        if (this.undrivable(name)) return;
+        if (this.esp && !this.python) {
+          if (this.ledcs.has(p)) return; // the pin belongs to ledcAttach() until ledcDetach() or pinMode()
+          if (this.reg(name).mode !== 1) this.report({ rule: "not-output", severity: "warning", parts: [this.board!], wires: [], title: `${name} isn't an output yet`, message: `digitalWrite() does nothing until the pin is an output. Add pinMode(${p}, OUTPUT); inside setup().` });
+        }
         // Serial keeps its two pins, whatever the sketch writes to them.
-        if (!(this.byteUs && p < 2)) this.recorder?.free(name);
+        if (!(this.byteUs && Object.values(this.spec!.serial ?? {}).includes(name))) this.recorder?.free(name);
         this.set(name, { level: v ? 1 : 0 });
       },
       analogWrite: (p, v) => {
         const name = this.pinName(p);
-        if (this.analogOnly(name)) return;
+        if (this.undrivable(name)) return;
         let pwm = name in this.spec!.pwm;
         if ((name === "D9" || name === "D10") && this.servos.some((x) => x.pin)) {
           pwm = false;
@@ -771,18 +880,18 @@ export class Simulation {
         return v >= 0.6 * vcc ? 1 : v <= 0.3 * vcc ? 0 : this.noise() < 0.5 ? 0 : 1;
       },
       analogRead: (p) => {
-        const name = this.pinName(p < this.spec!.io.length - 14 ? p + 14 : p);
+        const name = this.pinName(this.spec!.chip === "avr" && p < this.spec!.io.length - 14 ? p + 14 : p);
         if (!this.spec!.analog.includes(name)) throw new CodeError(`analogRead() only works on ${analogRange(this.spec!)}, not pin ${p}`, 0);
         this.reg(name);
         if (this.dead.has(name)) return 0;
         const s = this.now();
-        if (s.isFloating(this.board!, name)) { this.reportFloating(name); return this.reading(200 + Math.floor(this.noise() * 400), 1024); }
+        if (s.isFloating(this.board!, name)) { this.reportFloating(name); const x = 200 + Math.floor(this.noise() * 400); return this.esp ? this.scaled(this.reading(x * 4, 4096)) : this.reading(x, 1024); }
         const steps = this.spec!.reading > 1023 ? 4096 : 1024;
-        return this.reading(Math.min(steps - 1, Math.max(0, Math.floor((s.voltage(this.board!, name) / this.spec!.vcc) * steps))), steps);
+        return this.scaled(this.reading(Math.min(steps - 1, Math.max(0, Math.floor((this.measured(p, name, s) / this.rangeOf(p)) * steps))), steps));
       },
       tone: (p, hz, ms) => {
         const name = this.pinName(p);
-        if (this.analogOnly(name)) return;
+        if (this.undrivable(name)) return;
         // There is one timer for this, so a second pin has to wait for noTone() on the first.
         if (this.toning && this.regs[this.toning.pin]?.hz && this.toning.pin !== name) return;
         if (hz < 31) throw new CodeError("tone() can't play notes below 31 Hz. Use noTone() to stop the sound.", 0);
@@ -830,7 +939,7 @@ export class Simulation {
       servoNew: () => this.servos.push({ pin: null, us: 1500, min: SERVO_MIN_US, max: SERVO_MAX_US }) - 1,
       servoAttach: (id, p, min, max) => {
         const name = this.pinName(p), v = this.servos[id];
-        if (this.analogOnly(name)) return 0;
+        if (this.undrivable(name)) return 0;
         if (v.pin && v.pin !== name) this.set(v.pin, { level: 0 });
         Object.assign(v, { pin: name, min, max });
         this.pulse(v, v.us);
@@ -843,9 +952,9 @@ export class Simulation {
       servoAttached: (id) => (this.servos[id].pin ? 1 : 0),
       servoDetach: (id) => { const v = this.servos[id]; if (v.pin) this.set(v.pin, { level: 0 }); v.pin = null; },
       dhtNew: (p, type) => this.dhts.push({ pin: this.pinName(p), type, at: -Infinity, temp: NaN, humid: NaN, asked: { temp: 0, humid: 0 } }) - 1,
-      dhtBegin: (id) => { if (!this.analogOnly(this.dhts[id].pin)) this.set(this.dhts[id].pin, { mode: 2, level: 1 }); },
+      dhtBegin: (id) => { if (!this.undrivable(this.dhts[id].pin)) this.set(this.dhts[id].pin, { mode: 2, level: 1 }); },
       dhtRead: (id, what) => this.readDht(this.dhts[id], what),
-      devices: this.devices,
+      devices: this.devices, esp32: this.espOnly,
       now: () => this.vm!.time - this.bootAt,
       sleep: (us) => { this.vm!.wakeAt = this.vm!.time + us; },
     };

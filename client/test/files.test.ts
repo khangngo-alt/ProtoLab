@@ -31,9 +31,8 @@ describe.each(TEMPLATES)("template: $name", ({ doc }) => {
     let lit = false;
     for (let i = 0; i < 90; i++) {
       s.advance(100);
-      const b = d.parts.find((p) => p.type === "pushbutton");
+      const sensor = d.parts.find((p) => p.type === "ldr"), b = d.parts.find((p) => p.type === "pushbutton" || (p.type === "touch-pad" && !sensor));
       if (b && i === 5) s.interact(b.id, { pressed: true });
-      const sensor = d.parts.find((p) => p.type === "ldr");
       if (sensor && i === 5) s.interact(sensor.id, { light: 0.05 });
       for (const p of d.parts) if (i === 55) s.interact(p.id, { wave: true, temp: 40, cm: 10 });
       const now = s.snapshot();

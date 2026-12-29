@@ -16,7 +16,7 @@ export interface Task {
   act: Action;
   otherwise?: Action;
 }
-export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt";
+export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt" | "pad";
 /** One whole job for a knob, sensor, buzzer, RGB LED or display. `button` may be a pushbutton or a slide switch. */
 export type Gadget =
   | { do: "dim"; lamps: string[]; dial: string; kind: "knob" | "ldr" }
@@ -35,11 +35,14 @@ export type Motion =
   | { do: "steer"; servo: string; dial: string; kind: "knob" | "ldr" }
   | { do: "measure"; sonar: string; every: number }
   | { do: "weather"; climate: string; what: "temperature" | "humidity" | "both"; every: number }
+  /** Each touch of the pad flips the LEDs. */
+  | { do: "tap"; pad: string; lamps: string[] }
+  | { do: "feel"; pad: string; every: number }
   /** Percent of full speed. Below zero is backwards. */
   | { do: "spin"; motor: string; speed: number }
   | { do: "throttle"; motor: string; dial: string; kind: "knob" | "ldr" }
   /** Switches things on when a sensor notices something, or off if `off` is set. */
-  | { do: "react"; sensor: string; on: "near" | "hot" | "cold" | "moved" | "pressed"; limit: number; off: boolean; lamps: string[]; buzzer?: string; motor?: string };
+  | { do: "react"; sensor: string; on: "near" | "hot" | "cold" | "moved" | "pressed" | "touched"; limit: number; off: boolean; lamps: string[]; buzzer?: string; motor?: string };
 /** One whole job for a screen or the tilt sensor. `lcd` is false for the OLED. */
 export type Show =
   | { do: "words"; screen: string; lcd: boolean; text: string; scroll: boolean }

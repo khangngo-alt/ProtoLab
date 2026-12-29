@@ -1,8 +1,9 @@
 import { CodeError } from "../errors";
 import { HEADERS, isLibraryType, libraryOf, missingInclude, type LibraryType } from "../libraries";
 import { lex, type Token } from "./lexer";
+import type { Target } from "./target";
 
-export type Scalar = "void" | "bool" | "char" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "float" | "String" | "cstr" | LibraryType;
+export type Scalar = "void" | "bool" | "char" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "float" | "double" | "String" | "cstr" | LibraryType;
 export type Type = Scalar | { of: Type; len: number | null };
 
 type At = { line: number };
@@ -38,9 +39,9 @@ const REFUSED: Record<string, string> = {
 const LEVELS = [["||"], ["&&"], ["|"], ["^"], ["&"], ["==", "!="], ["<", ">", "<=", ">="], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]];
 const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]);
 
-export function parse(src: string): Program {
-  const { toks, headers } = lex(src);
-  const types: Record<string, Scalar> = { ...TYPES, ...Object.fromEntries(headers.flatMap((h) => (HEADERS[h]?.types ?? []).filter((t) => t !== "TwoWire").map((t) => [t, t]))) };
+export function parse(src: string, target: Target): Program {
+  const { toks, headers } = lex(src, target);
+  const types: Record<string, Scalar> = { ...TYPES, int: target.int, size_t: target.uint, double: target.double, ...Object.fromEntries(headers.flatMap((h) => (HEADERS[h]?.types ?? []).filter((t) => t !== "TwoWire").map((t) => [t, t]))) };
   const enumTypes = new Set<string>();
   let p = 0;
   const cur = () => toks[p];
@@ -58,7 +59,7 @@ export function parse(src: string): Program {
     return toks[p++];
   };
   const refuse = () => { if (cur().kind === "id" && Object.hasOwn(REFUSED, cur().text)) throw new CodeError(REFUSED[cur().text], cur().line);
-    const need = cur().kind === "id" && !Object.hasOwn(types, cur().text) && toks[p + 1]?.kind === "id" && missingInclude(cur().text);
+    const need = cur().kind === "id" && !Object.hasOwn(types, cur().text) && toks[p + 1]?.kind === "id" && (target.refused[cur().text] ?? missingInclude(cur().text, target.headers));
     if (need) throw new CodeError(need, cur().line);
   };
 
@@ -74,7 +75,7 @@ export function parse(src: string): Program {
       else if (accept("volatile")) continue;
       else if (accept("unsigned")) unsigned = sized = true;
       else if (accept("signed")) sized = true;
-      else if (cur().kind === "id" && !base && enumTypes.has(t)) { p++; base = "i16"; }
+      else if (cur().kind === "id" && !base && enumTypes.has(t)) { p++; base = target.int; }
       else if (cur().kind === "id" && Object.hasOwn(types, t) && (!base || (["long", "short"].includes(toks[p - 1].text) && ["int", "long"].includes(t)))) {
         if (base && t === "long") throw new CodeError("long long isn't supported. Use long.", line);
         p++;
@@ -82,7 +83,7 @@ export function parse(src: string): Program {
       } else break;
     }
     if (!base && !sized) throw new CodeError(`Expected a type but found ${show(cur())}`, line);
-    base ??= "i16";
+    base ??= target.int;
     if (unsigned) base = ({ i16: "u16", i32: "u32", char: "u8" } as Partial<Record<Scalar, Scalar>>)[base] ?? base;
     if (accept("*")) {
       if (base !== "char") throw new CodeError("Pointers aren't supported, except const char* for text.", line);
@@ -133,7 +134,7 @@ export function parse(src: string): Program {
   function primary(): Expr {
     refuse();
     const t = cur(), line = t.line;
-    if (t.kind === "num") { p++; return { k: "num", ...number(t), line }; }
+    if (t.kind === "num") { p++; return { k: "num", ...number(t, target), line }; }
     if (t.kind === "chr") { p++; return { k: "num", v: t.text.charCodeAt(0), t: "char", line }; }
     if (t.kind === "str") { let v = ""; while (cur().kind === "str") v += toks[p++].text; return { k: "str", v, line }; }
     if (accept("(")) { const e = expr(); expect(")"); return e; }
@@ -298,13 +299,14 @@ export function parse(src: string): Program {
   return prog;
 }
 
-function number(t: Token): { v: number; t: Scalar } {
+function number(t: Token, { wide, double }: Target): { v: number; t: Scalar } {
   const hex = /^0[xX]/.test(t.text);
   const m = (hex ? /^(0[xX][\da-fA-F]+)([uUlL]*)$/ : /^(.*?)([uUlLfF]*)$/).exec(t.text)!;
   const suffix = m[2].toLowerCase();
-  if (!hex && !/^0[bB]/.test(m[1]) && (/[.eE]/.test(m[1]) || suffix.includes("f"))) return { v: Math.fround(Number(m[1])), t: "float" };
+  if (!hex && !/^0[bB]/.test(m[1]) && (/[.eE]/.test(m[1]) || suffix.includes("f"))) return double === "double" && !suffix.includes("f") ? { v: Number(m[1]), t: double } : { v: Math.fround(Number(m[1])), t: "float" };
   const v = /^0\d+$/.test(m[1]) ? parseInt(m[1], 8) : Number(m[1]);
   if (!(v <= 4294967295)) throw new CodeError(`${t.text} is too large for any whole-number type`, t.line);
+  if (wide) return { v, t: suffix.includes("u") || v > 2147483647 ? "u32" : "i32" };
   const based = /^0/.test(m[1]);
   if (suffix.includes("u")) return { v, t: v > 65535 || suffix.includes("l") ? "u32" : "u16" };
   if (suffix.includes("l") || v > 65535 || (v > 32767 && !based)) return { v, t: v > 2147483647 ? "u32" : "i32" };

@@ -30,10 +30,27 @@ export interface Hardware {
   dhtNew(pin: number, type: number): number;
   dhtBegin(dht: number): void;
   dhtRead(dht: number, what: "temp" | "humid"): number;
+  /** Things only an ESP32 can do. */
+  esp32: Esp32;
   /** Screens and everything on the I2C wires. */
   devices: Devices;
   now(): number;
   sleep(us: number): void;
+}
+export interface Esp32 {
+  /** Gives a pin its own PWM. False when it can't run that fast with that many steps. */
+  ledcAttach(pin: number, hz: number, bits: number): boolean;
+  /** Without a duty, says what the duty is. */
+  ledc(pin: number, duty?: number): number;
+  ledcTone(pin: number, hz: number): number;
+  ledcDetach(pin: number): boolean;
+  touch(pin: number): number;
+  /** The voltage on a pin, in thousandths of a volt. */
+  millivolts(pin: number): number;
+  /** Bits in each analogRead(). */
+  resolution(bits: number): void;
+  /** How much of the voltage range one pin, or every pin, can measure. */
+  attenuate(pin: number | null, step: number): void;
 }
 export interface Native {
   args: Type[];
@@ -78,6 +95,20 @@ export const NATIVES: Record<string, Native> = {
   F: { args: ["cstr"], ret: "cstr", run: (_h, [s]) => s },
 };
 
+/** What the ESP32's own software adds. */
+export const ESP32_NATIVES: Record<string, Native> = {
+  ledcAttach: { args: ["u8", "u32", "u8"], ret: "bool", us: 20, run: (h, [p, hz, bits]) => (h.esp32.ledcAttach(n(p), n(hz), n(bits)) ? 1 : 0) },
+  ledcWrite: { args: ["u8", "u32"], ret: "bool", us: 5, run: (h, [p, d]) => (h.esp32.ledc(n(p), n(d)) < 0 ? 0 : 1) },
+  ledcRead: { args: ["u8"], ret: "u32", us: 3, run: (h, [p]) => Math.max(0, h.esp32.ledc(n(p))) },
+  ledcWriteTone: { args: ["u8", "u32"], ret: "u32", us: 10, run: (h, [p, hz]) => h.esp32.ledcTone(n(p), n(hz)) },
+  ledcDetach: { args: ["u8"], ret: "bool", us: 5, run: (h, [p]) => (h.esp32.ledcDetach(n(p)) ? 1 : 0) },
+  touchRead: { args: ["u8"], ret: "i32", us: 500, run: (h, [p]) => h.esp32.touch(n(p)) },
+  analogReadMilliVolts: { args: ["u8"], ret: "u32", us: 60, run: (h, [p]) => h.esp32.millivolts(n(p)) },
+  analogReadResolution: { args: ["u8"], ret: "void", run: (h, [b]) => h.esp32.resolution(n(b)) },
+  analogSetAttenuation: { args: ["u8"], ret: "void", run: (h, [a]) => h.esp32.attenuate(null, n(a)) },
+  analogSetPinAttenuation: { args: ["u8", "u8"], ret: "void", run: (h, [p, a]) => h.esp32.attenuate(n(p), n(a)) },
+};
+
 export const SERIAL: Record<string, Native> = {
   begin: { args: ["u32"], ret: "void", run: (h, [b]) => h.serialBegin(n(b)) },
   available: { args: [], ret: "i16", us: 2, run: (h) => h.serialAvailable() },
@@ -107,4 +138,11 @@ export const CONSTANTS: Record<string, { t: Scalar; v: number }> = {
   INPUT: { t: "i16", v: 0 }, OUTPUT: { t: "i16", v: 1 }, INPUT_PULLUP: { t: "i16", v: 2 }, LED_BUILTIN: { t: "i16", v: 13 },
   ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7].map((i) => [`A${i}`, { t: "i16" as const, v: 14 + i }])),
   HEX: { t: "i16", v: 16 }, DEC: { t: "i16", v: 10 }, OCT: { t: "i16", v: 8 }, BIN: { t: "i16", v: 2 }, PI: { t: "float", v: Math.fround(Math.PI) },
+};
+const numbered = (prefix: string, pins: number[]) => Object.fromEntries(pins.flatMap((v, i) => (v < 0 ? [] : [[`${prefix}${i}`, { t: "i16" as const, v }]])));
+/** The names the DevKit V1 gives its pins, and a few of its own. */
+export const ESP32_CONSTANTS: typeof CONSTANTS = {
+  LED_BUILTIN: { t: "i16", v: 2 }, INPUT_PULLDOWN: { t: "i16", v: 3 },
+  ...numbered("A", [36, -1, -1, 39, 32, 33, 34, 35, -1, -1, 4, 0, 2, 15, 13, 12, 14, 27, 25, 26]), ...numbered("T", [4, 0, 2, 15, 13, 12, 14, 27, 33, 32]),
+  ...Object.fromEntries(Object.entries({ SDA: 21, SCL: 22, TX: 1, RX: 3, MOSI: 23, MISO: 19, SCK: 18, SS: 5, ADC_0db: 0, ADC_2_5db: 1, ADC_6db: 2, ADC_11db: 3 }).map(([k, v]) => [k, { t: "i16" as const, v }])),
 };
