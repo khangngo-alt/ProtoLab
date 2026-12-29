@@ -5,6 +5,7 @@ import { inspect, pinLabel, type Finding } from "../circuit/rules";
 import { solveDoc, type Solution } from "../circuit/solveDoc";
 import { ACTIVE_HZ } from "../parts/buzzers";
 import { MOTOR_DRAG_V, MOTOR_FULL_V, MOTOR_START_V, SERVO_MAX_US, SERVO_MIN_US, SERVO_SPEED } from "../parts/motors";
+import { Devices, type Bench, type ScreenView } from "./devices";
 import { CLIMATE, DHT_LIMITS, dhtKind, PIR_HOLD_S, PIR_WARM_S, RANGE, US_PER_CM } from "../parts/sensors";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import { LED_BURN_A } from "../parts/led";
@@ -27,6 +28,8 @@ export interface Snapshot {
   live: Record<string, Record<string, number>>;
   /** Times the board has lost power and started over, and whether it is doing so now. */
   restarts: number; starting: boolean;
+  /** What every powered screen shows. */
+  screens: Record<string, ScreenView>;
 }
 /** One light: the part's id, plus the light's own name when the part has several. */
 export const lightKey = (part: string, name?: string) => (name ? `${part}.${name}` : part);
@@ -87,6 +90,21 @@ export class Simulation {
   private cycles: Record<string, number> = {};
   private sounds: Record<string, number> = {};
   private vm: VM | null = null;
+  private readonly devices = new Devices(((sim: Simulation) => ({
+    parts: () => sim.doc.parts,
+    get board() { return sim.board ?? ""; },
+    powered: (id) => sim.powered(id, sim.here()),
+    joined: (part, leg, to) => sim.net.netOf(part, leg) === ("pin" in to ? sim.net.netOf(sim.board!, sim.pinName(to.pin)) : sim.net.netOf(part, to.leg)),
+    volts: (part, leg, gnd) => { const s = sim.here(); return s.voltage(part, leg) - s.voltage(part, gnd); },
+    pinVolts: (pin) => sim.here().voltage(sim.board!, sim.pinName(pin)),
+    glow: (id) => sim.leds[lightKey(id, "backlight")]?.brightness ?? 0,
+    act: (id) => sim.act[id],
+    wait: (us) => { const vm = sim.vm!; vm.wakeAt = Math.max(vm.wakeAt, vm.time) + us; },
+    now: () => sim.clock,
+    output: (pin) => { const name = sim.pinName(pin); if (!sim.analogOnly(name)) sim.set(name, { mode: 1, level: 0 }); },
+    release: (pin) => sim.set(sim.pinName(pin), { mode: 2, level: 1 }),
+    report: (f) => sim.report({ parts: [], wires: [], ...f }),
+  }) satisfies Bench)(this));
   private program: Compiled | null = null;
   /** When the board last switched on. millis() counts from here. */
   private bootAt = 0;
@@ -242,6 +260,7 @@ export class Simulation {
     this.settle();
     for (const name in this.regs) delete this.regs[name];
     this.toning = null; this.servos = []; this.dhts = []; this.rx.length = 0; this.byteUs = 0; this.txEnd = 0; this.sagged = 0;
+    this.devices.restart();
     this.bootAt = this.clock + BOOT_US;
     this.vm = new VM(this.program!, this.hardware(), this.clock);
     this.vm.wakeAt = this.bootAt;
@@ -264,7 +283,7 @@ export class Simulation {
   }
 
   snapshot(): Snapshot {
-    return { timeMs: this.timeMs, pins: this.pins(), leds: this.leds, findings: [...this.found.values()], halted: this.halted, sounds: this.halted ? {} : this.sounds, caps: this.caps, state: this.state, live: { ...this.live }, restarts: this.restarts, starting: this.clock < this.bootAt };
+    return { timeMs: this.timeMs, pins: this.pins(), leds: this.leds, findings: [...this.found.values()], halted: this.halted, sounds: this.halted ? {} : this.sounds, caps: this.caps, state: this.state, live: { ...this.live }, screens: this.devices.views(), restarts: this.restarts, starting: this.clock < this.bootAt };
   }
 
   private fail(e: unknown) {
@@ -400,6 +419,7 @@ export class Simulation {
       this.leds[key] = { current, brightness: current < 1e-5 ? 0 : Math.min(1, Math.sqrt(current / 0.015)), burned };
     }
     this.move(span);
+    if (!this.halted) this.devices.tick(span);
     this.charge = {};
     this.cycles = {};
     this.drive = {};
@@ -447,6 +467,8 @@ export class Simulation {
     }
     return Math.max(next, t + 0.01);
   }
+  /** The circuit at this moment, with or without a sketch running. */
+  private here(): Solution { return this.vm ? this.now() : this.solveAt(this.pins()); }
   private now(): Solution {
     this.due();
     const t = this.vm!.time / 1e6, pins = this.pins();
@@ -612,6 +634,7 @@ export class Simulation {
       dhtNew: (p, type) => this.dhts.push({ pin: this.pinName(p), type, at: -Infinity, temp: NaN, humid: NaN, asked: { temp: 0, humid: 0 } }) - 1,
       dhtBegin: (id) => { if (!this.analogOnly(this.dhts[id].pin)) this.set(this.dhts[id].pin, { mode: 2, level: 1 }); },
       dhtRead: (id, what) => this.readDht(this.dhts[id], what),
+      devices: this.devices,
       now: () => this.vm!.time - this.bootAt,
       sleep: (us) => { this.vm!.wakeAt = this.vm!.time + us; },
     };

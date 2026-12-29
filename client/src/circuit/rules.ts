@@ -10,7 +10,8 @@ import { solveDoc, type CircuitState, type Solution } from "./solveDoc";
 export interface Finding {
   rule: "short-circuit" | "led-no-resistor" | "led-overcurrent" | "led-reversed" | "pin-overcurrent" | "floating-input" | "overvoltage" | "no-common-ground" | "serial-not-started"
     | "analog-only" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady"
-    | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming";
+    | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming"
+    | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;

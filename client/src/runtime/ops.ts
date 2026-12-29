@@ -49,6 +49,6 @@ export function toText(v: Value, t: Scalar, format?: number): string {
   return (n >>> 0).toString(Math.min(36, Math.max(2, format))).toUpperCase();
 }
 
-export const zero = (t: Type): Value => (typeof t === "object" ? Array.from({ length: t.len ?? 0 }, () => zero(t.of)) : t === "String" || t === "cstr" ? "" : 0);
+export const zero = (t: Type): Value => (typeof t === "object" ? Array.from({ length: t.len ?? 0 }, () => zero(t.of)) : t === "sensors_event_t" ? [0, 0, 0] : t === "String" || t === "cstr" ? "" : 0);
 export const sizeOf = (t: Type): number =>
-  typeof t === "object" ? (t.len ?? 0) * sizeOf(t.of) : { void: 1, bool: 1, char: 1, i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, String: 6, cstr: 2, Servo: 3, DHT: 28 }[t];
+  typeof t === "object" ? (t.len ?? 0) * sizeOf(t.of) : { void: 1, bool: 1, char: 1, i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, String: 6, cstr: 2, Servo: 3, DHT: 28, LiquidCrystal: 24, LiquidCrystal_I2C: 14, Adafruit_SSD1306: 70, Adafruit_MPU6050: 20, TwoWire: 12, sensors_event_t: 36 }[t];

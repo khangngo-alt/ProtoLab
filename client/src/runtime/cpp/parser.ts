@@ -1,5 +1,5 @@
 import { CodeError } from "../errors";
-import { isLibraryType, LIBRARIES, missingInclude, type LibraryType } from "../libraries";
+import { HEADERS, isLibraryType, libraryOf, missingInclude, type LibraryType } from "../libraries";
 import { lex, type Token } from "./lexer";
 
 export type Scalar = "void" | "bool" | "char" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "float" | "String" | "cstr" | LibraryType;
@@ -12,6 +12,8 @@ export type Expr = At & (
   | { k: "inc"; delta: 1 | -1; post: boolean; a: Expr } | { k: "assign"; op: string; to: Expr; v: Expr }
   | { k: "cond"; c: Expr; a: Expr; b: Expr } | { k: "index"; a: Expr; i: Expr }
   | { k: "call"; name: string; args: Expr[] } | { k: "method"; obj: Expr; name: string; args: Expr[] }
+  /** One value inside a library's reading, such as a.acceleration.x. */
+  | { k: "member"; obj: Expr; name: string } | { k: "addr"; a: Expr }
   | { k: "cast"; t: Scalar; a: Expr } | { k: "sizeof"; a: Expr | Type } | { k: "comma"; a: Expr; b: Expr });
 export type Init = Expr | { k: "list"; items: Init[]; line: number };
 export type Decl = At & { name: string; base: Scalar; dims: (Expr | null)[]; init?: Init; /** What a library object is created with. */ args?: Expr[]; isConst: boolean; isStatic: boolean };
@@ -38,7 +40,7 @@ const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<
 
 export function parse(src: string): Program {
   const { toks, headers } = lex(src);
-  const types: Record<string, Scalar> = { ...TYPES, ...Object.fromEntries(headers.flatMap((h) => (LIBRARIES[h] ? [[LIBRARIES[h].type, LIBRARIES[h].type]] : []))) };
+  const types: Record<string, Scalar> = { ...TYPES, ...Object.fromEntries(headers.flatMap((h) => (HEADERS[h]?.types ?? []).filter((t) => t !== "TwoWire").map((t) => [t, t]))) };
   const enumTypes = new Set<string>();
   let p = 0;
   const cur = () => toks[p];
@@ -111,9 +113,10 @@ export function parse(src: string): Program {
       const n = first ?? ident("a variable name");
       first = undefined;
       const d: Decl = { name: n.text, line: n.line, base: spec.base, dims: dims(), isConst: spec.isConst, isStatic: spec.isStatic };
+      accept("PROGMEM"); // only says where the board stores it
       if (isLibraryType(spec.base)) {
         if (d.dims.length) throw new CodeError(`ProtoLab can't make an array of ${spec.base} objects yet. Give each one its own name.`, n.line);
-        if (is("=")) throw new CodeError(`${spec.base} isn't a value you can set with =. Create it like this: ${Object.values(LIBRARIES).find((l) => l.type === spec.base)!.example}`, n.line);
+        if (is("=")) throw new CodeError(`${spec.base} isn't a value you can set with =. Create it like this: ${libraryOf(spec.base)!.example}`, n.line);
         d.args = accept("(") ? argList() : [];
         ds.push(d);
         continue;
@@ -161,7 +164,7 @@ export function parse(src: string): Program {
     for (;;) {
       const line = cur().line;
       if (accept("[")) { const i = expr(); expect("]"); e = { k: "index", a: e, i, line }; }
-      else if (accept(".")) { const n = ident("a function name"); expect("("); e = { k: "method", obj: e, name: n.text, args: argList(), line }; }
+      else if (accept(".")) { const n = ident("a function name"); e = accept("(") ? { k: "method", obj: e, name: n.text, args: argList(), line } : { k: "member", obj: e, name: n.text, line }; }
       else if (is("->") || is("::")) throw new CodeError(`${cur().text} isn't supported in ProtoLab`, line);
       else if (accept("++")) e = { k: "inc", delta: 1, post: true, a: e, line };
       else if (accept("--")) e = { k: "inc", delta: -1, post: true, a: e, line };
@@ -173,6 +176,7 @@ export function parse(src: string): Program {
     if (accept("++")) return { k: "inc", delta: 1, post: false, a: unary(), line };
     if (accept("--")) return { k: "inc", delta: -1, post: false, a: unary(), line };
     for (const op of ["!", "-", "+", "~"]) if (accept(op)) return { k: "un", op, a: unary(), line };
+    if (is("&") && toks[p + 1].kind === "id") { p++; return { k: "addr", a: postfix(), line }; }
     if (is("*") || is("&")) throw new CodeError("Pointers aren't supported in ProtoLab", line);
     if (accept("sizeof")) {
       expect("(");

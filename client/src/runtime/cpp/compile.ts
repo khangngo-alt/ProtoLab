@@ -1,6 +1,6 @@
 import { CodeError } from "../errors";
 import { CONSTANTS, NATIVES, SERIAL, STRING_METHODS, type Native } from "../natives";
-import { isLibraryType, LIBRARIES, libraryOf } from "../libraries";
+import { HEADERS, LIBRARY, libraryOf, READING, type LibraryType } from "../libraries";
 import { arith, sizeOf, wrap } from "../ops";
 import type { Compiled, CompiledFn, Instr } from "../vm";
 import { parse, type Decl, type Expr, type Fn, type Init, type Scalar, type Stmt, type Type } from "./parser";
@@ -14,7 +14,7 @@ const isNum = (t: Type): t is Num => typeof t === "string" && t in RANK;
 const isText = (t: Type): t is "String" | "cstr" => t === "String" || t === "cstr";
 const promote = (t: Scalar): Scalar => (RANK[t] === 0 ? "i16" : t);
 const common = (a: Scalar, b: Scalar): Scalar => { const [x, y] = [promote(a), promote(b)]; return RANK[x]! >= RANK[y]! ? x : y; };
-const SHOWN: Record<Scalar, string> = { void: "void", bool: "bool", char: "char", i8: "int8_t", u8: "byte", i16: "int", u16: "unsigned int", i32: "long", u32: "unsigned long", float: "float", String: "String", cstr: "text", Servo: "a Servo", DHT: "a DHT sensor" };
+const SHOWN: Record<Scalar, string> = { void: "void", bool: "bool", char: "char", i8: "int8_t", u8: "byte", i16: "int", u16: "unsigned int", i32: "long", u32: "unsigned long", float: "float", String: "String", cstr: "text", ...(Object.fromEntries(Object.entries(LIBRARY).map(([t, l]) => [t, l.spoken])) as Record<LibraryType, string>) };
 const typeName = (t: Type): string => (typeof t === "object" ? `an array of ${typeName(t.of)}` : SHOWN[t]);
 
 function distance(a: string, b: string): number {
@@ -35,6 +35,7 @@ export function compile(src: string): Compiled {
   const compiled: CompiledFn[] = [];
   const newGlobal = () => globalCount++;
   const uses: { out: boolean; value: () => number | undefined }[] = [];
+  const devices: { type: LibraryType; line: number; address?: () => number | undefined; pins?: (() => number | undefined)[] }[] = [];
 
   for (const f of prog.fns) {
     if (fnIndex.has(f.name)) throw new CodeError(`There are two functions named ${f.name}`, f.line);
@@ -111,7 +112,17 @@ export function compile(src: string): Compiled {
     args(name: string, n: { args: Type[]; optional?: number }, args: Expr[], line: number) {
       const max = n.args.length, min = max - (n.optional ?? 0);
       if (args.length < min || args.length > max) throw new CodeError(`${name}() needs ${min === max ? min : `${min} to ${max}`} value${max === 1 ? "" : "s"} in its brackets but got ${args.length}`, line);
-      args.forEach((a, i) => this.convert(this.expr(a), n.args[i], a.line));
+      args.forEach((a, i) => {
+        const want = n.args[i];
+        // These are handed over by address, so the library can use or fill in the original.
+        if (want === "TwoWire" || want === "sensors_event_t") {
+          const t = this.expr(a.k === "addr" ? a.a : a);
+          if (t !== want) throw new CodeError(`${name}() needs ${want === "TwoWire" ? "&Wire" : "a sensors_event_t, like &a,"} here but this is ${typeName(t)}`, a.line);
+          if (a.k !== "addr") throw new CodeError(`Put & in front of this, like ${want === "TwoWire" ? "&Wire" : `&${a.k === "id" ? a.name : "a"}`}. It lets the library ${want === "TwoWire" ? "use the original" : "fill in your variable"}.`, a.line);
+          return;
+        }
+        this.convert(this.expr(a), want, a.line);
+      });
     }
 
     expr(e: Expr): Type {
@@ -194,6 +205,16 @@ export function compile(src: string): Compiled {
           this.emit(line, { op: "inc", global: s.global, slot: s.slot, t: s.type, delta: e.delta, post: e.post });
           return s.type;
         }
+        case "addr": throw new CodeError("Pointers aren't supported in ProtoLab. & only works for &Wire and for sensor readings inside getEvent().", line);
+        case "member": {
+          let path = e.name, root = e.obj;
+          while (root.k === "member") { path = `${root.name}.${path}`; root = root.obj; }
+          const t = this.expr(root);
+          if (t !== "sensors_event_t") throw new CodeError(libraryOf(t) || t === "String" ? `.${e.name} needs () after it to run` : `.${e.name} doesn't work on ${typeName(t)}`, line);
+          if (!Object.hasOwn(READING, path)) throw new CodeError(`A sensor reading has ${Object.keys(READING).map((x) => `.${x}`).join(", ")}, but not .${path}`, line);
+          this.emit(line, { op: "const", v: READING[path] }); this.emit(line, { op: "index" });
+          return "float";
+        }
         case "call": return this.call(e.name, e.args, line);
         case "method": return this.method(e.obj, e.name, e.args, line);
       }
@@ -268,13 +289,23 @@ export function compile(src: string): Compiled {
       const mode = name === "pinMode" && args[1] ? this.constant(args[1]) : undefined;
       this.usesPin(args[0], name.endsWith("Write") || name === "tone" || mode === 1, name === "analogRead");
     }
-    usesPin(pin: Expr, out: boolean, analog = false) {
-      const sym = pin.k === "id" ? this.find(pin.name) : undefined, fixed = this.constant(pin);
-      uses.push({ out, value: () => {
-        const v = fixed ?? (sym && !sym.changed ? sym.start : undefined);
-        return v !== undefined && analog && v < 8 ? v + 14 : v;
-      } });
+    /** A value that never changes, once the whole sketch has been read. */
+    steady(e: Expr): () => number | undefined {
+      const sym = e.k === "id" ? this.find(e.name) : undefined, fixed = this.constant(e);
+      return () => fixed ?? (sym && !sym.changed ? sym.start : undefined);
     }
+    usesPin(pin: Expr, out: boolean, analog = false) {
+      const value = this.steady(pin);
+      uses.push({ out, value: () => { const v = value(); return v !== undefined && analog && v < 8 ? v + 14 : v; } });
+    }
+    /** Remembers the pins and I2C address a library call names. */
+    noteDevice(type: LibraryType, name: string, args: Expr[], line: number) {
+      const { pin, address } = LIBRARY[type];
+      if (pin?.in === name) { const all = pin.all ? args : args.slice(0, 1); for (const a of all) this.usesPin(a, pin.out); if (pin.all) devices.push({ type, line, pins: all.map((a) => this.steady(a)) }); }
+      if (address?.in === name) { const a = args[address.arg]; devices.push({ type, line, address: a ? this.steady(a) : () => address.or }); }
+    }
+    /** Turns a print() call's arguments into text on the stack. */
+    printed(args: Expr[], name: string, line: number) { if (args.length || name.endsWith("print")) this.textOf(args, name, line); else this.emit(line, { op: "const", v: "" }); }
     native(name: string, n: Native, args: Expr[], line: number): Type {
       this.args(name, n, args, line);
       this.emit(line, { op: "native", fn: n, argc: args.length });
@@ -324,8 +355,7 @@ export function compile(src: string): Compiled {
     method(obj: Expr, name: string, args: Expr[], line: number): Type {
       if (obj.k === "id" && obj.name === "Serial" && !this.find("Serial")) {
         if (name === "print" || name === "println") {
-          if (args.length || name === "print") this.textOf(args, `Serial.${name}`, line);
-          else this.emit(line, { op: "const", v: "" });
+          this.printed(args, `Serial.${name}`, line);
           const end = name === "println" ? "\r\n" : "";
           this.emit(line, { op: "native", fn: { args: [], ret: "void", us: 5, run: (h, [t]) => h.serialWrite(t + end) }, argc: 1 });
           return "void";
@@ -343,13 +373,22 @@ export function compile(src: string): Compiled {
       }
       const t = this.expr(obj), lib = libraryOf(t);
       if (lib) {
+        const type = t as LibraryType;
+        if (lib.print && (name === "print" || name === "println")) {
+          this.printed(args, `.${name}`, line);
+          const end = name === "println" ? "\r\n" : "", { print } = lib;
+          if (end && type.startsWith("LiquidCrystal")) devices.push({ type, line });
+          this.emit(line, { op: "native", fn: { args: [], ret: "void", us: 5, run: (h, [id, text]) => print(h, id as number, text + end) }, argc: 2 });
+          return "void";
+        }
+        if (lib.data) throw new CodeError(`A sensor reading holds values, not functions. Leave out the () after ${name}.`, line);
         if (!Object.hasOwn(lib.methods, name)) {
           const near = Object.keys(lib.methods).find((m) => m.toLowerCase() === name.toLowerCase());
-          throw new CodeError(near ? `Did you mean .${near}()? C++ cares about capital letters.` : `.${name}() isn't something ProtoLab's ${lib.type} can do. It has ${Object.keys(lib.methods).join(", ")}.`, line);
+          throw new CodeError(near ? `Did you mean .${near}()? C++ cares about capital letters.` : `.${name}() isn't something ProtoLab's ${type === "TwoWire" ? "Wire" : type} can do. It has ${[...(lib.print ? ["print"] : []), ...Object.keys(lib.methods)].join(", ")}.`, line);
         }
         const m = lib.methods[name];
         this.args(name, m, args, line);
-        if (lib.pin.in === name && args[0]) this.usesPin(args[0], lib.pin.out);
+        this.noteDevice(type, name, args, line);
         this.emit(line, { op: "native", fn: m, argc: args.length + 1 });
         if (isNum(m.ret)) this.emit(line, { op: "conv", t: m.ret });
         return m.ret;
@@ -367,12 +406,12 @@ export function compile(src: string): Compiled {
     declare(d: Decl) {
       const scope = this.atGlobal ? globals : this.scopes[this.scopes.length - 1];
       if (scope.has(d.name) || (this.atGlobal && fnIndex.has(d.name))) throw new CodeError(`${d.name} is declared twice`, d.line);
-      if (isLibraryType(d.base)) {
-        const lib = libraryOf(d.base)!;
+      const lib = libraryOf(d.base);
+      if (lib && !lib.data) {
         if (!this.atGlobal) throw new CodeError(`Create the ${d.base} above setup(), so it lasts for the whole sketch: ${lib.example}`, d.line);
-        this.args(d.name, lib.create, d.args!, d.line);
-        if (lib.pin.in === "create" && d.args![0]) this.usesPin(d.args![0], lib.pin.out);
-        this.emit(d.line, { op: "native", fn: lib.create, argc: d.args!.length });
+        this.args(d.name, lib.create!, d.args!, d.line);
+        this.noteDevice(d.base as LibraryType, "create", d.args!, d.line);
+        this.emit(d.line, { op: "native", fn: lib.create!, argc: d.args!.length });
         const slot = newGlobal();
         this.emit(d.line, { op: "store", global: true, slot });
         scope.set(d.name, { global: true, slot, type: d.base, isConst: true });
@@ -539,7 +578,9 @@ export function compile(src: string): Compiled {
     main.emit(line, { op: "store", global: true, slot });
     globals.set(name, { global: true, slot, type: "i16", isConst: true, value: v });
   };
-  for (const h of new Set(prog.headers)) for (const [name, v] of Object.entries(LIBRARIES[h]?.constants ?? {})) fixedValue(name, v, 1);
+  for (const h of new Set(prog.headers)) for (const [name, v] of Object.entries(HEADERS[h]?.constants ?? {})) fixedValue(name, v, 1);
+  const i2c = prog.headers.some((h) => HEADERS[h]?.i2c);
+  if (i2c) globals.set("Wire", { global: true, slot: newGlobal(), type: "TwoWire", isConst: true });
   let nextEnum = 0;
   for (const o of prog.order) {
     if ("decl" in o) { main.declare(o.decl); continue; }
@@ -568,6 +609,7 @@ export function compile(src: string): Compiled {
   main.jump(1, "jmp", top);
   compiled.push({ name: "main", locals: main.slots, code: main.code });
   const listed = (out: boolean) => [...new Set(uses.filter((u) => u.out === out).flatMap((u) => u.value() ?? []))].sort((a, b) => a - b);
-  const pins = { outputs: listed(true), inputs: listed(false), known: uses.every((u) => u.value() !== undefined) };
+  const pins = { outputs: listed(true), inputs: listed(false), known: uses.every((u) => u.value() !== undefined),
+    ...(i2c && { i2c }), ...(devices.length && { devices: devices.map((d) => ({ type: d.type, line: d.line, ...(d.address && { address: d.address() }), ...(d.pins && { pins: d.pins.map((x) => x()) }) })) }) };
   return { fns: compiled, globals: globalCount, main: compiled.length - 1, pins };
 }

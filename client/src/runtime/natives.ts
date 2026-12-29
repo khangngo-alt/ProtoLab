@@ -1,4 +1,5 @@
-import type { Scalar } from "./cpp/parser";
+import type { Scalar, Type } from "./cpp/parser";
+import type { Devices } from "./devices";
 import type { Value } from "./ops";
 
 /** The board, as seen by running code. Times are in microseconds of virtual time. */
@@ -29,11 +30,13 @@ export interface Hardware {
   dhtNew(pin: number, type: number): number;
   dhtBegin(dht: number): void;
   dhtRead(dht: number, what: "temp" | "humid"): number;
+  /** Screens and everything on the I2C wires. */
+  devices: Devices;
   now(): number;
   sleep(us: number): void;
 }
 export interface Native {
-  args: Scalar[];
+  args: Type[];
   /** How many trailing args may be left out. */
   optional?: number;
   ret: Scalar;
