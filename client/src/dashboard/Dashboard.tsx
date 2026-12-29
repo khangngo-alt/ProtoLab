@@ -1,0 +1,118 @@
+import type { ProjectDoc, ProjectSummary } from "@protolab/shared";
+import { Copy, FileUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { guestStore, useAuth } from "../auth/useAuth";
+import { AccountMenu } from "../lib/AccountMenu";
+import { parseProject, pickFile } from "../lib/files";
+import { Logo, messageOf } from "../lib/Logo";
+import { newProjectDoc } from "../lib/starter";
+import { TEMPLATES } from "../lib/templates";
+import { findDef } from "../parts/registry";
+import { Preview } from "./Preview";
+
+function ago(iso: string) {
+  const min = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+  const f = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  return min < 1 ? "just now" : min < 60 ? f.format(-min, "minute") : min < 1440 ? f.format(-Math.round(min / 60), "hour") : f.format(-Math.round(min / 1440), "day");
+}
+
+export function Dashboard() {
+  const { store, status } = useAuth();
+  const go = useNavigate();
+  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  const [guest, setGuest] = useState<ProjectSummary[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const templates = useMemo(() => TEMPLATES.map((t) => ({ ...t, layout: t.doc() })), []);
+
+  const load = useCallback(async () => {
+    try {
+      setProjects(await store.list());
+      setGuest(store.kind === "account" ? await guestStore.list() : []);
+    } catch (e) { setError(messageOf(e)); }
+  }, [store]);
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (job: () => Promise<unknown>) => {
+    setBusy(true); setError("");
+    try { await job(); } catch (e) { setError(messageOf(e)); } finally { setBusy(false); }
+  };
+  const create = (name: string, doc: ProjectDoc) => act(async () => { const p = await store.create(name, doc); go(`/project/${p.id}`); });
+  const importFile = () => act(async () => {
+    const f = await pickFile(".json,application/json");
+    if (!f) return;
+    const { name, doc } = parseProject(await f.text());
+    const p = await store.create(name, doc);
+    go(`/project/${p.id}`);
+  });
+  const importGuest = () => act(async () => {
+    // Each local copy is removed only once its upload has succeeded.
+    for (const { id } of guest) {
+      const p = await guestStore.get(id), made = await store.create(p.name, p.doc);
+      for (const c of (await guestStore.listCheckpoints(id)).reverse()) await store.addCheckpoint(made.id, c.name, await guestStore.getCheckpoint(id, c.id));
+      await guestStore.remove(id);
+    }
+    await load();
+  });
+  const rename = (p: ProjectSummary, name: string) => act(async () => { await store.update(p.id, { revision: p.revision, name }); await load(); });
+  const duplicate = (p: ProjectSummary) => act(async () => { const full = await store.get(p.id); await store.create(`${p.name.slice(0, 75)} copy`, full.doc); await load(); });
+  const remove = (p: ProjectSummary) => { if (confirm(`Delete "${p.name}" and its checkpoints? This can't be undone.`)) void act(async () => { await store.remove(p.id); await load(); }); };
+
+  return (
+    <div className="mx-auto max-w-6xl px-6 py-6">
+      <header className="flex items-center justify-between"><Logo /><AccountMenu /></header>
+      <div className="mt-10 flex flex-wrap items-end justify-between gap-4">
+        <h1 className="text-3xl font-semibold tracking-tight">My projects</h1>
+        <div className="flex gap-2">
+          <button className="btn btn-quiet h-9" onClick={importFile} disabled={busy}><FileUp className="size-4" />Import project</button>
+          <button className="btn btn-main h-9" onClick={() => create("Untitled project", newProjectDoc())} disabled={busy}><Plus className="size-4" />New project</button>
+        </div>
+      </div>
+      {status === "guest" && <p className="mt-2 text-sm text-mute">You're a guest, so these projects exist only in this browser.</p>}
+      {error && <p role="alert" className="mt-4 text-sm text-danger">{error}</p>}
+      {guest.length > 0 && (
+        <div className="mt-6 flex items-center justify-between gap-4 rounded-lg bg-raised px-4 py-3 text-sm">
+          <p>{guest.length === 1 ? "One guest project is" : `${guest.length} guest projects are`} still stored only in this browser.</p>
+          <button className="btn btn-main" onClick={importGuest} disabled={busy}>Move to my account</button>
+        </div>
+      )}
+      {projects?.length === 0 && <p className="mt-6 text-mute">Nothing here yet. Start with an empty bench, or pick a finished circuit below and change it.</p>}
+      <ul className="mt-6 grid gap-x-5 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
+        {projects?.map((p) => <Tile key={p.id} p={p} busy={busy} rename={rename} duplicate={duplicate} remove={remove} />)}
+      </ul>
+      <section className="mt-14 border-t border-line pt-8 pb-12">
+        <h2 className="text-lg font-semibold">Start from a template</h2>
+        <ul className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {templates.map((t) => (
+            <li key={t.name}>
+              <button className="block w-full rounded-lg text-left hover:bg-panel" disabled={busy} onClick={() => create(t.name, t.doc())}>
+                <span className="dot-grid block h-36 overflow-hidden rounded-lg border border-line p-2"><Preview layout={t.layout} /></span>
+                <span className="mt-2 block px-1 font-medium">{t.name}</span><span className="mt-0.5 block px-1 pb-1 text-sm text-mute">{t.about}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+interface TileProps { p: ProjectSummary; busy: boolean; rename(p: ProjectSummary, name: string): void; duplicate(p: ProjectSummary): void; remove(p: ProjectSummary): void }
+function Tile({ p, busy, rename, duplicate, remove }: TileProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = () => { const n = draft?.trim(); setDraft(null); if (n && n !== p.name) rename(p, n); };
+  return (
+    <li>
+      <Link to={`/project/${p.id}`} tabIndex={-1} aria-hidden className="block h-52 overflow-hidden rounded-lg border border-line bg-[#1b2128] p-2 hover:border-mute"><Preview layout={p.preview} /></Link>
+      <div className="mt-2 flex items-center gap-1 pl-1">
+        {draft === null ? <Link to={`/project/${p.id}`} className="min-w-0 flex-1 truncate font-medium hover:underline">{p.name}</Link>
+          : <input autoFocus aria-label="Project name" maxLength={80} className="field h-7 min-w-0 flex-1" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setDraft(null); }} />}
+        {([[Pencil, "Rename", () => setDraft(p.name)], [Copy, "Duplicate", () => duplicate(p)], [Trash2, "Delete", () => remove(p)]] as const).map(([Icon, label, run]) => (
+          <button key={label} className="btn btn-bare h-7 px-1.5" title={label} aria-label={`${label} ${p.name}`} disabled={busy} onClick={run}><Icon className="size-3.5" /></button>
+        ))}
+      </div>
+      <p className="flex justify-between gap-3 px-1 text-sm text-mute"><span className="truncate">{p.board ? findDef(p.board)?.name : "No board"}</span><time dateTime={p.updatedAt} className="shrink-0">{ago(p.updatedAt)}</time></p>
+    </li>
+  );
+}

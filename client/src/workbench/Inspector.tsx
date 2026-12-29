@@ -1,0 +1,77 @@
+import { RotateCw, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { PropField } from "../parts/types";
+import { defOf } from "../parts/registry";
+import { formatOhms, parseOhms } from "../parts/resistor";
+import { editWire, removeItems, rotatePart, setProp, COLOR_NAMES, WIRE_COLORS } from "./edit";
+import { useProject } from "./useProject";
+
+export function Inspector() {
+  const { doc, selected, edit, select } = useProject();
+  const part = doc?.parts.find((p) => p.id === selected), wire = doc?.wires.find((w) => w.id === selected);
+  if (!part && !wire) return null;
+  const id = selected!;
+  const remove = <button className="btn btn-bare px-2" title="Delete" aria-label="Delete" onClick={() => { edit((d) => removeItems(d, [id])); select(null); }}><Trash2 className="size-4" /></button>;
+  if (wire) return (
+    <Shell title="Wire" actions={remove}>
+      <div className="flex gap-1.5" role="group" aria-label="Wire colour">
+        {WIRE_COLORS.map((c, i) => (
+          <button key={c} aria-label={COLOR_NAMES[i]} aria-pressed={wire.color === c} onClick={() => edit((d) => editWire(d, id, { color: c }))}
+            className={`size-6 rounded-full border border-line ${wire.color === c ? "ring-2 ring-amber ring-offset-2 ring-offset-panel" : ""}`} style={{ background: c }} />
+        ))}
+      </div>
+      <p className="text-xs text-mute">Drag an end to move it. Drag a dashed circle to bend it.</p>
+    </Shell>
+  );
+  const def = defOf(part!.type);
+  return (
+    <Shell title={def.name} actions={<><button className="btn btn-bare px-2" title="Rotate (R)" aria-label="Rotate" onClick={() => edit((d) => rotatePart(d, id))}><RotateCw className="size-4" /></button>{remove}</>}>
+      <p className="text-xs text-mute">{def.summary}</p>
+      {def.fields.map((f) => f.kind === "ohms"
+        ? <OhmsField key={id + f.key} label={f.label} ohms={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
+        : f.kind === "number"
+        ? <NumberField key={id + f.key} f={f} value={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
+        : (
+          <label key={f.key} className="flex items-center justify-between gap-3 text-sm">{f.label}
+            <select className="field h-8" value={String(part!.props[f.key])} onChange={(e) => edit((d) => setProp(d, id, f.key, e.target.value))}>
+              {f.choices!.map((c) => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}
+            </select>
+          </label>
+        ))}
+    </Shell>
+  );
+}
+const Shell = ({ title, actions, children }: { title: string; actions: React.ReactNode; children: React.ReactNode }) => (
+  <section aria-label="Selected item" className="absolute bottom-3 left-3 grid w-64 gap-2 rounded-lg border border-line bg-panel p-3 shadow-xl">
+    <header className="flex items-center justify-between"><h2 className="text-sm font-semibold">{title}</h2><div className="-mr-1 flex">{actions}</div></header>
+    {children}
+  </section>
+);
+function NumberField({ f, value, save }: { f: PropField; value: number; save(v: number): void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const n = Number(text), ok = text.trim() !== "" && n >= f.min! && n <= f.max!;
+  const commit = () => { if (ok && n !== value) save(n); else setText(String(value)); };
+  return (
+    <div>
+      <label className="flex items-center justify-between gap-3 text-sm">{f.label}
+        <span className="flex items-center gap-1.5"><input className="field h-8 w-20 font-mono" inputMode="decimal" value={text} aria-invalid={!ok} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />{f.unit}</span>
+      </label>
+      {!ok && <p className="mt-1 text-xs text-danger">Between {f.min} and {f.max} {f.unit}</p>}
+    </div>
+  );
+}
+function OhmsField({ label, ohms, save }: { label: string; ohms: number; save(v: number): void }) {
+  const [text, setText] = useState(formatOhms(ohms));
+  useEffect(() => setText(formatOhms(ohms)), [ohms]);
+  const value = parseOhms(text);
+  const commit = () => { if (value !== null && value !== ohms) save(value); else setText(formatOhms(ohms)); };
+  return (
+    <div>
+      <label className="flex items-center justify-between gap-3 text-sm">{label}
+        <input className="field h-8 w-28 font-mono" value={text} aria-invalid={value === null} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+      </label>
+      {value === null && <p className="mt-1 text-xs text-danger">Try 220, 4.7k or 1M</p>}
+    </div>
+  );
+}

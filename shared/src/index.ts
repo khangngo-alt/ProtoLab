@@ -1,0 +1,71 @@
+import { z } from "zod";
+
+/** Workbench unit: 1 = 0.1 inch, the breadboard hole pitch. */
+const coord = z.number().finite().min(-10_000).max(10_000);
+const id = z.string().min(1).max(64);
+
+export const PinRefSchema = z.object({ part: id, pin: z.string().min(1).max(32) });
+
+export const PartSchema = z.object({
+  id,
+  type: z.string().min(1).max(64),
+  x: coord,
+  y: coord,
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  props: z.record(z.string().max(64), z.union([z.string().max(200), z.number(), z.boolean()])),
+});
+
+export const WireSchema = z.object({
+  id,
+  from: PinRefSchema,
+  to: PinRefSchema,
+  color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  bends: z.array(z.object({ x: coord, y: coord })).max(50),
+});
+
+export const CodeFileSchema = z.object({
+  name: z.string().min(1).max(80),
+  language: z.enum(["cpp", "python"]),
+  content: z.string().max(200_000),
+});
+
+export const ProjectDocSchema = z.object({
+  version: z.literal(1),
+  parts: z.array(PartSchema).max(500),
+  wires: z.array(WireSchema).max(2000),
+  files: z.array(CodeFileSchema).min(1).max(20),
+});
+
+export type PinRef = z.infer<typeof PinRefSchema>;
+export type Part = z.infer<typeof PartSchema>;
+export type Wire = z.infer<typeof WireSchema>;
+export type CodeFile = z.infer<typeof CodeFileSchema>;
+export type ProjectDoc = z.infer<typeof ProjectDocSchema>;
+
+export const CredentialsSchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address")).pipe(z.string().max(254)),
+  // bcrypt only reads the first 72 bytes, so longer passwords would be silently truncated.
+  password: z
+    .string()
+    .min(8, "Use at least 8 characters")
+    .refine((p) => new TextEncoder().encode(p).length <= 72, "Use at most 72 characters"),
+});
+
+export const ProjectNameSchema = z.string().trim().min(1, "Give the project a name").max(80);
+export const CreateProjectSchema = z.object({ name: ProjectNameSchema, doc: ProjectDocSchema });
+export const UpdateProjectSchema = z
+  .object({ revision: z.number().int().nonnegative(), name: ProjectNameSchema.optional(), doc: ProjectDocSchema.optional() })
+  .refine((v) => v.name !== undefined || v.doc !== undefined, "Nothing to update");
+
+export interface User { id: string; email: string }
+/** The layout without the code: enough to draw a picture of the circuit. */
+export type Preview = Pick<ProjectDoc, "parts" | "wires">;
+export interface ProjectSummary { id: string; name: string; board: string | null; revision: number; updatedAt: string; preview: Preview }
+export const CreateCheckpointSchema = z.object({ name: z.string().trim().min(1, "Give the checkpoint a name").max(80), doc: ProjectDocSchema });
+export interface Checkpoint { id: string; name: string; createdAt: string }
+export const MAX_CHECKPOINTS = 20;
+export interface Project extends ProjectSummary { doc: ProjectDoc }
+
+export const BOARD_TYPES = ["arduino-uno"] as const;
+export const boardOf = (doc: ProjectDoc): string | null =>
+  doc.parts.find((p) => (BOARD_TYPES as readonly string[]).includes(p.type))?.type ?? null;

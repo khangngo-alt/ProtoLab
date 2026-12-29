@@ -1,0 +1,25 @@
+/** What the student asked for, in a form that can be adjusted, written as code and checked. Times are in milliseconds. */
+export type Action =
+  | { do: "on" | "off"; lamps: string[] }
+  /** Repeats forever, unless `times` is set. `times` without `rest` runs once; with `rest` it repeats after a pause. */
+  | { do: "blink"; lamps: string[]; on: number; off: number; times?: number; rest?: number }
+  /** `ms` is the time to go from dark to full, and again back to dark. */
+  | { do: "fade"; lamps: string[]; ms: number }
+  | { do: "chase"; steps: { lamps: string[]; ms: number }[]; rest?: number; traffic?: boolean }
+  | { do: "print"; text: string; every?: number }
+  /** Prints a line whenever the button changes. */
+  | { do: "report"; button: string };
+export interface Task {
+  /** `hold` runs while the button is down (or once per press for things that finish). `toggle` starts and stops with each press. */
+  when: "always" | "hold" | "toggle";
+  button?: string;
+  act: Action;
+  otherwise?: Action;
+}
+export interface Plan { tasks: Task[] }
+
+export const lampsOf = (a?: Action): string[] => !a ? [] : a.do === "chase" ? [...new Set(a.steps.flatMap((s) => s.lamps))] : "lamps" in a ? a.lamps : [];
+export const runsOnce = (a: Action) => a.do === "blink" && a.times !== undefined && a.rest === undefined;
+/** Length of one full cycle. */
+export const cycle = (a?: Action): number => !a ? 0 : a.do === "blink" ? (a.on + a.off) * (a.times ?? 1) + (a.rest ?? 0) : a.do === "fade" ? a.ms * 2
+  : a.do === "chase" ? a.steps.reduce((n, s) => n + s.ms, a.rest ?? 0) : a.do === "print" ? a.every ?? 0 : 0;
