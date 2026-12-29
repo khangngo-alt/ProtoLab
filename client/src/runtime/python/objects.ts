@@ -58,7 +58,7 @@ export class Module extends Obj { constructor(readonly name: string, readonly it
 /** A class, whether the student's own or a built-in one. */
 export class Class extends Obj {
   readonly order: Class[];
-  constructor(readonly name: string, readonly bases: Class[], readonly items: Map<string, V>, /** How a built-in type is made and recognised. */ readonly native?: { make?: Run; is?: (v: V) => boolean; methods?: Record<string, Method>; get?: (self: never, name: string) => V | undefined; set?: (self: never, name: string, v: V) => boolean }) {
+  constructor(readonly name: string, readonly bases: Class[], readonly items: Map<string, V>, /** How a built-in type is made and recognised. */ readonly native?: { make?: Run; is?: (v: V) => boolean; methods?: Record<string, Method>; get?: (self: never, name: string) => V | undefined; set?: (self: never, name: string, v: V) => boolean; call?: Method }) {
     super();
     const seen: Class[] = [this];
     // A shared base comes after everything built on it.

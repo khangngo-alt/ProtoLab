@@ -1,9 +1,10 @@
 import { CodeError } from "../errors";
+import type { Runner } from "../vm";
 import { BUILTINS, METHODS_OF } from "./builtins";
 import type { Code, Program, Step } from "./compile";
 import { plain } from "./compile";
 import {
-  binary, Bound, Bytes, Class, compare, delItem, Dict, equal, ERRORS, format, Func, getItem, Instance, iterate, Iter, List, listOf, makeError, Module, Native, PyError, PySet, raise, repr, setItem, Slice, str, Super, Thing, truth, Tuple, typeName, aType, unary,
+  binary, Bound, Class, compare, delItem, Dict, ERRORS, format, Func, getItem, Instance, iterate, Iter, List, listOf, makeError, Module, Native, PyError, PySet, raise, repr, setItem, Slice, str, Super, Thing, truth, Tuple, typeName, aType, unary,
   type Caller, type Cell, type Method, type V,
 } from "./objects";
 
@@ -29,13 +30,13 @@ interface Frame {
 export type Libraries = (name: string, vm: Machine) => Module | null;
 
 /** Runs compiled Python a slice of time at a time, like the machine for Arduino code. */
-export class Machine implements Caller {
+export class Machine implements Caller, Runner {
   time: number; wakeAt: number; stop = 0;
   /** Set by a call that has to wait. Moves time on, at most to `until`, and returns the call's result once there is one. */
-  waiting: ((until: number) => unknown) | null = null;
+  waiting: ((until: number) => number | undefined) | null = null;
   line = 1;
   /** Turns what `waiting` found into a Python value. */
-  answer: (v: never) => V = (v) => v as V;
+  answer: (v: number) => V = (v) => v;
   private readonly builtins: Record<string, V>;
   private readonly globals: (V | undefined)[];
   private readonly stack: unknown[] = [];
@@ -65,7 +66,7 @@ export class Machine implements Caller {
   interrupt(fn: V, args: V[]) { if (this.calls.length < 20) this.calls.push({ fn, args }); }
   /** Call after changing `alarms`. */
   schedule() { this.nextAlarm = Math.min(Infinity, ...[...this.alarms].map((a) => a.at)); }
-  sleep(us: number) { this.wakeAt = this.time + Math.max(0, us); }
+  callable(v: V) { return v instanceof Func || v instanceof Native || v instanceof Bound || v instanceof Class || (v instanceof Instance && !!v.cls.find("__call__")) || (v instanceof Thing && !!v.cls.native!.call); }
 
   run(until: number) {
     this.stop = until;
@@ -75,7 +76,7 @@ export class Machine implements Caller {
       if (this.wakeAt > this.time) { this.time = Math.min(this.wakeAt, this.stop, Math.max(this.time, this.nextAlarm)); continue; }
       if (this.waiting) {
         const v = this.waiting(Math.min(this.stop, Math.max(this.time + 0.01, this.nextAlarm)));
-        if (v !== undefined) { this.waiting = null; this.guard(() => { this.stack[this.stack.length - 1] = this.answer(v as never); }); this.answer = (x) => x as V; }
+        if (v !== undefined) { this.waiting = null; this.guard(() => { this.stack[this.stack.length - 1] = this.answer(v); }); this.answer = (x) => x; }
         continue;
       }
       if (!this.frames.length) { this.time = Math.min(this.stop, Math.max(this.time, this.nextAlarm)); continue; }
@@ -180,6 +181,7 @@ export class Machine implements Caller {
       if ((args.length || Object.keys(names).length) && !fn.extends(ERRORS.BaseException)) raise("TypeError", "function takes 0 positional arguments", `${fn.name}() takes no inputs, because the class has no __init__`);
       return;
     }
+    if (fn instanceof Thing && fn.cls.native!.call) { this.time += US_PER_CALL; st[spot] = fn.cls.native!.call(fn as never, args, names, this); return; }
     if (fn instanceof Instance) { const f = fn.cls.find("__call__"); if (f) { this.begin(new Bound(fn, f as Func, "__call__"), args, names); return; } }
     raise("TypeError", `'${typeName(fn)}' object isn't callable`, `The brackets try to run this as a function, but it is ${aType(fn)}${fn === null ? "" : ". Look for a variable with the same name as a function."}`);
   }
@@ -383,4 +385,3 @@ export function distance(a: string, b: string): number {
   if (a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i)) return 1;
   return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2) ? 1 : 2;
 }
-export { equal, Bytes };

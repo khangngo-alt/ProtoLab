@@ -19,6 +19,10 @@ export interface Bench {
   volts(part: string, leg: string, gnd: string): number;
   /** The board's usual SDA and SCL pins, and the voltage an I2C wire needs to count as high. */
   bus: [sda: number, scl: number]; high: number;
+  /** What the code is written in, for messages. */
+  python: boolean;
+  /** Whether too much voltage has ruined this pin. */
+  dead(pin: number): boolean;
   nameOf(pin: number): string;
   /** Volts on one of the board's own pins. */
   pinVolts(pin: number): number;
@@ -50,8 +54,11 @@ class TiltChip {
 }
 const clip = (v: number, most: number) => Math.max(-most, Math.min(most, v));
 
+type Bus = [sda: number, scl: number];
 /** Every screen and I2C part on the bench, and the library objects a sketch uses to reach them. */
 export class Devices {
+  /** Where a driver's messages go, when the code chose the wires itself. */
+  private readonly routes = new WeakMap<object, { bus: Bus; bit: number }>();
   private readonly lcds = new Map<string, LcdChip>();
   private readonly oleds = new Map<string, OledChip>();
   private readonly tilts = new Map<string, TiltChip>();
@@ -76,7 +83,7 @@ export class Devices {
     for (const m of [this.lcds, this.oleds, this.tilts]) for (const id of m.keys()) if (!live.has(id)) m.delete(id);
     for (const d of this.made) if (d instanceof OledDriver && d.unsent !== null && this.bench.now() - d.unsent > FORGOT_US) {
       d.unsent = null;
-      this.bench.report({ rule: "oled-not-sent", severity: "warning", parts: parts.filter((p) => p.type === "oled").map((p) => p.id), title: "Your drawing never reached the screen", message: "The library draws into the board's memory first, so the screen doesn't flicker. Call display.display() when the picture is finished, and it appears all at once." });
+      this.bench.report({ rule: "oled-not-sent", severity: "warning", parts: parts.filter((p) => p.type === "oled").map((p) => p.id), title: "Your drawing never reached the screen", message: `The library draws into the board's memory first, so the screen doesn't flicker. Call ${this.bench.python ? "oled.show()" : "display.display()"} when the picture is finished, and it appears all at once.` });
     }
   }
   views(): Record<string, ScreenView> {
@@ -99,7 +106,7 @@ export class Devices {
   // ---- the I2C wires ----
   private startWire(bus = this.bus) { this.bus = bus; this.wire.on = true; for (const pin of bus) this.bench.release(pin); }
   /** Both wires have to rest high. Something pulling one down silences every part on them. */
-  private busFree() { return this.bus.every((pin) => this.bench.pinVolts(pin) > this.bench.high); }
+  private busFree() { return this.bus.every((pin) => !this.bench.dead(pin) && this.bench.pinVolts(pin) > this.bench.high); }
   /** The parts that answer to an address. */
   private at(address: number): Part[] {
     const [sda, scl] = this.bus;
@@ -114,6 +121,56 @@ export class Devices {
     return us;
   }
   private send(address: number, bytes: number[], heard: boolean, read = false, bit = BIT_US) { this.bench.wait(this.message(address, bytes, heard, read, bit)); }
+  // ---- I2C on wires the code chose, for Python ----
+  open(bus: Bus) { this.startWire(bus); }
+  private route(d: object) { const r = this.routes.get(d); if (r) { this.bus = r.bus; this.wire.on = true; } return r; }
+  /** Sends bytes to an address. False when nothing answers. */
+  put(bus: Bus, address: number, bytes: number[], bit: number): boolean {
+    this.bus = bus; this.wire.on = true;
+    const heard = this.at(address);
+    this.send(address, bytes, heard.length > 0, false, bit);
+    for (const p of heard) if (p.type === "mpu6050") this.write(p.id, bytes);
+    return heard.length > 0;
+  }
+  /** Reads bytes from an address, or null when nothing answers. */
+  get(bus: Bus, address: number, count: number, bit: number): number[] | null {
+    this.bus = bus; this.wire.on = true;
+    const heard = this.at(address)[0], bytes = heard ? Array.from({ length: count }, () => (heard.type === "mpu6050" ? this.register(heard.id) : 255)) : [];
+    this.send(address, bytes, !!heard, true, bit);
+    return heard ? bytes : null;
+  }
+  /** Which addresses answer. Null when something holds a wire down. */
+  scan(bus: Bus, bit: number): number[] | null {
+    this.bus = bus; this.wire.on = true;
+    if (!this.busFree()) return null;
+    const out: number[] = [];
+    for (let a = 8; a < 120; a++) { const heard = this.at(a).length > 0; this.send(a, [], heard, false, bit); if (heard) out.push(a); }
+    return out;
+  }
+  /** A graphic screen on those wires. Null when it doesn't answer. */
+  oledOpen(bus: Bus, address: number, w: number, h: number, bit: number): number | null {
+    const id = this.oledNew(w, h), d = this.oledOf(id);
+    this.routes.set(d, { bus, bit }); (d as OledDriver & { address?: number }).address = address;
+    d.bits = new Uint8Array((w * h) / 8);
+    this.route(d);
+    const heard = this.targets(d);
+    this.send(address, OLED_SETUP, heard.length > 0, false, bit);
+    if (!heard.length) return null;
+    for (const p of heard) this.oled(p.id).on = true;
+    return this.oledShow(id) ? id : null;
+  }
+  oledLight(id: number, on: boolean) { for (const p of this.targets(this.oledOf(id))) this.oled(p.id).on = on; }
+  /** A character screen on those wires. Null when it doesn't answer. */
+  lcdOpen(bus: Bus, address: number, rows: number, bit: number): number | null {
+    this.bus = bus; this.wire.on = true;
+    if (!this.at(address).some((p) => p.type === "lcd-i2c")) { this.send(address, [0], false, false, bit); return null; }
+    const id = this.lcdI2cNew(address, rows, { bus, bit }), d = this.lcdOf(id);
+    d.begin(rows); d.lamp!(true);
+    return id;
+  }
+  /** Whether a screen opened this way still answers. */
+  answers(id: number) { const d = this.made[id]; this.route(d); return this.at((d as { address?: number }).address ?? -1).length > 0; }
+
   readonly wireBegin = () => this.startWire();
   readonly wireTo = (address: number) => { this.wire.to = address & 127; this.wire.out = []; };
   readonly wireWrite = (b: number) => { this.wire.out.push(b & 255); return 1; };
@@ -122,12 +179,15 @@ export class Devices {
     this.needWire();
     const heard = this.at(to);
     this.send(to, out, heard.length > 0);
-    for (const p of heard) if (p.type === "mpu6050" && out.length) {
-      const t = this.tilt(p.id); t.pointer = out[0];
-      for (const b of out.slice(1)) { if (t.pointer === 0x6b) t.awake = !(b & 0x40); if (t.pointer === 0x1b) t.spin = (b >> 3) & 3; if (t.pointer === 0x1c) t.g = (b >> 3) & 3; t.pointer++; }
-    }
+    for (const p of heard) if (p.type === "mpu6050") this.write(p.id, out);
     this.wire.out = [];
     return heard.length ? 0 : 2;
+  }
+  /** Bytes sent to the tilt sensor: where to point, then what to put there. */
+  private write(id: string, bytes: number[]) {
+    if (!bytes.length) return;
+    const t = this.tilt(id); t.pointer = bytes[0];
+    for (const b of bytes.slice(1)) { if (t.pointer === 0x6b) t.awake = !(b & 0x40); if (t.pointer === 0x1b) t.spin = (b >> 3) & 3; if (t.pointer === 0x1c) t.g = (b >> 3) & 3; t.pointer++; }
   }
   wireRequest(address: number, count: number): number {
     this.needWire();
@@ -164,15 +224,17 @@ export class Devices {
   };
   readonly oledOf = (id: number) => this.made[id] as OledDriver;
 
-  lcdI2cNew(address: number, rows: number): number {
+  lcdI2cNew(address: number, rows: number, route?: { bus: Bus; bit: number }): number {
     const chips = () => this.at(address).filter((p) => p.type === "lcd-i2c").map((p) => this.lcd(p.id));
     // The small board on its back passes on four data lines, the light, E and RS. Half a letter takes three messages, because E has to go up and down.
     let lamp = 0;
-    const d = new LcdDriver((b, data) => {
+    const d: LcdDriver = new LcdDriver((b, data) => {
+      if (route) this.route(d);
       const c = chips();
-      for (const half of [b & 0xf0, (b << 4) & 0xf0]) { for (const e of [0, 4, 0]) this.send(address, [half | lamp | e | (data ? 1 : 0)], c.length > 0); this.bench.wait(50); }
+      for (const half of [b & 0xf0, (b << 4) & 0xf0]) { for (const e of [0, 4, 0]) this.send(address, [half | lamp | e | (data ? 1 : 0)], c.length > 0, false, route?.bit); this.bench.wait(50); }
       for (const x of c) if (data) x.data(b); else x.command(b);
-    }, (us) => this.bench.wait(us), rows, (on) => { lamp = on ? 8 : 0; this.send(address, [lamp], chips().length > 0); for (const c of chips()) c.lamp = on; });
+    }, (us) => this.bench.wait(us), rows, (on) => { lamp = on ? 8 : 0; if (route) this.route(d); this.send(address, [lamp], chips().length > 0, false, route?.bit); for (const c of chips()) c.lamp = on; });
+    if (route) { this.routes.set(d, route); return this.add(Object.assign(d, { address })); }
     const begin = d.begin.bind(d);
     d.begin = (n) => { this.startWire(); begin(n); };
     return this.add(d);
@@ -214,25 +276,28 @@ export class Devices {
     // Like the real library, this only fails when memory runs out. A missing screen goes unnoticed.
     return 1;
   }
-  private targets(d: OledDriver) { return this.at((d as OledDriver & { address?: number }).address ?? -1).filter((p) => p.type === "oled"); }
+  private targets(d: OledDriver) { this.route(d); return this.at((d as OledDriver & { address?: number }).address ?? -1).filter((p) => p.type === "oled"); }
   oledDraw(id: number): OledDriver {
     const d = this.oledOf(id);
     if (!d.bits) this.bench.report({ rule: "not-begun", severity: "warning", parts: this.bench.parts().filter((p) => p.type === "oled").map((p) => p.id), title: "The OLED screen was never started", message: "The sketch draws before calling display.begin(SSD1306_SWITCHCAPVCC, 0x3C), so there is nowhere to draw. Put that line in setup(), above the drawing." });
     else d.unsent ??= this.bench.now();
     return d;
   }
-  oledShow(id: number) {
+  /** Sends the picture. False when the screen doesn't answer. */
+  oledShow(id: number): boolean {
     const d = this.oledDraw(id);
     d.unsent = null;
-    if (!d.bits) return;
+    if (!d.bits) return false;
+    const route = this.route(d), bit = route?.bit ?? FAST_US;
     const heard = this.targets(d);
     // Which part of the screen comes first, then the picture, as many bytes at a time as the Wire library can hold.
     const parts = [[0, 0x22, 0, 0xff, 0x21, 0], [0, d.w - 1]], to = (d as OledDriver & { address?: number }).address ?? 0;
     for (let i = 0; i < d.bits.length; i += 31) parts.push([0x40, ...d.bits.subarray(i, i + 31)]);
-    let left = heard.length ? 25_000 : 3000;
-    for (const p of parts) { const us = this.message(to, p, heard.length > 0, false, FAST_US); this.bench.wait(us); left -= us; }
+    let left = heard.length ? (25_000 * bit) / FAST_US : 3000;
+    for (const p of parts) { const us = this.message(to, p, heard.length > 0, false, bit); this.bench.wait(us); left -= us; }
     this.bench.wait(Math.max(0, left));
     for (const p of heard) { const c = this.oled(p.id), bits = new Uint8Array(1024); bits.set(d.bits); if (c.on) c.bits = bits; }
+    return heard.length > 0;
   }
   oledInvert(id: number, on: boolean) { for (const p of this.targets(this.oledOf(id))) this.oled(p.id).inverted = on; }
 

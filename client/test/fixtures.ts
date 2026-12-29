@@ -25,3 +25,9 @@ export const blinkDoc = (ohms = 220, code = BLINK) =>
 export const bareLedDoc = (code = BLINK) =>
   doc([part("uno", "arduino-uno", 0, 0), part("led1", "led", 50, 0, { color: "red" })],
     [wire("w1", "uno.D13", "led1.A"), wire("w3", "led1.K", "uno.GND1")], code);
+
+/** A Pico with Python on it. */
+export const picoDoc = (code: string, parts: Part[] = [], wires: Wire[] = []): ProjectDoc =>
+  ({ version: 1, parts: [part("pico", "raspberry-pi-pico", 0, 0), ...parts], wires, files: [{ name: "main.py", language: "python", content: code }] });
+/** Wires written as "from to". */
+export const wiring = (...list: string[]) => list.map((w, i) => { const [a, b] = w.split(" "); return wire(`w${i}`, a, b); });

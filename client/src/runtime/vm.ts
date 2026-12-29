@@ -20,12 +20,18 @@ export interface PinUse { outputs: number[]; inputs: number[]; known: boolean; /
 export interface DeviceUse { type: LibraryType; line: number; address?: number; pins?: (number | undefined)[] }
 export interface Compiled { fns: CompiledFn[]; globals: number; main: number; pins: PinUse }
 
+/** What the simulator needs from whatever runs the code. */
+export interface Runner {
+  time: number; wakeAt: number; stop: number;
+  waiting: ((until: number) => number | undefined) | null;
+  run(until: number): void;
+}
 interface Frame { fn: CompiledFn; pc: number; locals: Value[] }
 
 const US_PER_INSTR = 0.5; // about 8 cycles of a 16 MHz AVR
 const MAX_DEPTH = 200; // roughly where 2 KB of RAM would run out
 
-export class VM {
+export class VM implements Runner {
   /** Virtual time in microseconds. */
   time = 0;
   wakeAt = 0;

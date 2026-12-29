@@ -74,7 +74,7 @@ export const LIBRARY: Record<LibraryType, Library> = {
     create: fn(["u8", "u8", "TwoWire", "i8", "u32", "u32"], (h, [w, high]) => h.devices.oledNew(n(w), n(high)), "void", 3),
     print: (h, id, text) => h.devices.oledDraw(id).print(text),
     methods: {
-      begin: fn(["u8", "u8", "bool", "bool"], (h, [id, , at]) => h.devices.oledBegin(n(id), opt(at, 0)), "bool", 4), display: fn([], (h, [id]) => h.devices.oledShow(n(id))),
+      begin: fn(["u8", "u8", "bool", "bool"], (h, [id, , at]) => h.devices.oledBegin(n(id), opt(at, 0)), "bool", 4), display: fn([], (h, [id]) => void h.devices.oledShow(n(id))),
       clearDisplay: draw((d) => d.bits?.fill(0), 0), fillScreen: draw((d, [c]) => d.fill(0, 0, d.w, d.h, c), 1), invertDisplay: fn(["bool"], (h, [id, on]) => h.devices.oledInvert(n(id), !!on)),
       setCursor: draw((d, [x, y]) => d.setCursor(x, y), 2), setTextSize: draw((d, [k]) => d.textSize(k), 1), setTextColor: draw((d, [c, b]) => d.textColor(c, b), 2, 1), setTextWrap: fn(["bool"], (h, [id, on]) => h.devices.oledOf(n(id)).wrap(!!on)), cp437: fn(["bool"], () => {}, "void", 1),
       write: fn(["u8"], (h, [id, b]) => { h.devices.oledDraw(n(id)).print(String.fromCharCode(n(b))); return 1; }, "u8"),
