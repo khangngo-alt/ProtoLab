@@ -28,7 +28,7 @@ export function understandSignal(text: string, board?: Board): SignalAsk | null 
   if (!pin || !/\bpin\b|\ba\d\b|\bsignal\b/.test(s)) return null;
   const n = Number(pin[2] ?? pin[4]);
   if (!pin[1] && !pin[3]) return { pin: n };
-  return { pin: board?.language === "python" ? board.numberOf(board.analog[n] ?? "GP99") : n + 14 };
+  return { pin: board && board.chip !== "avr" ? board.numberOf(board.analog[n] ?? board.nameOf(99)) : n + 14 };
 }
 
 type Pins = Record<string, Entry[]>;

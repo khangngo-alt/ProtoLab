@@ -1,6 +1,7 @@
 import { boardOf, type ProjectDoc } from "@protolab/shared";
 import { CircleAlert, Code, Download, EyeOff, FileUp, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
@@ -17,15 +18,18 @@ import { Logo, messageOf } from "../lib/Logo";
 import { noSignals, useSim } from "../runtime/useSim";
 import { TaPanel } from "../ta/TaPanel";
 import { TerminalPanel } from "../ta/TerminalPanel";
-import { useCoach } from "../ta/useCoach";
+import { sameMove, useCoach } from "../ta/useCoach";
 import { CODE_FILES, download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
 import { Checkpoints } from "./Checkpoints";
 import { Drawer } from "./Drawer";
-import { defOf } from "../parts/registry";
+import { boardPart, boardSpec, defOf } from "../parts/registry";
+import type { Language } from "../parts/types";
+import { matchCode, speak } from "../lib/starter";
 import { addPart, freeSpot, swapBoard } from "./edit";
 import { hasUnsaved, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
 
+const LANGUAGES: Record<Language, string> = { cpp: "C++", python: "Python" };
 const HIDE_CODE = "protolab:hide-code";
 const Handle = ({ vertical }: { vertical?: boolean }) => <Separator className={`${vertical ? "h-1" : "w-1"} bg-bench transition-colors hover:bg-amber focus-visible:bg-amber`} />;
 
@@ -88,9 +92,22 @@ export default function Workspace() {
     const marks = { parts: new Set(now?.parts), wires: new Set(now?.wires) }, none = { parts: new Set<string>(), wires: new Set<string>() };
     return now?.kind === "danger" ? { fault: marks, hint: none } : { fault: none, hint: marks };
   }, [now]);
+  /** A fix clicked just after an edit, kept until the coach has looked at that edit. Its own copy of the project is too old to use. */
+  const wanted = useRef<{ move: Move; from: typeof view.advice } | null>(null);
+  useEffect(() => {
+    const w = wanted.current;
+    if (!w || !doc || view.doc !== doc) return;
+    wanted.current = null;
+    const m = sameMove(w.from, w.move, view.advice);
+    if (m) replace(m.doc);
+  });
   const [shown, setShown] = useState<Move | null>(null);
   useEffect(() => setShown(null), [doc]);
 
+  const replace = (next: ProjectDoc) => {
+    if (next.parts !== doc?.parts || next.wires !== doc.wires) edit(() => next);
+    else setCode(next.files[0].content);
+  };
   const danger = now?.kind === "danger", count = (now ? 1 : 0) + later.length + live.length;
   const wrong = now && now.kind !== "next" ? now.id : null;
   // A conversation is only interrupted for something dangerous; otherwise the badge is enough.
@@ -100,7 +117,7 @@ export default function Workspace() {
   if (!doc || !net || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
 
   const swap = (type: string) => {
-    const { doc: next, id: made, lost } = swapBoard(doc, type), was = doc.files[0].language, now = defOf(type).board!.language, NAMES = { cpp: "Arduino", python: "Python" };
+    const { doc: next, id: made, lost } = swapBoard(doc, type), was = doc.files[0].language, now = matchCode(next).files[0].language, NAMES = { cpp: "Arduino", python: "Python" };
     sim.stop(); edit(() => next); select(made); setFileError("");
     setNote([`Swapped to the ${defOf(type).name}.`, was !== now && `It runs ${NAMES[now]} code, and your ${NAMES[was]} code comes back if you swap back.`, lost > 0 && `${lost === 1 ? "One wire" : `${lost} wires`} came off, because the pins have other names here.`].filter(Boolean).join(" "));
   };
@@ -110,16 +127,18 @@ export default function Workspace() {
     edit((d) => { const at = freeSpot(d, type), r = addPart(d, type, at.x, at.y); made = r.id; return r.doc; });
     select(made);
   };
-  const replace = (next: ProjectDoc) => {
-    if (next.parts !== doc.parts || next.wires !== doc.wires) edit(() => next);
-    else setCode(next.files[0].content);
-  };
-  const apply = (m: Move) => replace(m.doc);
+  const apply = (m: Move) => { if (view.doc === doc) replace(m.doc); else wanted.current = { move: m, from: view.advice }; };
   const importSketch = async (f: File | null | undefined) => {
     if (!f) return;
-    try { setCode(await readSketch(f, file.language)); setFileError(""); } catch (e) { setFileError(messageOf(e)); }
+    try {
+      const { language, content } = await readSketch(f, file.language, languages);
+      // The editor has to show the other language's code before it is replaced, so that its own undo can bring that back.
+      if (language !== file.language) flushSync(() => show(language));
+      setCode(content); setFileError("");
+    } catch (e) { setFileError(messageOf(e)); }
   };
-  const file = doc.files[0], { ext, accept } = CODE_FILES[file.language];
+  const show = (language: Language) => { sim.stop(); useSim.setState({ error: null }); edit((d) => speak(d, language)); setFileError(""); };
+  const file = doc.files[0], { ext, accept } = CODE_FILES[file.language], languages = boardSpec(boardPart(doc)?.type)?.languages ?? [file.language];
   const status = { saved: store.kind === "guest" ? "Saved in this browser" : "Saved to your account", unsaved: "Unsaved changes", saving: "Saving…", error: "Couldn't save. Retrying…", conflict: "Not saved" }[save];
 
   return (
@@ -158,7 +177,11 @@ export default function Workspace() {
               <div className="flex h-full flex-col bg-[#1b2128]"
                 onDragOverCapture={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); } }}
                 onDropCapture={(e) => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); e.stopPropagation(); void importSketch(f); } }}>
-                <div className="flex h-9 shrink-0 items-center border-b border-line pr-1 pl-3 font-mono text-xs text-mute">{file.name}
+                <div className="flex h-9 shrink-0 items-center border-b border-line pr-1 pl-3 font-mono text-xs text-mute">
+                  {languages.length > 1
+                    ? <div role="radiogroup" aria-label="Code language" className="flex rounded-md bg-bench p-0.5 font-sans">{languages.map((l) => (
+                      <button key={l} role="radio" aria-checked={l === file.language} title={`Show the ${LANGUAGES[l]} code. Each language keeps its own.`} onClick={() => { if (l !== file.language) show(l); }} className={`h-6 rounded px-2 ${l === file.language ? "bg-raised font-medium text-ink" : "hover:text-ink"}`}>{LANGUAGES[l]}</button>))}</div>
+                    : file.name}
                   <span className="ml-auto flex font-sans">
                     <button className="btn btn-bare h-7 px-2 text-xs" title={`Replace the code with a .${ext} file. You can also drop one here.`} onClick={() => void pickFile(accept).then(importSketch)}><FileUp className="size-3.5" />Import</button>
                     <button className="btn btn-bare h-7 px-2 text-xs" title="Download the code" onClick={() => download(fileName(name, ext), file.content)}><Download className="size-3.5" />Save .{ext}</button>

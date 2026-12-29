@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { coach } from "../src/circuit/coach";
+import { speak } from "../src/lib/starter";
 import { LEVELS, TEMPLATES } from "../src/lib/templates";
 import { DIGITS } from "../src/parts/lights";
 import { lcdText } from "../src/runtime/lcd";
@@ -98,4 +99,22 @@ test("the safe distance sensor warns up close, and its divider keeps every pin a
 test("the Pico weather screen follows the sliders", () => {
   const s = start("Pico weather screen"); s.interact("climate1", { temp: 31, humid: 64 }); s.advance(4600);
   const { bits } = s.snapshot().screens.screen1 as OledView; expect([petmeRead(bits, 0, 0), petmeRead(bits, 0, 34)]).toEqual(["Temp: 31 C", "Humidity: 64%"]);
+});
+
+test("the ESP32 blink is the same in both languages", () => {
+  const d = TEMPLATES.find((t) => t.name === "ESP32 blink")!.doc(), seen = (["cpp", "python"] as const).map((l) => { const one = speak(d, l), s = new Simulation(one); expect(one.files[0].language).toBe(l); expect(coach(one)).toEqual([]); const lit = [500, 1000, 1000].map((ms) => { s.advance(ms); return s.snapshot().leds.led1.brightness > 0.05; }); return [lit, s.takeSerial().split(/\r?\n/).filter(Boolean)]; });
+  expect(seen[0]).toEqual([[true, false, true], ["on", "off", "on"]]); expect(seen[1]).toEqual(seen[0]);
+});
+const touch = (s: Simulation, ms = 200) => { s.interact("pad1", { pressed: true }); s.advance(ms); s.interact("pad1", { pressed: false }); s.advance(200); };
+test("each touch flips the touch lamp once, however long it lasts", () => {
+  const s = start("Touch lamp"), lit = () => s.snapshot().leds.led1.brightness > 0.3; s.advance(200); expect(lit()).toBe(false);
+  touch(s); expect(lit()).toBe(true); touch(s, 1500); expect(lit()).toBe(false);
+});
+test("the smart night light brightens as it gets darker, until it is touched", () => {
+  const s = start("Smart night light"), at = (light: number) => { s.interact("sensor1", { light }); s.advance(200); return s.snapshot().leds.led1.brightness; }, [day, dusk, night] = [0.8, 0.4, 0.02].map(at);
+  expect(day).toBeLessThan(0.02); expect(dusk).toBeGreaterThan(0.1); expect(night).toBeGreaterThan(dusk + 0.15); touch(s); expect(at(0.02)).toBeLessThan(0.02); touch(s); expect(at(0.02)).toBeCloseTo(night, 1);
+});
+test("the climate alarm beeps only when it is too hot, and says so", () => {
+  const s = start("Climate alarm"), at = (temp: number) => { s.interact("climate1", { temp, humid: 55 }); s.advance(4600); let heard = false; for (let t = 0; t < 1000; t += 20) { s.advance(20); heard ||= "buzzer1" in s.snapshot().sounds; } const { bits } = s.snapshot().screens.screen1 as OledView; return [heard, oledRead(bits, 0, 0, 1), oledRead(bits, 0, 10, 2).slice(0, 4), oledRead(bits, 0, 44, 2).slice(0, 4)]; };
+  expect(at(22)).toEqual([false, "Temperature", "22.0", "55.0"]); expect(at(33)).toEqual([true, "TOO HOT!", "33.0", "55.0"]); expect(at(20)[0]).toBe(false);
 });

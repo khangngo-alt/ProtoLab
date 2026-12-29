@@ -13,8 +13,12 @@ export function lampName(lamps: { id: string; color: string; pin?: number; at?: 
   const l = lamps.find((x) => x.id === id)!, twin = lamps.filter((x) => x.color === l.color).length > 1;
   return `${l.color} LED${twin ? (l.pin === undefined ? " that isn't wired yet" : ` on pin ${l.at ?? pinText(l.pin)}`) : ""}`;
 }
-/** The pin as its board has it printed: 9, A0 or GP15. */
-export const pinText = (n: number, board?: Board) => (board?.language === "python" ? board.nameOf(n) : n > 13 ? `A${n - 14}` : String(n));
+/** The pin as its board calls it: 9, A0, GP15 or GPIO15. */
+export const pinText = (n: number, board?: Board) => (board && board.chip !== "avr" ? board.nameOf(n) : n > 13 ? `A${n - 14}` : String(n));
+/** The pin as C++ code for its board names it: 9, A0, or just 15 for GPIO15. */
+export const codePin = (n: number, board: Board) => (board.chip === "esp32" ? String(n) : pinText(n, board));
+/** Opens the line to the Serial monitor. An ESP32 already talks at 115200 while it starts, so its sketches use that too. */
+export const serialBegin = (board: Board) => `Serial.begin(${board.chip === "esp32" ? 115200 : 9600});`;
 
 /** Plain-language summary, such as "blinks the red LED". */
 export function describe(a: Action, rig: { lamps: { id: string; color: string; pin?: number }[] }): string {
@@ -46,17 +50,18 @@ export function describePlan(plan: Plan, rig: { lamps: { id: string; color: stri
 /** Writes the plan as a sketch a beginner can read. One steady job uses delay(); anything that must share time uses millis(). */
 export function write(plan: Plan, rig: Rig): Sketch {
   if (rig.board.language === "python") return writePython(plan, rig);
+  const pin = (n: number) => codePin(n, rig.board);
   const explain: string[] = [], consts: string[] = [], state: string[] = [], setup: string[] = [], helpers = new Map<string, string>();
   const used = [...new Set(plan.tasks.flatMap((t) => [...lampsOf(t.act), ...lampsOf(t.otherwise)]))].map((id) => rig.lamps.find((l) => l.id === id)!);
   const buttons = [...new Set(plan.tasks.flatMap((t) => [t.button, ...[t.act, t.otherwise].map((a) => (a?.do === "report" ? a.button : undefined))]).filter((b) => b !== undefined))].map((id) => rig.buttons.find((b) => b.id === id)!);
   const names = new Map<string, string>();
   const name = (base: string) => { let n = base, i = 2; while ([...names.values()].includes(n)) n = `${base}_${i++}`; return n; };
-  for (const l of used) { const n = name(`${l.color.toUpperCase()}_LED`); names.set(l.id, n); consts.push(`const int ${n} = ${pinText(l.pin)};`); setup.push(`pinMode(${n}, OUTPUT);`); }
-  for (const b of buttons) { const n = name("BUTTON"); names.set(b.id, n); consts.push(`const int ${n} = ${pinText(b.pin)};`); setup.push(b.mode === "input_pullup" ? `pinMode(${n}, INPUT_PULLUP);  // reads ${b.pressed ? "LOW" : "HIGH"} until pressed` : `pinMode(${n}, INPUT);`); }
-  if (used.length) explain.push(`The top lines give each pin a name, so the rest of the code can say ${names.get(used[0].id)} instead of ${pinText(used[0].pin)}.`, "pinMode(..., OUTPUT) tells the board that the code will switch that pin.");
+  for (const l of used) { const n = name(`${l.color.toUpperCase()}_LED`); names.set(l.id, n); consts.push(`const int ${n} = ${pin(l.pin)};`); setup.push(`pinMode(${n}, OUTPUT);`); }
+  for (const b of buttons) { const n = name("BUTTON"); names.set(b.id, n); consts.push(`const int ${n} = ${pin(b.pin)};`); setup.push(b.mode === "input_pullup" ? `pinMode(${n}, INPUT_PULLUP);  // reads ${b.pressed ? "LOW" : "HIGH"} until pressed` : `pinMode(${n}, INPUT);`); }
+  if (used.length) explain.push(`The top lines give each pin a name, so the rest of the code can say ${names.get(used[0].id)} instead of ${pin(used[0].pin)}.`, "pinMode(..., OUTPUT) tells the board that the code will switch that pin.");
   const flipped = used.filter((l) => !l.on);
   if (flipped.length) explain.push(`${andList(flipped.map((l) => names.get(l.id)!))} is wired from the + side, so LOW lights it and HIGH turns it off.`);
-  if (plan.tasks.some((t) => [t.act, t.otherwise].some((a) => a?.do === "print" || a?.do === "report"))) { setup.push("Serial.begin(9600);"); explain.push("Serial.begin(9600) opens the line to the Serial monitor, where printed text shows up."); }
+  if (plan.tasks.some((t) => [t.act, t.otherwise].some((a) => a?.do === "print" || a?.do === "report"))) { setup.push(serialBegin(rig.board)); explain.push("Serial.begin() opens the line to the Serial monitor, where printed text shows up."); }
 
   const lampOf = (id: string): Lamp => rig.lamps.find((l) => l.id === id)!;
   const set = (id: string, on: boolean) => `digitalWrite(${names.get(id)}, ${on === !!lampOf(id).on ? "HIGH" : "LOW"});`;

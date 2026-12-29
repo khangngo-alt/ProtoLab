@@ -25,7 +25,12 @@ export function busOf(doc: ProjectDoc, net: Netlist, uses: PinUse | null): [sda:
 export function wiredBus(doc: ProjectDoc, net: Netlist): [sda: string, scl: string] {
   const board = boardPart(doc), { i2c } = specOf(doc), mine = doc.parts.filter((p) => I2C_PARTS.includes(p.type));
   const fits = ([a, b]: [string, string]) => mine.some((p) => { const at = ["SDA", "SCL"].map((leg) => net.netOf(p.id, leg)).sort().join(), to = [a, b].map((n) => net.netOf(board!.id, n)).sort().join(); return at === to; });
-  return (i2c.length > 1 && board && i2c.find(fits)) || i2c[0];
+  const pair = i2c.length > 1 && board && i2c.find(fits);
+  if (pair) return pair;
+  // An ESP32 can join any two of its output pins to its I2C block, not only neighbours.
+  const { chip, io, inputOnly } = specOf(doc), on = (p: Part, leg: string) => io.find((n) => !inputOnly?.includes(n) && net.netOf(board!.id, n) === net.netOf(p.id, leg));
+  if (chip === "esp32" && board) for (const p of mine) { const sda = on(p, "SDA"), scl = on(p, "SCL"); if (sda && scl && sda !== scl) return [sda, scl]; }
+  return i2c[0];
 }
 
 /** Mistakes with screens and with the two wires that I2C parts share. None of these are dangerous. */

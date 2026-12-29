@@ -88,7 +88,7 @@ export const motionKit = ({ without = [], enable = "D5", kind = "DHT11", swapMot
 };
 
 export const motionBrief = (g: Motion) => g.do === "sweep" ? `sweep ${g.from}-${g.to} ${g.ms}` : g.do === "angle" ? `angle ${g.angle}` : g.do === "steer" ? `steer ${g.kind}` : g.do === "measure" ? `distance ${g.every}` : g.do === "weather" ? `${g.what} ${g.every}`
-  : g.do === "spin" ? `spin ${g.speed}` : g.do === "throttle" ? `throttle ${g.kind}` : `${g.off ? "off" : "on"} ${g.on}${["near", "hot", "cold"].includes(g.on) ? ` ${g.limit}` : ""}: ${[...g.lamps, g.buzzer, g.motor].filter(Boolean).join(" ")}`;
+  : g.do === "tap" ? `tap ${g.lamps.join(" ")}` : g.do === "feel" ? `feel ${g.every}` : g.do === "spin" ? `spin ${g.speed}` : g.do === "throttle" ? `throttle ${g.kind}` : `${g.off ? "off" : "on"} ${g.on}${["near", "hot", "cold"].includes(g.on) ? ` ${g.limit}` : ""}: ${[...g.lamps, g.buzzer, g.motor].filter(Boolean).join(" ")}`;
 export const motionPhrases: [string, string][] = [
   ["sweep the servo", "sweep 0-180 2000"], ["make the servo go back and forth", "sweep 0-180 2000"], ["sweep the servo slowly", "sweep 0-180 4000"], ["move the servo from 45 to 135 degrees", "sweep 45-135 2000"], ["swing the servo motor from side to side", "sweep 0-180 2000"], ["sweep the servo in 3 seconds", "sweep 0-180 3000"],
   ["set the servo to 90 degrees", "angle 90"], ["turn the servo to 45", "angle 45"], ["move the servo to the middle", "angle 90"], ["point the arm at 120 degrees", "angle 120"], ["put the servo at 0°", "angle 0"],
@@ -131,19 +131,31 @@ export const tiltPhrases: [string, string][] = [
     ["find the I2C address", "scan"], ["what's my I2C address?", "scan"], ["scan for I2C addresses", "scan"], ["run an I2C scanner", "scan"],
 ];
 
-/** The same bench on a Pico, wired the way the TA would want it: 5V only where a part needs it, and two resistors wherever 5V comes back. */
-export function onPico(d: ProjectDoc): ProjectDoc {
+interface Move { id: string; type: string; five: string; code: ProjectDoc["files"]; pin(name: string): string }
+/** The same bench on a 3.3V board, wired the way the TA would want it: 5V only where a part needs it, and two resistors wherever 5V comes back. */
+function onLow(d: ProjectDoc, { id: chip, type: board, five, code, pin: at }: Move): ProjectDoc {
   const uno = d.parts.find((p) => p.type === "arduino-uno")!.id, type = (id: string) => d.parts.find((p) => p.id === id)?.type ?? "";
-  const pin = (name: string, other: string) => name === "5V" ? (["servo", "hc-sr04", "pir", "lcd-i2c", "lcd-1602"].includes(type(other)) ? "VBUS" : "3V3") : name === "A4" ? "GP20" : name === "A5" ? "GP21" : /^A/.test(name) ? `GP${26 + Number(name.slice(1))}` : name.replace(/^D/, "GP");
+  const pin = (name: string, other: string) => name === "5V" ? (["servo", "hc-sr04", "pir", "lcd-i2c", "lcd-1602"].includes(type(other)) ? five : "3V3") : at(name);
   let next: ProjectDoc = {
-    ...d, files: [{ name: "main.py", language: "python", content: "pass" }],
-    parts: d.parts.map((p) => (p.id === uno ? { ...p, id: "pico", type: "raspberry-pi-pico" } : p.type === "led" && p.props.color === "blue" ? p : p)),
-    wires: d.wires.map((x) => { const end = (r: typeof x.from, o: typeof x.from) => (r.part === uno ? { part: "pico", pin: pin(r.pin, o.part) } : r); return { ...x, from: end(x.from, x.to), to: end(x.to, x.from) }; }),
+    ...d, files: code, parts: d.parts.map((p) => (p.id === uno ? { ...p, id: chip, type: board } : p)),
+    wires: d.wires.map((x) => { const end = (r: typeof x.from, o: typeof x.from) => (r.part === uno ? { part: chip, pin: pin(r.pin, o.part) } : r); return { ...x, from: end(x.from, x.to), to: end(x.to, x.from) }; }),
   };
-  const more = (id: string, ohms: number, from: string) => { next = { ...next, parts: [...next.parts, part(id, "resistor", 300 + next.parts.length * 6, 0, { ohms })], wires: [...next.wires, wire(`${id}a`, from, `${id}.1`), wire(`${id}b`, `${id}.2`, "pico.GND1")] }; };
+  const more = (id: string, ohms: number, from: string) => { next = { ...next, parts: [...next.parts, part(id, "resistor", 300 + next.parts.length * 6, 0, { ohms })], wires: [...next.wires, wire(`${id}a`, from, `${id}.1`), wire(`${id}b`, `${id}.2`, `${chip}.GND1`)] }; };
   for (const p of d.parts) {
-    if (p.type === "hc-sr04") { const w = next.wires.find((x) => [x.from, x.to].some((r) => r.part === p.id && r.pin === "ECHO")); if (!w) continue; const at = w.from.part === "pico" ? w.from : w.to; next = insertResistor(next, p.id, 1000, ["ECHO"], () => true) ?? next; more("low", 2000, `pico.${at.pin}`); }
-    if (p.type === "lcd-i2c") { more("pull1", 10_000, "pico.GP20"); more("pull2", 10_000, "pico.GP21"); }
+    if (p.type === "hc-sr04") { const w = next.wires.find((x) => [x.from, x.to].some((r) => r.part === p.id && r.pin === "ECHO")); if (!w) continue; const end = w.from.part === chip ? w.from : w.to; next = insertResistor(next, p.id, 1000, ["ECHO"], () => true) ?? next; more("low", 2000, `${chip}.${end.pin}`); }
+    if (p.type === "lcd-i2c") { more("pull1", 10_000, `${chip}.${at("A4")}`); more("pull2", 10_000, `${chip}.${at("A5")}`); }
   }
   return next;
 }
+export const onPico = (d: ProjectDoc) => onLow(d, { id: "pico", type: "raspberry-pi-pico", five: "VBUS", code: [{ name: "main.py", language: "python", content: "pass" }], pin: (n) => (n === "A4" ? "GP20" : n === "A5" ? "GP21" : /^A/.test(n) ? `GP${26 + Number(n.slice(1))}` : n.replace(/^D/, "GP")) });
+/** Where each Uno pin's job goes on an ESP32, away from the pins it checks as it starts. */
+export const ESP_PINS: Record<string, number> = { D2: 13, D3: 14, D4: 16, D5: 17, D6: 18, D7: 19, D8: 23, D9: 25, D10: 26, D11: 27, D12: 32, D13: 33, A0: 34, A1: 35, A2: 36, A3: 39, A4: 21, A5: 22 };
+export const onEsp = (d: ProjectDoc, language: "cpp" | "python") => onLow(d, { id: "esp", type: "esp32-devkit", five: "VIN", code: [language === "cpp" ? { name: "sketch.ino", language, content: "void setup() {} void loop() {}" } : { name: "main.py", language, content: "pass" }], pin: (n) => (n in ESP_PINS ? `GPIO${ESP_PINS[n]}` : n === "GND3" ? "GND2" : n) });
+/** A touch pad on GPIO4 beside an LED, a buzzer and a motor. */
+export const touchKit = (language: "cpp" | "python") => { const d = onEsp(motionKit(), language); return { ...d, parts: [...d.parts, part("pad", "touch-pad", 220, 0)], wires: [...d.wires, wire("touch", "esp.GPIO4", "pad.PAD")] }; };
+export const touchPhrases: [string, string][] = [
+  ["turn on the LED when I touch the pad", "on touched: led"], ["light up the red LED while I touch the touch pad", "on touched: led"], ["turn on the LED when the pad is touched", "on touched: led"], ["when I press the touch sensor, turn on the light", "on touched: led"], ["control the LED with the touch pad", "on touched: led"], ["turn off the LED when I touch the pad", "off touched: led"],
+  ["beep when I touch the pad", "on touched: buz"], ["run the motor while I hold the pad", "on touched: fan"], ["turn on the LED and beep when I touch it", "on touched: led buz"],
+  ["toggle the LED when I touch the pad", "tap led"], ["toggle the light with the touch pad", "tap led"], ["switch the LED on and off when I tap the pad", "tap led"],
+  ["print the touch pad", "feel 200"], ["show me the touch reading", "feel 200"], ["read the touch sensor every second", "feel 1000"],
+];

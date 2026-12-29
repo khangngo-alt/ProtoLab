@@ -76,7 +76,7 @@ describe("a board with two languages", () => {
 });
 describe("importing code", () => {
   const file = (name: string, text = "x = 1\r\ny = 2") => ({ name, text: async () => text });
-  test("Python on a Pico, with its line ends tidied", async () => expect(await readSketch(file("lamp.py"), "python")).toBe("x = 1\ny = 2"));
+  test("Python on a Pico, with its line ends tidied", async () => expect(await readSketch(file("lamp.py"), "python")).toEqual({ language: "python", content: "x = 1\ny = 2" }));
   test("text files work for either", async () => { await readSketch(file("a.txt"), "python"); await readSketch(file("a.txt"), "cpp"); });
   test("the wrong language says which board to swap to", async () => {
     await expect(readSketch(file("lamp.py"), "cpp")).rejects.toThrow(/Raspberry Pi Pico/); await expect(readSketch(file("lamp.ino"), "python")).rejects.toThrow(/Arduino Uno/);

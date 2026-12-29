@@ -1,13 +1,20 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Advice } from "../circuit/coach";
+import type { Advice, Move } from "../circuit/coach";
 import { CoachMemory, type CoachView } from "./memory";
 
 const THINK_MS = 200;
 const PAUSE_MS = 2000;
 
+/** The same fix in newer advice, for a click that came before the coach had looked at the latest edit. */
+export const sameMove = (old: Advice[], move: Move, fresh: Advice[]): Move | undefined => {
+  const from = old.find((a) => a.moves.includes(move));
+  return fresh.find((a) => a.goal === from?.goal && a.rule === from.rule)?.moves.find((m) => m.label === move.label);
+};
+/** What the coach shows, with everything it found and the project it found it in, which can be a moment behind. */
+export interface CoachState extends CoachView { doc?: ProjectDoc; advice: Advice[] }
 /** Runs the coach in a worker after each edit and decides when to speak up. */
-export function useCoach(doc: ProjectDoc | null, running: boolean): CoachView {
+export function useCoach(doc: ProjectDoc | null, running: boolean): CoachState {
   const [result, setResult] = useState<{ doc: ProjectDoc; advice: Advice[] } | null>(null);
   const [settledDoc, setSettledDoc] = useState<ProjectDoc | null>(null);
   const [memory] = useState(() => new CoachMemory());
@@ -29,10 +36,10 @@ export function useCoach(doc: ProjectDoc | null, running: boolean): CoachView {
   }, [doc, memory]);
 
   return useMemo(() => {
-    if (!result) return { later: [] };
+    if (!result) return { later: [], advice: [] };
     const ids = new Set(result.doc.parts.map((p) => p.id));
     const settled = running || settledDoc === result.doc;
     // Goals look like "led:<part id>" or "<rule>:<part ids>"; rules about wiring alone have no part.
-    return memory.view(result.advice, settled, (goal) => goal.slice(goal.indexOf(":") + 1).split(",").every((id) => !id || ids.has(id)));
+    return { ...memory.view(result.advice, settled, (goal) => goal.slice(goal.indexOf(":") + 1).split(",").every((id) => !id || ids.has(id))), doc: result.doc, advice: result.advice };
   }, [result, settledDoc, running, memory]);
 }

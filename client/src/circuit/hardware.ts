@@ -20,7 +20,7 @@ export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button
   const hold = { [button]: down }, felt: Felt[] = [];
   for (const name of io) {
     if (!ends.has(net.netOf(board, name))) continue;
-    for (const mode of ["input_pullup", "input"] as const) {
+    for (const mode of spec!.inputOnly?.includes(name) ? ["input"] as const : ["input_pullup", "input"] as const) {
       const pins = { [board]: { [name]: { mode, level: 0 } as PinState } };
       const off = solveDoc(doc, { pins, act: { [button]: up } }, net).voltage(board, name), on = solveDoc(doc, { pins, act: hold }, net).voltage(board, name);
       if (Math.abs(off - on) > 1.5) { felt.push({ name, mode, pressed: on > off ? 1 : 0 }); break; }
@@ -44,12 +44,14 @@ export interface Climate { id: string; pin: number; kind: "DHT11" | "DHT22" }
 export interface MotionSensor { id: string; pin: number }
 /** `address` is for I2C screens. `pins` are the classic LCD's, in the order its library wants them. */
 export interface ScreenRig { id: string; kind: "lcd-i2c" | "lcd" | "oled"; address?: number; pins?: number[] }
+/** A touch pad on a pin that can feel it. */
+export interface PadRig { id: string; pin: number }
 export interface TiltRig { id: string; address: number }
-export interface Rig { board: Board; /** The pins the I2C parts share. */ bus: [sda: string, scl: string]; screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[] }
+export interface Rig { board: Board; /** The pins the I2C parts share. */ bus: [sda: string, scl: string]; screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[]; pads: PadRig[] }
 
 /** What a sketch could control on this bench. Parts no pin can switch or sense are left out. */
 export function readRig(doc: ProjectDoc): Rig {
-  const board = boardPart(doc)?.id, spec = specOf(doc), { numberOf } = spec, rig: Rig = { board: spec, bus: spec.i2c[0], screens: [], tilts: [], servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [] };
+  const board = boardPart(doc)?.id, spec = specOf(doc), { numberOf } = spec, rig: Rig = { board: spec, bus: spec.i2c[0], screens: [], tilts: [], servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [], pads: [] };
   if (!board) return rig;
   const net = buildNetlist(doc);
   const lit = new Map<string, Set<0 | 1>>();
@@ -62,7 +64,7 @@ export function readRig(doc: ProjectDoc): Rig {
   for (const p of doc.parts) {
     if (p.type === "led") {
       const by = [...lit].find(([k, levels]) => k.startsWith(`${p.id}|`) && levels.size === 1);
-      if (by) rig.lamps.push({ id: p.id, color: String(p.props.color ?? "red"), pin: numberOf(by[0].slice(p.id.length + 1)), ...(spec.language === "python" && { at: by[0].slice(p.id.length + 1) }), on: [...by[1]][0] });
+      if (by) rig.lamps.push({ id: p.id, color: String(p.props.color ?? "red"), pin: numberOf(by[0].slice(p.id.length + 1)), ...(spec.chip !== "avr" && { at: by[0].slice(p.id.length + 1) }), on: [...by[1]][0] });
     }
     if (p.type === "pushbutton") {
       const [f] = pinsFeeling(doc, net, board, p.id);
@@ -133,6 +135,7 @@ export function readRig(doc: ProjectDoc): Rig {
         if (pins.every((x) => x !== undefined) && new Set(pins).size === pins.length && (rw !== undefined || grounded)) rig.screens.push({ id: p.id, kind: "lcd", pins: pins as number[] });
         break;
       }
+      case "touch-pad": { const pin = pinOf(p.id, "PAD"); if (pin !== undefined && spec.touch?.includes(spec.nameOf(pin))) rig.pads.push({ id: p.id, pin }); break; }
       case "servo": { const pin = pinOf(p.id, "SIG"); if (pin !== undefined) rig.servos.push({ id: p.id, pin }); break; }
       case "pir": { const pin = heardOn(p.id, "OUT"); if (pin !== undefined) rig.motions.push({ id: p.id, pin }); break; }
       case "dht": { const pin = pinOf(p.id, "DATA"); if (pin !== undefined) rig.climates.push({ id: p.id, pin, kind: dhtKind(p) }); break; }

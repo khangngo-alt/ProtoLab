@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import type { Advice } from "../src/circuit/coach";
+import type { Advice, Move } from "../src/circuit/coach";
+import { sameMove } from "../src/ta/useCoach";
 import { CoachMemory } from "../src/ta/memory";
 
 const advice = (goal: string, title: string, kind: Advice["kind"] = "mistake"): Advice => ({ id: `${goal}|${title}`, goal, kind, rule: "x", title, message: "", topic: "rows", parts: [], wires: [], moves: [] });
@@ -43,5 +44,14 @@ describe("what the TA remembers", () => {
     m.view([], true);
     m.next();
     expect(m.view([], true).reply).toBeUndefined();
+  });
+});
+
+describe("a fix clicked just after an edit", () => {
+  const move = (label: string, name: string) => ({ label, doc: { version: 1, files: [{ name, language: "cpp", content: "" }], parts: [], wires: [] } }) as unknown as Move;
+  test("is swapped for the same fix on the newest project, or dropped", () => {
+    const old = move("Turn it around", "old"), fresh = move("Turn it around", "new"), was = [{ ...advice("led:a", "off"), moves: [old] }];
+    expect(sameMove(was, old, [{ ...advice("led:b", "off"), moves: [old] }, { ...advice("led:a", "still off"), moves: [move("Other", "x"), fresh] }])).toBe(fresh);
+    expect(sameMove(was, old, [])).toBeUndefined(); expect(sameMove(was, old, [advice("led:a", "off")])).toBeUndefined();
   });
 });
