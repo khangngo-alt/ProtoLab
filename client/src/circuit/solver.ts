@@ -35,6 +35,7 @@ export function solve(elements: NetElement[], ground: number, step?: Step) {
       case "R": return { g: 1 / e.el.ohms, emf: 0 };
       case "V": return isOn ? { g: LIMIT_S, emf: e.el.limit! / LIMIT_S } : { g: 1 / e.el.rs, emf: e.el.volts };
       case "C": return step ? { g: e.el.farads / step.dt, emf: -step.stored[k] } : { g: CAP_OPEN_S, emf: 0 };
+      case "M": return { g: 1 / e.el.ohms, emf: -e.el.emf };
       case "D": return isOn ? { g: 1 / e.el.rs, emf: -e.el.vf } : { g: LED_OFF_S, emf: 0 };
     }
   };

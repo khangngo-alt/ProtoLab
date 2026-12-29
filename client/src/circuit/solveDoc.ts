@@ -47,19 +47,36 @@ export class Solution {
   }
 }
 
+/** Chips feed their outputs back into the circuit, so solving repeats until they agree. This many rounds covers a chain of them. */
+const ROUNDS = 6;
+
 export function solveDoc(doc: ProjectDoc, state: CircuitState = {}, net: Netlist = buildNetlist(doc)): Solution {
+  const chips = doc.parts.filter((p) => findDef(p.type)?.logic);
+  let decided: Record<string, Interaction> = {}, s = solveOnce(doc, state, decided, net);
+  for (let k = 0; chips.length && k < ROUNDS; k++) {
+    const next = Object.fromEntries(chips.map((p) => [p.id, findDef(p.type)!.logic!(p, state.act?.[p.id] ?? {}, {
+      volts: (pin) => s.voltage(p.id, pin),
+      drivenWith: (pin, ref) => !s.isFloating(p.id, pin) && s.island(net.netOf(p.id, ref)).has(net.netOf(p.id, pin)),
+    })]));
+    if (JSON.stringify(next) === JSON.stringify(decided)) break;
+    decided = next;
+    s = solveOnce(doc, state, decided, net);
+  }
+  return state.caps ? s.instant(state.caps) : s;
+}
+
+function solveOnce(doc: ProjectDoc, state: CircuitState, decided: Record<string, Interaction>, net: Netlist): Solution {
   const elements: NetElement[] = [];
   for (const part of doc.parts) {
-    const def = findDef(part.type);
-    for (const el of def?.elements(part, state.pins?.[part.id] ?? {}, state.act?.[part.id] ?? {}) ?? []) {
+    const act = state.act?.[part.id] ?? {}, chip = decided[part.id];
+    for (const el of findDef(part.type)?.elements(part, state.pins?.[part.id] ?? {}, chip ? { ...act, ...chip } : act) ?? []) {
       const [a, b] = el.kind === "V" ? [el.p, el.n] : el.kind === "D" ? [el.a, el.k] : [el.a, el.b];
       elements.push({ part: part.id, el, i: net.netOf(part.id, a), j: net.netOf(part.id, b) });
     }
   }
   // Voltages are relative to the board's GND, or to the first supply when there is no board.
-  const sources = elements.filter((e) => e.el.kind === "V");
+  const sources = elements.filter((e) => e.el.kind === "V" && e.el.role !== "signal");
   const source = sources.find((e) => boardSpec(doc.parts.find((p) => p.id === e.part)?.type)) ?? sources[0];
   const ground = source?.j ?? -1, { at, amps } = solve(elements, ground);
-  const settled = new Solution(net, elements, amps, at, ground);
-  return state.caps ? settled.instant(state.caps) : settled;
+  return new Solution(net, elements, amps, at, ground);
 }

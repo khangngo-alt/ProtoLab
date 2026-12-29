@@ -39,6 +39,10 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   capacitor: "Two metal layers sit either side of a very thin insulator. In an electrolytic capacitor that insulator is a film grown by the voltage itself, so it only holds in one direction and up to its rated voltage.",
   common: "Several LEDs share one leg to save pins. If they share their minus side it's common cathode, and the shared leg goes to GND. If they share their plus side it's common anode, and it goes to 5V, so a pin has to go LOW to light its LED.",
   buzzer: "An active buzzer has its own little circuit that makes the note, so it needs power the right way round. A passive one is only a disc that moves when the voltage changes, so your code has to keep changing it.",
+  power: "A sensor or driver is a small circuit of its own. It needs power and GND before it can do anything, and it has a highest and lowest voltage it can work with. The signal wires only carry messages.",
+  motor: "A motor turns current into movement, so it needs a lot of it, and the most when it starts from standing still. A pin is made for signals of a few milliamps. The usual answer is a separate supply for the motor and a driver that the pin controls.",
+  sonar: "Trig is short for trigger: the board tells the sensor to send a ping. Echo is the answer coming back. One is an output from the board and the other is an input to it, so they can't trade places.",
+  driver: "Each motor on the driver has an enable pin. HIGH switches that motor on. The jumper simply ties it to 5V, which means always on. With the jumper off, a PWM pin can switch it on and off quickly, and that sets the speed.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 
