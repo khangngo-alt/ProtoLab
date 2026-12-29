@@ -36,6 +36,12 @@ const ON_PYTHON: Partial<Record<Topic, string>> = {
   supply: "Every pin has a highest voltage it can survive. VBUS is the 5 V from the USB cable. A battery goes into VSYS, which takes 1.8 to 5.5 V, and the board makes its own 3.3 V from that.",
   i2c: "I2C lets many parts share two wires. SCL ticks like a clock, and on each tick SDA carries one bit. A Pico has two I2C blocks, and your code chooses their pins, so the wires have to go to the ones it names.",
 };
+/** And where a Raspberry Pi does. */
+const ON_PI: Partial<Record<Topic, string>> = {
+  code: "LED(17) only controls GPIO17. The Pi has no idea what you wired where, so the number in the code has to match the hole the wire is in.",
+  supply: "Every pin has a highest voltage it can survive. The 5V pins come straight from the Pi's own power supply, and 3.3 V is the most any GPIO pin can take. A Pi has nothing in between to protect it.",
+  i2c: "I2C lets many parts share two wires. SCL ticks like a clock, and on each tick SDA carries one bit. On a Raspberry Pi, SDA is GPIO2 and SCL is GPIO3. Two resistors on the board already hold them HIGH.",
+};
 const WHY: Record<Exclude<Topic, "ohms">, string> = {
   loop: "Current only flows around a complete loop: out of the pin or 5V, through your parts, and back to GND. If any step is missing, nothing flows anywhere, not even part of the way.",
   rows: "Under the plastic, a metal clip joins the five holes that share a row number on one side of the gap. Legs in the same row are connected. Legs in different rows aren't, even when the holes are neighbours. Hover any hole to see its clip light up.",
@@ -63,6 +69,8 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   levels: "Boards don't all speak at the same voltage. An Uno's HIGH is 5 V and on a Pico or ESP32 it is 3.3 V, and the thin layers inside a 3.3 V chip break down when they get more. Two resistors in a row share the voltage in proportion to their size. With 1 kΩ and then 2 kΩ to GND, the point between them sits at two thirds of 5 V, about 3.3 V.",
   touch: "Your body stores a little electric charge, and so does any piece of metal. A touch pin fills and empties the pad thousands of times a second and counts how long that takes. A finger adds its own share, so the number drops. It works through thin plastic too.",
   esp: "Not every pin on an ESP32 is the same. 34, 35, 36 and 39 can only read and have no pull-up inside. 0, 2, 5, 12 and 15 are looked at while the board starts, so a part that pulls on them can change how it starts. 16 to 19, 21 to 23, 25 to 27, 32 and 33 are safe for anything.",
+  adc: "A digital pin only answers one question: HIGH or LOW? An analog chip compares a voltage with its own supply in 1,024 small steps and gives you a number. It talks over four wires: CS says \"listen\", CLK keeps the beat, DIN carries the question and DOUT carries the answer.",
+  pinout: "Every pin on a Raspberry Pi's header has two numbers. Counting along the header gives its position, from 1 to 40. The number after GPIO is the one the chip uses, and the two don't follow each other. gpiozero always means the GPIO number.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 
@@ -121,7 +129,7 @@ function Main({ a, doc, shown, onShow, onApply }: { a: Advice; doc: ProjectDoc; 
         {a.moves.map((m) => <button key={m.label} className="btn btn-quiet" onClick={() => onApply(m)}>{m.label}</button>)}
         <button className="btn btn-bare" aria-expanded={why} onClick={() => setWhy(!why)}>{a.topic === "ohms" ? (why ? "Hide Ohm's Law" : "Show me Ohm's Law") : why ? "Got it" : "Why?"}</button>
       </div>
-      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} volts={a.volts} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : (specOf(doc).chip === "esp32" ? ON_ESP32[a.topic] : specOf(doc).language === "python" && ON_PYTHON[a.topic]) || WHY[a.topic]}</div>}
+      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} volts={a.volts} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : (specOf(doc).chip === "esp32" ? ON_ESP32[a.topic] : specOf(doc).chip === "bcm2711" ? ON_PI[a.topic] : specOf(doc).language === "python" && ON_PYTHON[a.topic]) || WHY[a.topic]}</div>}
     </article>
   );
 }

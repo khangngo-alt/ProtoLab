@@ -5,6 +5,7 @@ import { boardSpec, defOf, isSmall } from "../parts/registry";
 import { isRail, pinLabel, specOf } from "./board";
 import { pinsOf } from "./codePins";
 import { checkPins } from "./espChecks";
+import { checkPi } from "./piChecks";
 import { checkParts, isJoined, travel } from "./partChecks";
 import { checkVolts } from "./voltChecks";
 import { buildNetlist, type Netlist } from "./netlist";
@@ -265,6 +266,7 @@ export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net
     });
   }
   for (const f of checkParts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
+  for (const f of checkPi(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   for (const f of checkPins(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   if (![...all.values()].some((f) => f.rule === "overvoltage" || f.rule.endsWith("-short") || f.rule === "short-circuit")) for (const f of checkVolts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   return [...all.values()];

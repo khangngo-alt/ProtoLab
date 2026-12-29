@@ -6,7 +6,9 @@ import { formatOhms } from "../parts/resistor";
 import { codePins, pinsOf } from "./codePins";
 import { addWire, colorName, editWire, hitTest, removeItems, setProp } from "../workbench/edit";
 import { bridgeResistor, insertResistor, protectLegs } from "./fixes";
-import { analogOn, isJoined, pinBehind, pinOn } from "./partChecks";
+import { POSITION } from "../parts/pi4";
+import { mcpWanted, MCP_LEGS, mixedUp } from "./piChecks";
+import { analogOn, analogSpots, isJoined, pinBehind, pinOn } from "./partChecks";
 import { isRail, pinLabel, specOf } from "./board";
 import { LIT_A, pinsFeeling } from "./hardware";
 import { busOf } from "./screenChecks";
@@ -15,7 +17,7 @@ import { checkCircuit, sourceName, tryPins, type Finding, type Trial } from "./r
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
-export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels" | "touch" | "esp";
+export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels" | "touch" | "esp" | "adc" | "pinout";
 export interface Advice {
   /** Changes when the advice does. */
   id: string;
@@ -44,7 +46,7 @@ interface Candidate { doc: ProjectDoc; cost: number; change: Change }
 
 const REACH = 4;
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
-const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println", "signal-weak"]);
+const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println", "signal-weak", "no-analog", "pin-numbering", "mcp-wires", "mcp-power"]);
 /** Unfinished rather than wrong. */
 const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered", "i2c-open"]);
 const isDanger = (f: Finding) => !MILD.has(f.rule) && !UNFINISHED.has(f.rule);
@@ -289,6 +291,14 @@ const labelled = (found: { c: Candidate }[]): Move[] => found.map(({ c }, i) => 
 function changeCodePin({ language, content: code }: CodeFile, { chip }: Board, from: number, to: number): string | null {
   const done = (content: string) => { const p = codePins({ language, content }, chip); return !!p && ![...p.outputs, ...p.inputs].includes(from) && [...p.outputs, ...p.inputs].includes(to); };
   if (language === "python") {
+    if (chip === "bcm2711") {
+      // RPi.GPIO names the pin again in every call. With GPIO.BOARD, the code has positions on the header instead.
+      const byHeader = codePins({ language, content: code }, chip)?.counting === "BOARD", [a, b] = byHeader ? [POSITION[from], POSITION[to]] : [from, to];
+      const calls = code.replace(new RegExp(`(\\bGPIO\\.\\w+\\(\\s*)${a}\\b`, "g"), `$1${b}`);
+      if (done(calls)) return calls;
+      for (const m of calls.matchAll(new RegExp(`(?<![\\w.])${a}\\b(?!\\.\\d)`, "g"))) { const next = calls.slice(0, m.index) + b + calls.slice(m.index + m[0].length); if (done(next)) return next; }
+      return null;
+    }
     if (from === 25 && chip === "rp2040") { const next = code.replace(/(\bPin\s*\(\s*)(["'])LED\2/g, `$1${to}`); if (next !== code && done(next)) return next; }
     for (const m of code.matchAll(new RegExp(`(\\bPin\\s*\\(\\s*|\\b\\w+\\s*=\\s*)${from}\\b(?!\\s*[-+*/.])`, "g"))) {
       const next = code.slice(0, m.index) + m[1] + to + code.slice(m.index + m[0].length);
@@ -329,9 +339,9 @@ function seat(s: State, next: ProjectDoc): ProjectDoc {
   };
   return { ...next, wires: next.wires.map((w) => { const from = place(w, "from"), to = place(w, "to"); return from === w.from && to === w.to ? w : { ...w, from, to }; }) };
 }
-/** A two-legged part turned end for end, using the same two holes. */
-function turnAround(s: State, id: string): ProjectDoc {
-  const legs = defOf(typeOf(s.doc, id)).pins, far = s.net.pin(id, legs[legs.length - 1].name)!;
+/** A part turned end for end, using the same holes. Its first leg lands where its opposite one was. */
+function turnAround(s: State, id: string, opposite?: string): ProjectDoc {
+  const legs = defOf(typeOf(s.doc, id)).pins, far = s.net.pin(id, opposite ?? legs[legs.length - 1].name)!;
   return { ...s.doc, parts: s.doc.parts.map((p) => (p.id === id ? { ...p, x: far.x, y: far.y, rotation: ((p.rotation + 180) % 360) as typeof p.rotation } : p)) };
 }
 
@@ -393,14 +403,14 @@ function forFinding(s: State, f: Finding): Advice {
     case "switch-short": case "switch-middle": return { ...base, topic: "switch" };
     case "knob-end": return { ...base, topic: "divider" };
     case "knob-middle": {
-      const board = boardPart(s.doc), read = pinsOf(s.doc)?.inputs.map(spec.nameOf).filter((n) => spec.analog.includes(n)) ?? [];
-      const free = board && [...read, ...spec.analog.slice(0, 4)].find((n) => s.net.pin(board.id, n) && !isJoined(s.doc, s.net, board.id, n));
-      return { ...base, topic: "divider", praise: "The outer legs are in the right place.", moves: free ? cure(`Wire it to ${free}`, addWire(s.doc, freeHole(s, part, "W"), { part: board.id, pin: free }, [])) : [] };
+      const spots = analogSpots(s.doc), uses = pinsOf(s.doc), read = new Set(spec.analog.length ? uses?.inputs : uses?.adc?.map((a) => a.channel));
+      const free = [...spots.filter((x) => read.has(x.number)), ...spots.slice(0, 4)].find(({ ref }) => s.net.pin(ref.part, ref.pin) && !isJoined(s.doc, s.net, ref.part, ref.pin));
+      return { ...base, topic: "divider", praise: "The outer legs are in the right place.", moves: free ? cure(`Wire it to ${free.name}`, addWire(s.doc, freeHole(s, part, "W"), freeHole(s, free.ref.part, free.ref.pin), [])) : [] };
     }
     case "light-stuck": {
       const pin = analogOn(s.doc, s.net, part, "1") ?? analogOn(s.doc, s.net, part, "2"), board = boardPart(s.doc);
       const rail = f.message.includes("to GND.") ? "GND1" : spec.rails.signal;
-      return { ...base, topic: "divider", praise: "The sensor itself is in the right place.", moves: pin && board ? cure("Add a 10 kΩ resistor", bridgeResistor(s.doc, { part: board.id, pin }, { part: board.id, pin: rail }, 10_000)) : [] };
+      return { ...base, topic: "divider", praise: "The sensor itself is in the right place.", moves: pin && board ? cure("Add a 10 kΩ resistor", bridgeResistor(s.doc, pin.ref, { part: board.id, pin: rail }, 10_000)) : [] };
     }
     case "cap-reversed": return { ...base, topic: "capacitor", moves: cure("Turn it for me", turnAround(s, part)) };
     case "cap-overvoltage": return { ...base, topic: "capacitor" };
@@ -408,6 +418,24 @@ function forFinding(s: State, f: Finding): Advice {
     case "signal-weak": {
       const near = s.doc.parts.filter((p) => p.type === "resistor" && f.wires.length), pairs = near.flatMap((a) => near.filter((b) => b !== a && Number(a.props.ohms) > Number(b.props.ohms)).map((b) => setProp(setProp(s.doc, a.id, "ohms", Number(b.props.ohms)), b.id, "ohms", Number(a.props.ohms))));
       return { ...base, topic: "levels", praise: "A voltage divider is the right idea.", moves: pairs.map((d) => cure("Swap the two resistors", d)).find((m) => m.length) ?? [] };
+    }
+    case "no-analog": return { ...base, topic: "adc" };
+    case "pin-numbering": {
+      const file = s.doc.files[0], swap = (content: string | null): Move[] => (content === null || content === file.content ? [] : cure(f.title.startsWith("The code") ? "Add GPIO.setmode(GPIO.BCM)" : f.title.startsWith("Position") ? "Count by GPIO number" : "Change the numbers in the code", { ...s.doc, files: [{ ...file, content }, ...s.doc.files.slice(1)] }));
+      if (f.title.startsWith("The code")) return { ...base, topic: "pinout", moves: swap(file.content.replace(/^(import RPi\.GPIO as (\w+)|from RPi import (GPIO)|import RPi\.GPIO)[ \t]*$/m, (all, _w, as?: string, from?: string) => { const g = as ?? from ?? "RPi.GPIO"; return `${all}\n${g}.setmode(${g}.BCM)`; })) };
+      if (f.title.startsWith("Position")) return { ...base, topic: "pinout", praise: "The wiring itself is good.", moves: swap(file.content.replace(/\bGPIO\.BOARD\b/g, "GPIO.BCM")) };
+      return { ...base, topic: "pinout", praise: "The wiring itself is good.", moves: swap(mixedUp(s.doc, s.net).reduce<string | null>((code, { from, to }) => code && changeCodePin({ ...file, content: code }, spec, from, to), file.content)) };
+    }
+    case "mcp-wires": {
+      const board = boardPart(s.doc)!.id, want = mcpWanted(pinsOf(s.doc)), old = MCP_LEGS.map((leg) => pinOn(s.doc, s.net, part, leg));
+      // Each wire keeps its end at the chip, and its other end goes where that leg belongs.
+      const end = (r: PinRef): PinRef => { const i = old.findIndex((p) => p && s.net.touches(r, board, p)); return i < 0 || r.part !== board ? r : { part: board, pin: spec.nameOf(want[MCP_LEGS[i]]) }; };
+      return { ...base, topic: "adc", moves: cure("Move the wires for me", { ...s.doc, wires: s.doc.wires.map((w) => { const a = end(w.from), b = end(w.to); return a.pin === w.from.pin && b.pin === w.to.pin ? w : { ...w, from: a, to: b, bends: [] }; }) }) };
+    }
+    case "mcp-power": {
+      if (f.title.includes("round")) return { ...base, topic: "adc", moves: cure("Turn it for me", turnAround(s, part, "CH7")) };
+      const leg = f.title.includes("VREF") ? "VREF" : "AGND";
+      return { ...base, topic: "adc", moves: cure(`Wire ${leg} for me`, addWire(s.doc, freeHole(s, part, leg), freeHole(s, part, leg === "VREF" ? "VDD" : "DGND"), [])) };
     }
     case "input-only": case "boot-pin": return { ...base, topic: "esp", moves: repin(s, f) };
     case "touch-pin": return { ...base, topic: "touch", moves: repin(s, f, true) };
