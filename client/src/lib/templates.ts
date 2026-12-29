@@ -17,19 +17,25 @@ type Bends = Wire["bends"];
 const around = (x: number, lane: number): Bends => [{ x, y: 21.6 + lane }, { x: 28 + lane, y: 21.6 + lane }, { x: 28 + lane, y: -3 }];
 
 /** Places parts by the hole their first leg goes in, or at "x,y" on the grid, and wires written as "uno.D13 > c9". */
-function build(code: string, parts: [id: string, type: string, hole: string, props?: Part["props"]][], wires: [path: string, color: string, bends?: Bends][]): ProjectDoc {
-  const base = newProjectDoc();
+function build(code: string, parts: [id: string, type: string, hole: string, props?: Part["props"], rotation?: Part["rotation"]][], wires: [path: string, color: string, bends?: Bends][], board = "arduino-uno"): ProjectDoc {
+  const base = newProjectDoc(board);
   const ref = (s: string): PinRef => { const [p, pin] = s.split("."); return pin ? { part: p, pin } : { part: "breadboard", pin: s }; };
   return {
     ...base,
     files: [{ ...base.files[0], content: code }],
-    parts: [...base.parts, ...parts.map(([id, type, h, props = {}]): Part => {
+    parts: [...base.parts, ...parts.map(([id, type, h, props = {}, rotation = 0]): Part => {
       const [x, y] = h.includes(",") ? h.split(",").map(Number) : [BB.x + 1 + Number(h.slice(1)), BB.y + ROW[h[0]]];
-      return { id, type, x, y, rotation: 0, props };
+      return { id, type, x, y, rotation, props };
     })],
     wires: wires.map(([path, color, bends = []], i): Wire => { const [a, b] = path.split(" > "); return { id: `wire-${i + 1}`, from: ref(a), to: ref(b), color, bends }; }),
   };
 }
+
+const PICO = "raspberry-pi-pico";
+/** A bend at a spot on the breadboard, counted from its corner. */
+const on = (x: number, y: number) => ({ x: BB.x + x, y: BB.y + y });
+/** From the Pico's 3V3 pin around the left side to the + rail at the bottom. */
+const PICO_POWER: [string, string, Bends] = ["a5 > bp1", RED, [on(6, -1.4), on(-1.6, -1.4), on(-1.6, 20)]];
 
 export const TEMPLATES: Template[] = [
   {
@@ -616,5 +622,109 @@ void loop() {
 `, [["lcd1", "lcd-1602", "b10"], ["knob1", "potentiometer", "c3", { ohms: 10_000, turn: 0.12 }], ["r1", "resistor", "c24", { ohms: 220 }], ["button1", "pushbutton", "e27"]],
     [["uno.D12 > e13", ORANGE], ["uno.D11 > e15", YELLOW], ["uno.D5 > e20", GREEN], ["uno.D4 > e21", BLUE], ["uno.D3 > e22", ORANGE], ["uno.D2 > e23", YELLOW], ["uno.D7 > j27", GREEN],
       ["e10 > bn7", BLACK], ["e14 > bn11", BLACK], ["e11 > bp9", RED], ["e25 > bn21", BLACK], ["d28 > bp25", RED, [{ x: 28.3, y: -17.6 }, { x: 28.3, y: -8 }]], ["j29 > bn24", BLACK], ["e3 > bn1", BLACK], ["e5 > bp3", RED], ["d4 > d12", BLUE], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]),
+  },
+  {
+    name: "Pico blink", level: "Beginner", about: "Python on a Raspberry Pi Pico. One LED on GP15.",
+    doc: () => build(`# Blinks an LED on GP15.
+from machine import Pin
+import time
+
+led = Pin(15, Pin.OUT)  # the number after GP
+
+while True:
+    led.on()
+    print("on")
+    time.sleep(1)  # seconds
+    led.off()
+    print("off")
+    time.sleep(1)
+`, [["r1", "resistor", "h22", { ohms: 220 }], ["led1", "led", "g26", { color: "green" }]], [["j20 > j22", GREEN], ["j27 > bn22", BLACK], ["j18 > bn15", BLACK]], PICO),
+  },
+  {
+    name: "Pico dimmer", level: "Intermediate", about: "Python reads a knob and sets an LED's brightness. Watch the readings on the plotter.",
+    doc: () => build(`# The knob sets the brightness. Open the Plotter to see it move.
+from machine import ADC, PWM, Pin
+import time
+
+knob = ADC(Pin(26))
+led = PWM(Pin(15), freq=1000)
+
+while True:
+    reading = knob.read_u16()  # 0 to 65535
+    led.duty_u16(reading)      # wants 0 to 65535 as well
+    print(reading)
+    time.sleep(0.02)
+`, [["r1", "resistor", "h22", { ohms: 220 }], ["led1", "led", "g26", { color: "green" }], ["knob1", "potentiometer", "b28", { ohms: 10_000, turn: 0.5 }]],
+    [["j20 > j22", GREEN], ["j27 > bn22", BLACK], ["j18 > bn15", BLACK], PICO_POWER, ["e28 > bn23", BLACK], ["e30 > bp25", RED], ["d29 > a10", BLUE, [on(22.6, 8), on(22.6, 5)]]], PICO),
+  },
+  {
+    name: "Safe distance sensor", level: "Intermediate", about: "An LED warns when something is too close. Two resistors bring the sensor's 5V down to a voltage the Pico can take.",
+    doc: () => build(`# Lights a warning LED when something is too close.
+# Echo puts out 5 V, but a Pico's pins only take 3.3 V. The 1k and 2k
+# resistors share those 5 V, so GP15 gets about 3 V.
+from machine import Pin, time_pulse_us
+import time
+
+trig = Pin(17, Pin.OUT)
+echo = Pin(15, Pin.IN)
+led = Pin(14, Pin.OUT)
+LIMIT = 20  # cm
+
+# Sends a ping and turns the echo's time into centimetres.
+def read_distance():
+    trig.off()
+    time.sleep_us(2)
+    trig.on()
+    time.sleep_us(10)
+    trig.off()
+    us = time_pulse_us(echo, 1, 30000)  # gives up after 30 ms
+    if us < 0:
+        return 400  # nothing in range
+    return us // 58  # sound takes 58 us per cm, there and back
+
+while True:
+    cm = read_distance()
+    print(cm)
+    if cm < LIMIT:
+        led.on()
+    else:
+        led.off()
+    time.sleep(0.1)
+`, [["sonar1", "hc-sr04", "b24"], ["r1", "resistor", "d26", { ohms: 1000 }, 90], ["r2", "resistor", "h26", { ohms: 2000 }], ["r3", "resistor", "h21", { ohms: 220 }], ["led1", "led", "g21", { color: "red" }]],
+    [["a1 > c24", RED, [on(2, 3.9), on(22.6, 3.9), on(22.6, 7)]], ["d25 > a19", GREEN, [on(21.9, 8), on(21.9, 5)]], ["i26 > i20", BLUE], ["e27 > f30", BLACK], ["j30 > bn25", BLACK], ["j18 > bn15", BLACK], ["j19 > j25", ORANGE, [on(20, 17.4), on(26, 17.4)]], ["j22 > bn18", BLACK]], PICO),
+  },
+  {
+    name: "Pico weather screen", level: "Advanced", about: "Python shows the temperature and humidity on an OLED, all on 3.3V. Drag the sliders above the sensor.",
+    doc: () => build(`# Shows the temperature and humidity on an OLED screen.
+# On a real Pico, first save ssd1306.py onto the board.
+from machine import I2C, Pin
+from ssd1306 import SSD1306_I2C
+import dht
+import time
+
+i2c = I2C(0, sda=Pin(20), scl=Pin(21))
+oled = SSD1306_I2C(128, 64, i2c)
+sensor = dht.DHT11(Pin(15))
+
+# A bar that is full at the value of most.
+def bar(y, value, most):
+    oled.rect(0, y, 128, 10, 1)
+    oled.fill_rect(2, y + 2, 124 * value // most, 6, 1)
+
+while True:
+    oled.fill(0)
+    try:
+        sensor.measure()
+        oled.text(f"Temp: {sensor.temperature()} C", 0, 0)
+        bar(12, sensor.temperature(), 50)
+        oled.text(f"Humidity: {sensor.humidity()}%", 0, 34)
+        bar(46, sensor.humidity(), 100)
+    except OSError:  # no answer
+        oled.text("Check the sensor", 0, 0)
+    oled.show()    # sends the finished picture
+    time.sleep(2)  # the sensor needs 2 seconds between readings
+`, [["screen1", "oled", "13,-29", { address: "0x3C" }], ["climate1", "dht", "i23", { kind: "DHT11" }], ["r1", "resistor", "j20", { ohms: 10_000 }, 90]],
+    [["a5 > tp3", RED], ["a3 > tn1", BLACK], ["tn10 > screen1.GND", BLACK], ["tp11 > screen1.VCC", RED], ["screen1.SCL > a14", YELLOW], ["screen1.SDA > b15", BLUE],
+      ["tp25 > bp25", RED, [on(34.6, 2), on(34.6, 20)]], ["j23 > bp18", RED], ["i20 > j24", GREEN], ["j26 > bn21", BLACK], ["j18 > bn15", BLACK]], PICO),
   },
 ];

@@ -311,6 +311,23 @@ function freeHole(s: State, part: string, pin: string): PinRef {
   const open = s.net.pinsOnNet(s.net.netOf(part, pin)).find((p) => { if (!hole(p) || taken.has(`${p.ref.part}/${p.ref.pin}`)) return false; const h = hitTest(s.doc, s.net, p.x, p.y); return h?.kind === "pin" && h.pin === p; });
   return open?.ref ?? { part, pin };
 }
+/** A board on a breadboard covers its own pins, so new wires to them go in a free hole of the same row. */
+function seat(s: State, next: ProjectDoc): ProjectDoc {
+  const board = boardPart(next), net = buildNetlist(next);
+  if (!board) return next;
+  const old = new Set(s.doc.wires.flatMap((w) => [`${w.id} from ${w.from.part}.${w.from.pin}`, `${w.id} to ${w.to.part}.${w.to.pin}`]));
+  const taken = new Set(next.wires.flatMap((w) => [w.from, w.to]).map((r) => `${r.part}/${r.pin}`));
+  const place = (w: Wire, end: "from" | "to"): PinRef => {
+    const ref = w[end];
+    if (ref.part !== board.id || old.has(`${w.id} ${end} ${ref.part}.${ref.pin}`)) return ref;
+    // A board joins its GND pins inside, so several rows can match. The closest is the one meant.
+    const pin = net.pin(ref.part, ref.pin)!, away = (p: PlacedPin) => Math.hypot(p.x - pin.x, p.y - pin.y);
+    const open = net.pins.filter((p) => { if (!hole(p) || !net.touches(p.ref, board.id, ref.pin) || taken.has(`${p.ref.part}/${p.ref.pin}`)) return false; const h = hitTest(next, net, p.x, p.y); return h?.kind === "pin" && h.pin === p; }).sort((a, b) => away(a) - away(b))[0];
+    if (!open) return ref;
+    taken.add(`${open.ref.part}/${open.ref.pin}`); return open.ref;
+  };
+  return { ...next, wires: next.wires.map((w) => { const from = place(w, "from"), to = place(w, "to"); return from === w.from && to === w.to ? w : { ...w, from, to }; }) };
+}
 /** A two-legged part turned end for end, using the same two holes. */
 function turnAround(s: State, id: string): ProjectDoc {
   const legs = defOf(typeOf(s.doc, id)).pins, far = s.net.pin(id, legs[legs.length - 1].name)!;
@@ -323,23 +340,24 @@ function turnAround(s: State, id: string): ProjectDoc {
 function tame(s: State, f: Finding): Move[] {
   const board = boardPart(s.doc)!.id, { rails } = specOf(s.doc), id = f.parts[0], type = id ? typeOf(s.doc, id) : "", before = new Set(s.findings.map(findingKey));
   const works = (doc: ProjectDoc | null): doc is ProjectDoc => { if (!doc) return false; const a = evaluate(doc); return a.findings.every((x) => findingKey(x) !== findingKey(f) && before.has(findingKey(x))) && [...s.ok].every((g) => a.ok.has(g)); };
-  const at = (ref: PinRef) => s.net.pin(ref.part, ref.pin)?.net, five = s.net.netOf(board, rails.five), pins = s.doc.wires.filter((w) => f.wires.includes(w.id)).map((w) => (w.from.part === board ? w.from : w.to));
-  const names = [...new Set(pins.map((p) => p.pin))];
+  const at = (ref: PinRef) => s.net.pin(ref.part, ref.pin)?.net, five = s.net.netOf(board, rails.five), names = f.pins ?? [];
+  // The nearest GND, so the new wire doesn't cross the board.
+  const ground = (name: string): PinRef => { const p = s.net.pin(board, name)!, away = (q: { x: number; y: number }) => Math.hypot(q.x - p.x, q.y - p.y); return s.net.pins.filter((q) => q.ref.part === board && q.ref.pin.startsWith("GND")).sort((a, b) => away(a) - away(b))[0].ref; };
   if (type === "lcd-i2c") {
     let doc: ProjectDoc | null = s.doc;
-    for (const pin of names) doc = doc && bridgeResistor(doc, { part: board, pin }, { part: board, pin: "GND1" }, 10_000);
+    for (const pin of names) doc = doc && bridgeResistor(doc, { part: board, pin }, ground(pin), 10_000);
     return works(doc) ? [{ label: `Add ${names.length > 1 ? "the two resistors" : "a 10 kΩ resistor"}`, doc }] : [];
   }
   if (["hc-sr04", "pir"].includes(type)) {
     if (names.length !== 1) return [];
-    const ends = (d: ProjectDoc) => bridgeResistor(d, { part: board, pin: names[0] }, { part: board, pin: "GND1" }, 2000);
+    const ends = (d: ProjectDoc) => bridgeResistor(d, { part: board, pin: names[0] }, ground(names[0]), 2000);
     const split = insertResistor(s.doc, id, 1000, [type === "pir" ? "OUT" : "ECHO"], (d) => works(ends(d)));
     return split ? [{ label: "Add the two resistors", doc: ends(split)! }] : [];
   }
   // The supply wire moves to the lower voltage, at the board if nothing else needs 5V there, or else at the part's own wire.
-  const mine = new Set(id ? defOf(type).pins.map((p) => s.net.netOf(id, p.name)) : pins.map(at));
+  const mine = new Set(id ? defOf(type).pins.map((p) => s.net.netOf(id, p.name)) : names.map((pin) => s.net.netOf(board, pin)));
   const ends = s.doc.wires.flatMap((w) => (["from", "to"] as const).filter((e) => at(w[e]) === five).map((e) => ({ w, e, near: mine.has(at(w[e === "from" ? "to" : "from"])!) })));
-  for (const { w, e } of ends.sort((a, b) => Number(b.w[b.e].part === board) - Number(a.w[a.e].part === board) || Number(b.near) - Number(a.near))) {
+  for (const { w, e } of ends.sort((a, b) => Number(s.net.touches(b.w[b.e], board, rails.five)) - Number(s.net.touches(a.w[a.e], board, rails.five)) || Number(b.near) - Number(a.near))) {
     const doc = editWire(s.doc, w.id, { [e]: { part: board, pin: rails.signal } });
     if (works(doc)) return [{ label: `Move it to ${pinLabel(rails.signal)}`, doc }];
   }
@@ -463,7 +481,7 @@ function forFinding(s: State, f: Finding): Advice {
     case "jumper-on": return { ...base, topic: "driver", moves: cure("Take the jumper off", setProp(s.doc, part, f.title.includes("ENA") ? "ena" : "enb", "off")) };
     case "echo-swapped": {
       const board = boardPart(s.doc)!.id, trig = pinOn(s.doc, s.net, part, "TRIG"), echo = pinBehind(s.doc, s.net, part, "ECHO");
-      const other = (r: PinRef): PinRef => (r.part !== board ? r : r.pin === trig ? { ...r, pin: echo! } : r.pin === echo ? { ...r, pin: trig! } : r);
+      const other = (r: PinRef): PinRef => (s.net.touches(r, board, trig!) ? { part: board, pin: echo! } : s.net.touches(r, board, echo!) ? { part: board, pin: trig! } : r);
       return { ...base, topic: "sonar", moves: cure("Swap them for me", { ...s.doc, wires: s.doc.wires.map((w) => ({ ...w, from: other(w.from), to: other(w.to) })) }) };
     }
     default: return base;
@@ -480,12 +498,12 @@ function forGoal(s: State, id: string): Advice | null {
     if (s.ok.has(`code:${id}`)) return null;
     const { nameOf, numberOf } = specOf(s.doc), pins = codePins(s.doc.files[0])!, used = led ? pins.outputs : pins.inputs, wiredPin = [...(s.drivers.get(id) ?? [])][0];
     const board = boardPart(s.doc)!;
-    const wired = new Set(s.doc.wires.flatMap((w) => [w.from, w.to]).filter((r) => r.part === board.id).map((r) => r.pin));
-    const want = used.find((n) => !wired.has(nameOf(n)));
+    const ends = [...s.doc.wires.flatMap((w) => [w.from, w.to]), ...s.net.pins.map((p) => p.ref).filter((r) => r.part !== board.id && !findDef(typeOf(s.doc, r.part))?.isBreadboard)];
+    const want = used.find((n) => !ends.some((r) => s.net.touches(r, board.id, nameOf(n))));
     if (want === undefined || !wiredPin) return null;
-    const w = s.doc.wires.find((x) => [x.from, x.to].some((r) => r.part === board.id && r.pin === wiredPin));
+    const w = s.doc.wires.find((x) => [x.from, x.to].some((r) => s.net.touches(r, board.id, wiredPin)));
     const moves: Move[] = [];
-    const end = w?.from.part === board.id && w?.from.pin === wiredPin ? "from" : "to";
+    const end = w && s.net.touches(w.from, board.id, wiredPin) ? "from" : "to";
     const rewired = w ? editWire(s.doc, w.id, { [end]: { part: board.id, pin: nameOf(want) } }) : s.doc;
     if (w && !specOf(s.doc).inner.includes(nameOf(want)) && evaluate(rewired).ok.has(`code:${id}`)) moves.push({ label: `Move the wire to ${pinLabel(nameOf(want))}`, doc: rewired });
     const code = changeCodePin(s.doc.files[0], want, numberOf(wiredPin));
@@ -522,6 +540,7 @@ export function coach(doc: ProjectDoc): Advice[] {
   const cured = new Set<string>();
   const add = (a: Advice | null) => {
     if (!a || cured.has(a.goal)) return;
+    a.moves = a.moves.map((m) => ({ ...m, doc: seat(s, m.doc) }));
     a.id = `${a.goal}|${a.title}|${a.message}`;
     out.push(a);
     // One fix often settles several complaints; don't repeat them.

@@ -35,12 +35,12 @@ describe.each(TEMPLATES)("template: $name", ({ doc }) => {
       if (b && i === 5) s.interact(b.id, { pressed: true });
       const sensor = d.parts.find((p) => p.type === "ldr");
       if (sensor && i === 5) s.interact(sensor.id, { light: 0.05 });
-      for (const p of d.parts) if (i === 55) s.interact(p.id, { wave: true, temp: 40 });
+      for (const p of d.parts) if (i === 55) s.interact(p.id, { wave: true, temp: 40, cm: 10 });
       const now = s.snapshot();
       lit ||= Object.values(now.screens).some((v) => (v.kind === "lcd" ? v.cells.some((c) => c > 32 && c < 127) : v.bits.some(Boolean))) || Object.values(now.leds).some((l) => l.brightness > 0.3) || Object.keys(now.sounds).length > 0 || Object.values(now.live).some((l) => Math.abs(l.speed ?? 0) > 0.3 || (l.angle ?? 90) !== 90);
     }
     expect(s.error).toBeNull();
-    expect(s.snapshot().findings).toEqual([]);
+    expect(s.snapshot().findings.filter((f) => f.rule !== "library-file")).toEqual([]);
     expect(lit).toBe(true);
   });
 });

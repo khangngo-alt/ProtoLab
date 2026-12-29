@@ -22,7 +22,7 @@ test("templates are grouped by how hard they are to set up", async ({ page }) =>
     const group = page.getByRole("region", { name: `${level} templates` });
     await expect(group.getByRole("button", { name: new RegExp(`^${name}`) })).toContainText(new RegExp(`${level}, \\d+ wires`));
   }
-  await expect(page.locator("[data-level]")).toHaveCount(17);
+  await expect(page.locator("[data-level]")).toHaveCount(21);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/levels.png`, fullPage: true });
 });
 

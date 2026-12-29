@@ -23,6 +23,8 @@ export interface Finding {
   measured?: string;
   /** Supply voltage behind this finding, for worked examples. */
   volts?: number;
+  /** The board pins in danger. */
+  pins?: string[];
   /** The leg at fault, on a part with several lights. */
   leg?: string;
 }

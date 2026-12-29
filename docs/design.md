@@ -40,7 +40,7 @@ client/src/
 | Parts | One `PartDefinition` registry | Library, canvas, solver, TA and labs all read the same data |
 | Netlist | Union-find over wires, breadboard strips and part internals | Also drives continuity highlighting |
 | Solver | Nodal analysis, iterated for LEDs; time-stepped for capacitors | Yields real currents, so warnings come from numbers rather than wiring patterns |
-| Code | Own small C++ parser (and one for Python) lowered to one shared instruction form, run by a resumable VM. `@lezer/cpp` was tried and rejected: it parses `a = b ? 1 : 2` as `(a = b) ? 1 : 2` | One engine for both languages; `delay()` and infinite loops cannot freeze the page |
+| Code | Own small C++ and Python parsers, each with its own compiler and resumable VM. They were planned to share one instruction form, but the C++ one carries fixed Arduino number types, which would give wrong answers in Python. `@lezer/cpp` was tried and rejected: it parses `a = b ? 1 : 2` as `(a = b) ? 1 : 2` | The simulator drives both the same way; `delay()` and infinite loops cannot freeze the page |
 | Time | Virtual clock with a seeded random source | Repeatable runs and tests |
 | Buses | I2C/SPI at transaction level, only if the pins are truly wired and the address matches | Miswired SDA/SCL fails as it would in life |
 | State | Zustand with undo/redo; simulation state kept separate | Running never dirties a saved project |
@@ -90,7 +90,10 @@ Each ends with passing tests, a check in a real browser, and a pushed branch.
 - **3C Screens and tilt:** 16x2 LCD (I2C and 16-pin), 128x64 OLED and MPU6050 tilt sensor, with the LiquidCrystal, LiquidCrystal_I2C, Adafruit SSD1306/GFX, Adafruit MPU6050 and Wire libraries. I2C parts share A4 and A5 and answer by address. The TA finds swapped SDA/SCL, wrong or shared addresses, contrast, RW, and pins that don't match the code. The terminal writes to screens, reads tilt and finds I2C addresses. Templates: weather screen, distance display, tilt level, reaction game. Every template carries a level (Beginner, Intermediate, Advanced) for how hard it is to wire. On the bench, plug-in screens stand above their pins, so the holes below stay reachable; a real one would cover them.
 - **3D Logic analyzer:** a Signals tab with a row for every wired or used pin. Zoom from 1 µs to 0.5 s a square, pause, scroll back, measure a pulse, stop on a chosen change, and read Serial and I2C bytes. The simulator records into `runtime/signals.ts`; PWM and bytes are stored as single entries and drawn out bit by bit, so 20 seconds of history stay small. The terminal answers "what is pin 9 doing?" from a real run. Edges are clean: no bounce or noise.
 
-**M4: Python and 3.3V boards.** ESP32 (Arduino C++ and MicroPython), Pico, Raspberry Pi 4; `machine`, `RPi.GPIO`, `gpiozero`; voltage-mismatch rules.
+**M4: Python and 3.3V boards**, in three stages, each tried before the next.
+- **4A Python on the Pico (built):** boards describe themselves in `parts/types.ts` (language, pins, voltage, current), so rules, simulator and TA ask the board instead of assuming an Uno. Python has its own reader, compiler and VM in `runtime/python/`, checked against Python 3. `circuit/voltChecks.ts` uses solved voltages, so a correct divider passes and a wrong one doesn't; a pin run at 5V is dead until the next Run. The terminal writes MicroPython for every phrase it knows in C++, tested on the student's circuit. Swapping boards swaps the code and keeps the old one. Templates: Pico blink, Pico dimmer, Safe distance sensor, Pico weather screen.
+- **4B ESP32:** Arduino C++ and MicroPython.
+- **4C Raspberry Pi 4:** `RPi.GPIO` and `gpiozero`.
 
 **M5: Teaching.** Explain This for every part, the five Guided Labs with steps verified against the actual circuit and code and saved per user, and the Project Planner (goal to parts list, wiring plan and steps). The planner uses written blueprints plus keyword matching, and says so when a goal has no match.
 

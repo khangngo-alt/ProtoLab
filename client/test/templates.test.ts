@@ -4,14 +4,15 @@ import { LEVELS, TEMPLATES } from "../src/lib/templates";
 import { DIGITS } from "../src/parts/lights";
 import { lcdText } from "../src/runtime/lcd";
 import type { OledView } from "../src/runtime/oled";
-import { oledRead } from "../src/ta/chat/screens";
+import { oledRead, petmeRead } from "../src/ta/chat/screens";
 import { Simulation } from "../src/runtime/simulation";
 
 test.each(TEMPLATES.map((t) => [t.name, t] as const))("%s runs cleanly, and the coach has nothing to say", (_n, t) => {
   const d = t.doc(), s = new Simulation(d);
   s.advance(1500);
   expect(s.error).toBeNull();
-  expect(s.snapshot().findings).toEqual([]);
+  // The note about copying a library file onto a real Pico is meant to be there.
+  expect(s.snapshot().findings.filter((f) => f.rule !== "library-file")).toEqual([]);
   expect(coach(d)).toEqual([]);
 });
 const start = (name: string) => new Simulation(TEMPLATES.find((t) => t.name === name)!.doc());
@@ -84,4 +85,17 @@ test("the I2C detective finds both parts, then shows the tilt", () => {
   const s = start("I2C detective"); s.advance(1500);
   expect(s.takeSerial()).toBe("Looking for parts...\r\nFound one at 0x27\r\nFound one at 0x68\r\n"); expect(screen(s, "lcd1")).toBe("Right: 0°\nBack:  0°");
   s.interact("sensor1", { tiltX: 30, tiltY: 0 }); s.advance(600); expect(screen(s, "lcd1")).toBe("Right: 30°\nBack:  0°");
+});
+
+test("the Pico dimmer follows its knob", () => {
+  const s = start("Pico dimmer"), at = (turn: number) => { s.interact("knob1", { turn }); s.advance(100); return s.snapshot().leds.led1.brightness; }, [a, b, c] = [0, 0.5, 1].map(at);
+  expect(a).toBeLessThan(0.05); expect(b).toBeGreaterThan(a + 0.2); expect(c).toBeGreaterThan(b + 0.1);
+});
+test("the safe distance sensor warns up close, and its divider keeps every pin alive", () => {
+  const s = start("Safe distance sensor"), at = (cm: number) => { s.interact("sonar1", { cm }); s.takeSerial(); s.advance(500); return [s.snapshot().leds.led1.brightness > 0.2, Number(s.takeSerial().trim().split("\n").at(-1))] as const; };
+  const [near, n] = at(10), [far, f] = at(150); expect([near, far]).toEqual([true, false]); expect(Math.abs(n - 10)).toBeLessThan(2); expect(Math.abs(f - 150)).toBeLessThan(4); expect(s.snapshot().dead).toEqual([]);
+});
+test("the Pico weather screen follows the sliders", () => {
+  const s = start("Pico weather screen"); s.interact("climate1", { temp: 31, humid: 64 }); s.advance(4600);
+  const { bits } = s.snapshot().screens.screen1 as OledView; expect([petmeRead(bits, 0, 0), petmeRead(bits, 0, 34)]).toEqual(["Temp: 31 C", "Humidity: 64%"]);
 });

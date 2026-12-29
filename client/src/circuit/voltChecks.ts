@@ -62,7 +62,7 @@ export function checkVolts(doc: ProjectDoc, net: Netlist): Finding[] {
     for (const { pin, volts } of tooHigh(doc, s)) high.set(pin, Math.max(high.get(pin) ?? 0, volts));
     if (sensors.length) for (const pin of spec.io) if (!s.isFloating(board.id, pin)) most.set(pin, Math.max(most.get(pin) ?? 0, s.voltage(board.id, pin)));
   }
-  const wiresAt = (pins: string[]) => doc.wires.filter((w) => [w.from, w.to].some((r) => r.part === board.id && pins.includes(r.pin))).map((w) => w.id);
+  const wiresAt = (pins: string[]) => doc.wires.filter((w) => [w.from, w.to].some((r) => pins.some((pin) => net.touches(r, board.id, pin)))).map((w) => w.id);
   const out: Finding[] = [], groups = new Map<string, { part?: Part; leg?: string; pins: string[]; volts: number }>();
   for (const [pin, volts] of high) {
     const near = neighbours(doc, net, board.id, pin), by = near.find((n) => defOf(n.part.type).power?.signals.includes(n.leg)) ?? near[0], key = by?.part.id ?? "", g = groups.get(key);
@@ -71,7 +71,7 @@ export function checkVolts(doc: ProjectDoc, net: Netlist): Finding[] {
   const five = pinLabel(spec.rails.five), signal = pinLabel(spec.rails.signal), harm = `A ${spec.short}'s pins only take ${spec.vcc} V. Anything more can ruin the pin, or the whole board.`;
   for (const { part, leg, pins, volts } of groups.values()) {
     const what = part && (defOf(part.type).spoken ?? defOf(part.type).name.toLowerCase()), label = part && (defOf(part.type).pins.find((p) => p.name === leg)?.label ?? leg)!.replace(/ \(.*/, ""), where = list(pins);
-    const say = (message: string) => out.push({ rule: "pin-overvolt", severity: "danger", parts: part ? [part.id] : [], wires: wiresAt(pins), title: `Stop! ${where} would get ${volts.toFixed(1).replace(".0", "")} V`, message, measured: `${volts.toFixed(1)} V on ${where}; ${(spec.vcc + SPARE_V).toFixed(1)} V is the most ${pins.length > 1 ? "they" : "it"} can take.` });
+    const say = (message: string) => out.push({ rule: "pin-overvolt", severity: "danger", parts: part ? [part.id] : [], wires: wiresAt(pins), pins, title: `Stop! ${where} would get ${volts.toFixed(1).replace(".0", "")} V`, message, measured: `${volts.toFixed(1)} V on ${where}; ${(spec.vcc + SPARE_V).toFixed(1)} V is the most ${pins.length > 1 ? "they" : "it"} can take.` });
     if (!part) say(`This wire brings ${five} straight to a pin. ${harm} Use ${signal} instead.`);
     else if (part.type === "lcd-i2c") say(`The LCD screen runs on 5 V and pulls both of its data wires up to 5 V as well. ${harm} The proper part for this is a level shifter. Two 10 kΩ resistors also do it: one from ${pins[0]} to GND${pins[1] ? ` and one from ${pins[1]} to GND` : ""}. An OLED screen on ${signal} needs neither.`);
     else if (I2C_PARTS.includes(part.type) || part.type === "dht") say(`The ${what} holds its data wire${I2C_PARTS.includes(part.type) ? "s" : ""} at whatever voltage it is powered with, and that is 5 V here. ${harm} It runs just as well on ${signal}, so move its power wire from ${five} to ${signal}.`);
