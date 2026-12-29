@@ -52,7 +52,7 @@ test("export, then import the same project; bad files are explained", async ({ p
 
 test("import a sketch, and get the old code back with undo", async ({ page }) => {
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await ready(page);
   const choose = async (name: string, text: string) => {
     const [c] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Import", exact: true }).click()]);
@@ -60,10 +60,10 @@ test("import a sketch, and get the old code back with undo", async ({ page }) =>
   };
   const editor = page.locator(".monaco-editor .view-lines");
   await choose("robot.py", "print(1)");
-  await expect(page.getByText("Python files will work once")).toBeVisible();
+  await expect(page.getByText("this board runs Arduino C++")).toBeVisible();
   await choose("mine.ino", "void setup() {}\nvoid loop() { int imported = 1; }");
   await expect(editor).toContainText("imported");
-  await expect(page.getByText("Python files will work once")).toHaveCount(0);
+  await expect(page.getByText("this board runs Arduino C++")).toHaveCount(0);
   await editor.click(); await page.keyboard.press("ControlOrMeta+Z");
   await expect(editor).toContainText("Blink");
 });
@@ -112,7 +112,7 @@ test("multimeter reads volts live and refuses ohms on a powered circuit", async 
 
 test("9V into the 5V pin: the TA steps in and moves it to VIN", async ({ page }) => {
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await ready(page);
   await page.getByRole("button", { name: "9V battery" }).click();
   const at = await page.locator("[data-type=battery-9v]").getAttribute("transform");

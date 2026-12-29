@@ -1,6 +1,6 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { create } from "zustand";
-import { BLINK_CODE } from "../../lib/starter";
+import { BLINK_CODE, BLINK_PYTHON } from "../../lib/starter";
 import { TEMPLATES } from "../../lib/templates";
 import { useSim } from "../../runtime/useSim";
 import { useProject } from "../../workbench/useProject";
@@ -17,7 +17,7 @@ let worker: Worker | null = null, project = "", memory: ChatMemory = { past: [] 
 /** Code put into the editor from here, newest last, with what it replaced. */
 let applied: { code: string; before: string; plan: Plan }[] = [];
 let known: Set<string>;
-const ours = () => (known ??= new Set([BLINK_CODE, ...TEMPLATES.map((t) => t.doc().files[0].content)]));
+const ours = () => (known ??= new Set([BLINK_CODE, BLINK_PYTHON, ...TEMPLATES.map((t) => t.doc().files[0].content)]));
 
 function ask(message: ToChat): Promise<FromChat> {
   worker ??= new Worker(new URL("./chat.worker.ts", import.meta.url), { type: "module" });

@@ -1,7 +1,9 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { pwmSlices } from "../circuit/meter";
 import { buildNetlist } from "../circuit/netlist";
-import { inspect, pinLabel, type Finding } from "../circuit/rules";
+import { analogRange, pinLabel, specOf } from "../circuit/board";
+import { inspect, type Finding } from "../circuit/rules";
+import { tooHigh } from "../circuit/voltChecks";
 import { solveDoc, type Solution } from "../circuit/solveDoc";
 import { ACTIVE_HZ } from "../parts/buzzers";
 import { MOTOR_DRAG_V, MOTOR_FULL_V, MOTOR_START_V, SERVO_MAX_US, SERVO_MIN_US, SERVO_SPEED } from "../parts/motors";
@@ -14,7 +16,9 @@ import { compile } from "./cpp/compile";
 import { CodeError } from "./errors";
 import type { Hardware } from "./natives";
 import { Recorder, restsAt, type Level } from "./signals";
-import { VM, type Compiled } from "./vm";
+import { compilePython } from "./python/compile";
+import { exportsOf, onBoard, type PicoHardware } from "./python/modules";
+import { VM, type Runner } from "./vm";
 
 export interface LedState { current: number; brightness: number; burned: boolean }
 export interface Snapshot {
@@ -31,6 +35,8 @@ export interface Snapshot {
   restarts: number; starting: boolean;
   /** What every powered screen shows. */
   screens: Record<string, ScreenView>;
+  /** Pins ruined by too much voltage. They stay that way until the next run. */
+  dead: string[];
 }
 /** One light: the part's id, plus the light's own name when the part has several. */
 export const lightKey = (part: string, name?: string) => (name ? `${part}.${name}` : part);
@@ -54,6 +60,8 @@ const HEARD = { min: 20, max: 20_000 };
 const QUIET_US = 60_000;
 /** Longer than any half-swing of a note. */
 const STEADY_US = 300_000;
+/** How often a servo needs its pulse. The library uses 50, and Python code chooses for itself. */
+const SERVO_HZ = { min: 40, max: 100 };
 /** Rules that stop the simulation. */
 const HALTS = new Set(["short-circuit", "knob-short"]);
 const upperPin = (name: string) => pinLabel(name).replace(/^p/, "P");
@@ -68,6 +76,8 @@ const SAG_WINDOWS = 2;
 const PING_US = 460, NO_ECHO_US = 38_000;
 /** The DHT library gives the same answer again if asked sooner than this. */
 const DHT_EVERY_US = 2_000_000;
+/** What a Pico's PWM runs at when the code never says, and how long one letter takes to print over USB. */
+const PWM_START_HZ = 1907, USB_US = 20;
 /** A motor gets most of the way to a new speed in this time. */
 const MOTOR_LAG_US = 80_000;
 /** Enough for every PWM and sensor combination in use at once. */
@@ -90,9 +100,11 @@ export class Simulation {
   private readonly swings = new Map<string, { high: boolean; at: number; period: number; since: number }>();
   private cycles: Record<string, number> = {};
   private sounds: Record<string, number> = {};
-  private vm: VM | null = null;
-  private readonly devices = new Devices(((sim: Simulation) => ({
+  private vm: Runner | null = null;
+  private readonly devices: Devices;
+  private bench(): Bench { const sim = this; return {
     parts: () => sim.doc.parts,
+    bus: specOf(sim.doc).i2c[0].map(specOf(sim.doc).numberOf) as [number, number], high: specOf(sim.doc).vcc * 0.48, nameOf: (pin) => sim.pinName(pin),
     get board() { return sim.board ?? ""; },
     powered: (id) => sim.powered(id, sim.here()),
     joined: (part, leg, to) => sim.net.netOf(part, leg) === ("pin" in to ? sim.net.netOf(sim.board!, sim.pinName(to.pin)) : sim.net.netOf(part, to.leg)),
@@ -100,6 +112,7 @@ export class Simulation {
     pinVolts: (pin) => sim.here().voltage(sim.board!, sim.pinName(pin)),
     glow: (id) => sim.leds[lightKey(id, "backlight")]?.brightness ?? 0,
     act: (id) => sim.act[id],
+    python: specOf(sim.doc).language === "python", dead: (pin) => sim.dead.has(sim.pinName(pin)),
     wait: (us) => { const vm = sim.vm!; vm.wakeAt = Math.max(vm.wakeAt, vm.time) + us; },
     now: () => sim.clock,
     bits: (pin, make) => {
@@ -111,8 +124,9 @@ export class Simulation {
     output: (pin) => { const name = sim.pinName(pin); if (!sim.analogOnly(name)) sim.set(name, { mode: 1, level: 0 }); },
     release: (pin) => sim.set(sim.pinName(pin), { mode: 2, level: 1 }),
     report: (f) => sim.report({ parts: [], wires: [], ...f }),
-  }) satisfies Bench)(this));
-  private program: Compiled | null = null;
+  }; }
+  /** Switches the board on: its code from the first line, with the clock at `at`. */
+  private boot: ((at: number) => Runner) | null = null;
   /** When the board last switched on. millis() counts from here. */
   private bootAt = 0;
   private restarts = 0;
@@ -127,15 +141,20 @@ export class Simulation {
   private dhts: { pin: string; type: number; at: number; temp: number; humid: number; asked: Record<"temp" | "humid", number> }[] = [];
   /** For each distance sensor: its trigger's level, since when, and when it will listen again. */
   private readonly pings = new Map<string, { high: boolean; since: number; busy: number }>();
+  /** Pins the code wants to hear about, and what each was last. */
+  private readonly watches = new Map<string, { level: Level | null; changed(level: 0 | 1): void }>();
+  /** A Pico's pins share eight PWM timers, two neighbours to each. */
+  private slices: { hz: number; duty: [number, number]; on: Set<number>; set: Set<number> }[] = [];
   private readonly pirs = new Map<string, { on: number; until: number }>();
   private readonly spin = new Map<string, number>();
   /** Volts times microseconds across each motor in this window. */
   private drive: Record<string, number> = {};
   /** Virtual microseconds, used when there is no board to keep time. */
   private idleClock = 0;
-  private readonly regs: Record<string, { mode: 0 | 1 | 2; level: 0 | 1; duty?: number; hz?: number }> = {};
+  private readonly regs: Record<string, { mode: 0 | 1 | 2 | 3; level: 0 | 1; duty?: number; hz?: number }> = {};
   private readonly act: Record<string, Interaction> = {};
   private readonly burned = new Set<string>();
+  private readonly dead = new Set<string>();
   private solutions = new Map<string, Solution>();
   private readonly found = new Map<string, Finding>();
   private charge: Record<string, number> = {};
@@ -160,6 +179,7 @@ export class Simulation {
     const board = boardPart(doc);
     this.board = board?.id;
     this.spec = boardSpec(board?.type);
+    this.devices = new Devices(this.bench());
     this.trackCaps();
     this.trackParts();
     this.trackWires();
@@ -167,22 +187,27 @@ export class Simulation {
       if (!doc.parts.some((p) => findDef(p.type)?.category === "Power")) this.fail(new CodeError("Nothing here has power. Add an Arduino board to run code, or a battery to power a circuit by itself.", 1));
       return;
     }
-    try { this.program = compile(doc.files[0].content); this.vm = new VM(this.program, this.hardware()); } catch (e) { this.fail(e); }
+    try { this.boot = this.load(doc.files[0].content); this.vm = this.boot(0); } catch (e) { this.fail(e); }
   }
 
+  private load(code: string): (at: number) => Runner {
+    if (this.spec!.language === "cpp") { const program = compile(code); return (at) => new VM(program, this.hardware(), at); }
+    const program = compilePython(code, { exports: exportsOf });
+    return (at) => onBoard(program, this.pico(), at);
+  }
   private get clock() { return this.vm?.time ?? this.idleClock; }
   get timeMs() { return this.clock / 1000; }
   takeSerial() { const s = this.out; this.out = ""; return s; }
   sendSerial(text: string) {
     const bytes = [...new TextEncoder().encode(text)];
     this.rx.push(...bytes);
-    if (this.byteUs && bytes.length) this.recorder?.put("D0", { t: this.clock, k: "serial", end: this.clock + bytes.length * this.byteUs, bit: this.byteUs / 10, bytes });
+    if (this.byteUs && bytes.length && this.spec?.serial) this.recorder?.put(this.spec.serial.rx, { t: this.clock, k: "serial", end: this.clock + bytes.length * this.byteUs, bit: this.byteUs / 10, bytes });
   }
-  interact(part: string, state: Interaction) { this.settle(); this.act[part] = { ...this.act[part], ...state }; this.solutions.clear(); this.unmarked = true; this.stepS = MIN_STEP_S;
+  interact(part: string, state: Interaction) { this.settle(); this.act[part] = { ...this.act[part], ...state }; this.solutions.clear(); this.unmarked = true; this.stepS = MIN_STEP_S; this.look();
     const eye = state.wave ? this.pirs.get(part) : undefined;
     if (eye && this.clock - eye.on > PIR_WARM_S * 1e6) eye.until = this.clock + PIR_HOLD_S * 1e6;
   }
-  updateDoc(doc: ProjectDoc) { this.settle(); this.doc = doc; this.net = buildNetlist(doc); this.trackCaps(); this.solutions.clear(); this.found.clear(); this.trackParts(); this.trackWires(); }
+  updateDoc(doc: ProjectDoc) { this.settle(); this.doc = doc; this.net = buildNetlist(doc); this.trackCaps(); this.solutions.clear(); this.found.clear(); this.trackParts(); this.trackWires(); this.look(); }
   /** Starts keeping the history of every pin. */
   record() { this.recorder ??= new Recorder(); this.unmarked = true; return this.recorder; }
   /** Forgets the history so far. */
@@ -202,7 +227,8 @@ export class Simulation {
     this.wired = this.spec.io.filter((name) => busy.has(this.net.netOf(this.board!, name)));
   }
   /** How the board reads a pin that isn't an output. */
-  private levelOf(name: string, s: Solution, v = s.voltage(this.board!, name)): Level {
+  private levelOf(name: string, s: Solution, v = this.inner(name) ? 0 : s.voltage(this.board!, name)): Level {
+    if (this.inner(name)) return this.regs[name]?.level ?? 0;
     const { vcc } = this.spec!;
     return s.isFloating(this.board!, name) ? -1 : v >= 0.6 * vcc ? 1 : v <= 0.3 * vcc ? 0 : 0.5;
   }
@@ -237,7 +263,7 @@ export class Simulation {
   private trackCaps() { this.caps = Object.fromEntries(this.doc.parts.filter((p) => p.type === "capacitor").map((p) => [p.id, this.caps[p.id] ?? 0])); this.stepS = MIN_STEP_S; }
   /** Gives new moving parts and sensors a starting state, and forgets the ones that are gone. */
   private trackParts() {
-    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true } };
+    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true }, ...(this.spec && this.spec.vcc < 5 && { dht: { high: true } }) };
     this.state = Object.fromEntries(this.doc.parts.filter((p) => fresh[p.type]).map((p) => [p.id, this.state[p.id] ?? fresh[p.type]]));
     this.stateKey = JSON.stringify(this.state);
     for (const m of [this.pings, this.pirs, this.spin]) for (const id of m.keys()) if (!this.state[id]) m.delete(id);
@@ -256,6 +282,7 @@ export class Simulation {
     this.stateKey = JSON.stringify(this.state);
     this.stepS = MIN_STEP_S;
     this.unmarked = true;
+    this.look();
   }
   private at(time: number, run: () => void) { let k = this.events.length; while (k && this.events[k - 1].at > time) k--; this.events.splice(k, 0, { at: time, run }); if (this.vm) this.vm.stop = Math.min(this.vm.stop, time); }
   private due() { while (this.events.length && this.events[0].at <= this.clock) this.events.shift()!.run(); }
@@ -288,8 +315,8 @@ export class Simulation {
     const pins = this.pins(), s = this.solveAt(pins);
     for (const p of this.doc.parts) switch (p.type) {
       case "servo": {
-        const sig = this.net.netOf(p.id, "SIG"), pin = Object.keys(pins).find((n) => pins[n].duty !== undefined && pins[n].hz === 50 && this.net.netOf(this.board!, n) === sig);
-        const now = this.live[p.id].angle, us = pin && this.powered(p.id, s) ? pins[pin].duty! * 20_000 : null;
+        const sig = this.net.netOf(p.id, "SIG"), pin = Object.keys(pins).find((n) => pins[n].duty !== undefined && SERVO_HZ.min <= (pins[n].hz ?? 0) && (pins[n].hz ?? 0) <= SERVO_HZ.max && this.net.netOf(this.board!, n) === sig);
+        const now = this.live[p.id].angle, us = pin && this.powered(p.id, s) ? (pins[pin].duty! * 1e6) / pins[pin].hz! : null;
         const goal = us === null ? now : Math.min(180, Math.max(0, ((us - SERVO_MIN_US) / (SERVO_MAX_US - SERVO_MIN_US)) * 180)), step = (SERVO_SPEED * span) / 1e6;
         const angle = Math.abs(goal - now) <= step ? goal : now + Math.sign(goal - now) * step;
         this.live[p.id] = { angle };
@@ -328,10 +355,10 @@ export class Simulation {
   private restart() {
     this.settle();
     for (const name in this.regs) delete this.regs[name];
-    this.toning = null; this.servos = []; this.dhts = []; this.rx.length = 0; this.byteUs = 0; this.txEnd = 0; this.sagged = 0;
+    this.toning = null; this.watches.clear(); this.slices = []; this.servos = []; this.dhts = []; this.rx.length = 0; this.byteUs = 0; this.txEnd = 0; this.sagged = 0;
     this.devices.restart();
     this.bootAt = this.clock + BOOT_US;
-    this.vm = new VM(this.program!, this.hardware(), this.clock);
+    this.vm = this.boot!(this.clock);
     this.vm.wakeAt = this.bootAt;
     this.restarts++;
     this.unmarked = true;
@@ -354,7 +381,7 @@ export class Simulation {
   }
 
   snapshot(): Snapshot {
-    return { timeMs: this.timeMs, pins: this.pins(), leds: this.leds, findings: [...this.found.values()], halted: this.halted, sounds: this.halted ? {} : this.sounds, caps: this.caps, state: this.state, live: { ...this.live }, screens: this.devices.views(), restarts: this.restarts, starting: this.clock < this.bootAt };
+    return { timeMs: this.timeMs, pins: this.pins(), leds: this.leds, findings: [...this.found.values()], halted: this.halted, sounds: this.halted ? {} : this.sounds, caps: this.caps, state: this.state, live: { ...this.live }, screens: this.devices.views(), dead: [...this.dead], restarts: this.restarts, starting: this.clock < this.bootAt };
   }
 
   private fail(e: unknown) {
@@ -364,11 +391,11 @@ export class Simulation {
   }
   private report(f: Finding) { const k = `${f.rule}:${f.parts}:${f.title}`; if (!this.found.has(k)) this.found.set(k, f); }
 
-  private pinState(r: { mode: 0 | 1 | 2; duty?: number; hz?: number }, level: 0 | 1): PinState {
-    return r.mode === 1 ? { mode: "output", level, ...(r.duty !== undefined && { duty: r.duty, ...(r.hz && { hz: r.hz }) }) } : { mode: r.mode === 2 || level ? "input_pullup" : "input", level: 0 };
+  private pinState(r: { mode: 0 | 1 | 2 | 3; duty?: number; hz?: number }, level: 0 | 1): PinState {
+    return r.mode === 1 ? { mode: "output", level, ...(r.duty !== undefined && { duty: r.duty, ...(r.hz && { hz: r.hz }) }) } : { mode: r.mode === 3 ? "input_pulldown" : r.mode === 2 || (level && this.spec!.language === "cpp") ? "input_pullup" : "input", level: 0 };
   }
 
-  private pins(): PinStates { return Object.fromEntries(Object.entries(this.regs).map(([k, r]) => [k, this.pinState(r, r.level)])); }
+  private pins(): PinStates { return Object.fromEntries(Object.entries(this.regs).map(([k, r]) => [k, this.dead.has(k) ? { mode: "input", level: 0 } : this.pinState(r, r.level)])); }
   private solveAt(pins: PinStates): Solution {
     let key = this.stateKey;
     for (const name in pins) key += `${name}${pins[name].mode}${pins[name].level}`;
@@ -401,6 +428,10 @@ export class Simulation {
   private check(s: Solution) {
     for (const f of inspect(this.doc, s)) { this.report(f); if (HALTS.has(f.rule)) this.halted = true; if (f.rule === "supply-overload") this.sagging = true; }
     let blew = false;
+    if (this.spec && this.spec.vcc < 5) for (const { pin, volts } of tooHigh(this.doc, s)) if (!this.dead.has(pin) && !this.halted) {
+      this.dead.add(pin); blew = true;
+      this.report({ rule: "pin-damaged", severity: "danger", parts: [this.board!], wires: [], title: `${pin} is damaged`, message: `It got ${volts.toFixed(1)} V, and this board's pins only take ${this.spec!.vcc} V. On a real board that pin may never work again, and sometimes the whole chip goes with it. Here it stays dead until you press Run again. Fix the wiring first.`, measured: `${volts.toFixed(1)} V on ${pin}; ${(this.spec!.vcc + 0.5).toFixed(1)} V is the most it can take.` });
+    }
     s.elements.forEach((e, k) => {
       if (e.el.kind !== "D" || e.el.silent || s.amps[k] <= LED_BURN_A || this.halted) return;
       this.burned.add(lightKey(e.part, e.el.name)); blew = true;
@@ -465,8 +496,8 @@ export class Simulation {
       if (!was) this.swings.set(p.id, { high: up, at: -Infinity, period: Infinity, since: from });
       else if (up !== was.high) { if (up) { was.period = from - was.at; was.at = from; } was.high = up; was.since = from; }
       if (up && this.clock - (was?.since ?? from) > STEADY_US) this.report({
-        rule: "buzzer-steady", severity: "warning", parts: [p.id], wires: [], title: "This buzzer needs tone(), not HIGH",
-        message: "A passive buzzer is a tiny speaker. A steady HIGH pushes its disc once and leaves it there, so you hear nothing. Use tone(pin, 440) to make it vibrate and noTone(pin) to stop. An active buzzer is the kind that beeps from HIGH alone.",
+        rule: "buzzer-steady", severity: "warning", parts: [p.id], wires: [], title: this.python ? "This buzzer needs PWM, not a steady 1" : "This buzzer needs tone(), not HIGH",
+        message: this.python ? "A passive buzzer is a tiny speaker. A steady 1 pushes its disc once and leaves it there, so you hear nothing. Use PWM(Pin(15), freq=440, duty_u16=32768) to make it vibrate and duty_u16(0) to stop. An active buzzer is the kind that beeps from a 1 alone." : "A passive buzzer is a tiny speaker. A steady HIGH pushes its disc once and leaves it there, so you hear nothing. Use tone(pin, 440) to make it vibrate and noTone(pin) to stop. An active buzzer is the kind that beeps from HIGH alone.",
       });
     }
   }
@@ -495,6 +526,7 @@ export class Simulation {
     }
     this.move(span);
     if (!this.halted) this.devices.tick(span);
+    if (this.timed) this.look();
     this.charge = {};
     this.cycles = {};
     this.drive = {};
@@ -507,10 +539,13 @@ export class Simulation {
   private silence() { const pin = this.toning?.pin; this.toning = null; if (pin && this.regs[pin]?.hz) this.set(pin, { level: 0 }); }
 
   private pinName(n: number): string {
-    const name = n > 13 ? `A${n - 14}` : `D${n}`, { io, short } = this.spec!;
-    if (io.includes(name)) return name;
+    const { io, inner, short, language, nameOf } = this.spec!, name = nameOf(n);
+    if (io.includes(name) || inner.includes(name)) return name;
+    if (language === "python") throw new CodeError(`A ${short} has no pin ${n} you can use. Its pins are ${io[0]} to ${io.at(-1)}, and the number is the one after GP.`, 0);
     throw new CodeError(`${/^[AEIOU]/.test(short) ? "An" : "A"} ${short} has no pin ${n > 13 && n < 22 ? name : n}. Use 0 to 13, or A0 to ${io.at(-1)}.`, 0);
   }
+  /** A pin that only reaches something on the board, so the circuit has nothing to say about it. */
+  private inner(name: string) { return this.spec!.inner.includes(name); }
   /** True, with a note for the student, when this pin has no digital side. */
   private analogOnly(name: string): boolean {
     if (!this.spec!.analogOnly.includes(name)) return false;
@@ -521,7 +556,7 @@ export class Simulation {
     return true;
   }
   private reg(name: string) { return (this.regs[name] ??= { mode: 0, level: 0 }); }
-  private set(name: string, next: { mode?: 0 | 1 | 2; level?: 0 | 1; duty?: number; hz?: number }) {
+  private set(name: string, next: { mode?: 0 | 1 | 2 | 3; level?: 0 | 1; duty?: number; hz?: number }) {
     const r = this.reg(name);
     const to = { mode: next.mode ?? r.mode, level: next.level ?? r.level, duty: next.duty, hz: next.hz };
     if (to.mode === r.mode && to.level === r.level && to.duty === r.duty && to.hz === r.hz) return;
@@ -530,6 +565,21 @@ export class Simulation {
     this.unmarked = true;
     this.stepS = MIN_STEP_S;
     this.triggers();
+    this.look();
+  }
+  /** Tells the code about pins it asked to watch. */
+  private look() {
+    if (!this.watches.size) return;
+    const s = this.solveAt(this.pins());
+    for (const [name, w] of this.watches) {
+      if (this.dead.has(name)) continue;
+      const now = this.levelOf(name, this.timed ? s.instant(this.caps) : s);
+      if (now === -1) { this.reportFloating(name); continue; }
+      if (now === 0.5 || now === w.level) continue;
+      const first = w.level === null;
+      w.level = now;
+      if (!first) w.changed(now);
+    }
   }
   /** The next moment a pin could change without the sketch doing anything. */
   private nextEdge(t: number): number {
@@ -559,11 +609,14 @@ export class Simulation {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
+  /** What the code sees. A Pico measures in 4096 steps and stretches them to fill 16 bits. */
+  private reading(raw: number, steps: number) { if (this.spec!.reading < steps) return raw; const x = Math.round((raw * 4095) / (steps - 1)); return (x << 4) | (x >> 8); }
+  private get python() { return this.spec?.language === "python"; }
   private reportFloating(name: string) {
-    const analog = name.startsWith("A");
+    const analog = this.spec!.analog.includes(name);
     this.report({
       rule: "floating-input", severity: "warning", parts: [this.board!], wires: [], title: `${analog ? name : pinLabel(name)} is floating`.replace(/^p/, "P"),
-      message: `Your code reads this pin while nothing holds it HIGH or LOW, so it picks up electrical noise and returns random values. ${analog ? "Connect it to a sensor or a voltage divider." : `Use pinMode(${name.slice(1)}, INPUT_PULLUP) and wire the button to GND, or add a 10 kΩ resistor from the pin to GND.`}`,
+      message: `Your code reads this pin while nothing holds it HIGH or LOW, so it picks up electrical noise and returns random values. ${analog ? "Connect it to a sensor or a voltage divider." : this.python ? `Use Pin(${this.spec!.numberOf(name)}, Pin.IN, Pin.PULL_UP) and wire the button to GND, or Pin.PULL_DOWN with the button to 3.3V.` : `Use pinMode(${name.slice(1)}, INPUT_PULLUP) and wire the button to GND, or add a 10 kΩ resistor from the pin to GND.`}`,
     });
   }
 
@@ -571,52 +624,115 @@ export class Simulation {
     v.us = Math.min(v.max, Math.max(v.min, us));
     if (v.pin) this.set(v.pin, { mode: 1, level: 1, duty: v.us / 20_000, hz: 50 });
   }
+  private dhtTooFast() {
+    this.report({
+      rule: "dht-fast", severity: "info", parts: [], wires: [], title: "The temperature sensor can't keep up",
+      message: `It needs about 2 seconds between readings. Asked sooner, ${this.python ? "it" : "the library"} just repeats its last answer. Put ${this.python ? "time.sleep(2) in the loop" : "delay(2000); in loop()"} so every reading is a new one.`,
+    });
+  }
   /** One reading, by way of the four bytes a sensor really sends. The wrong type in the code reads them wrongly, as it does in life. */
   private readDht(d: (typeof this.dhts)[number], what: "temp" | "humid"): number {
-    if (this.clock - d.at < DHT_EVERY_US) {
-      if (++d.asked[what] === 6) this.report({
-        rule: "dht-fast", severity: "info", parts: [], wires: [], title: "The temperature sensor can't keep up",
-        message: "It needs about 2 seconds between readings. Asked sooner, the library just repeats its last answer. Put delay(2000); in loop() so every reading is a new one.",
-      });
-      return d[what];
-    }
-    const s = this.now(), pin = this.net.netOf(this.board!, d.pin);
-    const part = this.doc.parts.find((p) => p.type === "dht" && this.net.netOf(p.id, "DATA") === pin && this.powered(p.id, s));
+    if (this.clock - d.at < DHT_EVERY_US) { if (++d.asked[what] === 6) this.dhtTooFast(); return d[what]; }
     Object.assign(d, { at: this.clock, temp: NaN, humid: NaN, asked: { temp: 0, humid: 0 } });
     d.asked[what] = 1;
-    const began = this.vm!.time, line = (v: 0 | 1, at: number) => this.recorder?.put(d.pin, { t: began + at, k: "level", v });
+    const bytes = this.askDht(d.pin, d.type === 11 || d.type === 12 ? "DHT11" : "DHT22", d.type);
+    if (!bytes) return NaN;
+    if (d.type === 11 || d.type === 12) { d.humid = bytes[0] + (bytes[1] & 15) * 0.1; d.temp = bytes[2] + (bytes[3] & 15) * 0.1; }
+    else { d.humid = (bytes[0] * 256 + bytes[1]) * 0.1; d.temp = ((bytes[2] & 127) * 256 + bytes[3]) * 0.1 * (bytes[2] & 128 ? -1 : 1); }
+    return d[what];
+  }
+  /** Asks the sensor on a pin for its four bytes. Null when nothing answers. */
+  private askDht(name: string, expected: "DHT11" | "DHT22", type: number | string = expected.slice(3)): number[] | null {
+    const s = this.now(), pin = this.net.netOf(this.board!, name), feed = this.spec!.rails.signal === "3V3" ? "3V3" : "5V";
+    const part = this.dead.has(name) ? undefined : this.doc.parts.find((p) => p.type === "dht" && this.net.netOf(p.id, "DATA") === pin && this.powered(p.id, s));
+    const began = this.vm!.time, line = (v: 0 | 1, at: number) => this.recorder?.put(name, { t: began + at, k: "level", v });
     this.mark();
     // The board asks by holding the wire LOW. A sensor that hears it answers with 40 bits, and a longer HIGH is a 1.
     line(0, 0); line(1, 18_000);
     this.vm!.wakeAt = this.vm!.time + 23_000;
-    if (!part) return NaN;
+    if (!part) return null;
     const kind = dhtKind(part), { step, ...limits } = DHT_LIMITS[kind], act = this.act[part.id];
     const [temp, humid] = (["temp", "humid"] as const).map((k) => { const [lo, hi] = limits[k]; return Math.round(Math.min(hi, Math.max(lo, Number(act?.[k] ?? CLIMATE[k]))) / step); });
     const bytes = kind === "DHT11" ? [humid, 0, temp, 0] : [humid >> 8, humid & 255, (Math.abs(temp) >> 8) | (temp < 0 ? 128 : 0), Math.abs(temp) & 255];
     let at = 18_040, low = false;
     for (const us of [80, 80, ...[...bytes, bytes.reduce((a, b) => a + b, 0) & 255].flatMap((b) => [7, 6, 5, 4, 3, 2, 1, 0].flatMap((n) => [50, (b >> n) & 1 ? 70 : 26])), 50]) { line(low ? 1 : 0, at); low = !low; at += us; }
     line(1, at);
-    const old = d.type === 11 || d.type === 12;
-    d.humid = old ? bytes[0] + (bytes[1] & 15) * 0.1 : (bytes[0] * 256 + bytes[1]) * 0.1;
-    d.temp = old ? bytes[2] + (bytes[3] & 15) * 0.1 : ((bytes[2] & 127) * 256 + bytes[3]) * 0.1 * (bytes[2] & 128 ? -1 : 1);
-    if (old !== (kind === "DHT11")) this.report({
-      rule: "dht-type", severity: "warning", parts: [part.id], wires: [], title: `Your code expects a DHT${d.type}, but this is a ${kind}`,
-      message: `The two send their numbers in different ways, so the readings come out as nonsense. Change DHT${d.type} to ${kind} in your sketch. If your kit has the other one, change the part's type instead. The blue one is a DHT11 and the white one a DHT22.`,
+    if (expected !== kind) this.report({
+      rule: "dht-type", severity: "warning", parts: [part.id], wires: [], title: `Your code expects a DHT${type}, but this is a ${kind}`,
+      message: `The two send their numbers in different ways, so the readings come out as nonsense. Change DHT${type} to ${kind} in your ${this.python ? "code" : "sketch"}. If your kit has the other one, change the part's type instead. The blue one is a DHT11 and the white one a DHT22.`,
     });
-    else if (!s.elements.some((e) => e.part !== this.board && e.el.kind === "R" && !e.el.leak && e.el.ohms < 50_000 && [[e.i, e.j], [e.j, e.i]].some(([a, b]) => a === pin && b === this.net.netOf(part.id, "VCC")))) this.report({
+    else if (!s.elements.some((e) => e.part !== this.board && e.part !== part.id && e.el.kind === "R" && !e.el.leak && e.el.ohms < 50_000 && [[e.i, e.j], [e.j, e.i]].some(([a, b]) => a === pin && b === this.net.netOf(part.id, "VCC")))) this.report({
       rule: "dht-pullup", severity: "info", parts: [part.id], wires: [], title: "Tip: give the data wire a pull-up resistor",
-      message: "It works here, and often does on a real board with short wires. With longer ones the signal gets weak and readings turn into \"nan\". A 10 kΩ resistor from Data to 5V prevents that. Sensors sold on a small board with three pins already have one.",
+      message: `It works here, and often does on a real board with short wires. With longer ones the signal gets weak and readings ${this.python ? "fail" : 'turn into "nan"'}. A 10 kΩ resistor from Data to ${feed} prevents that. Sensors sold on a small board with three pins already have one.`,
     });
-    return d[what];
+    return bytes;
   }
 
+  /** What Python on a Pico can reach. */
+  private pico(): PicoHardware {
+    const hw = this.hardware(), name = (p: number) => this.pinName(p), lastDht = new Map<number, { at: number; bytes: number[] | null; early: number }>();
+    const slice = (p: number) => (this.slices[(p >> 1) & 7] ??= { hz: PWM_START_HZ, duty: [0, 0], on: new Set(), set: new Set() });
+    const drive = (p: number) => { const s = slice(p), duty = s.duty[p & 1]; this.recorder?.free(name(p)); this.set(name(p), duty <= 0 || duty >= 1 ? { mode: 1, level: duty >= 1 ? 1 : 0 } : { mode: 1, level: 1, duty, hz: s.hz }); };
+    return {
+      ...hw,
+      exists: (p) => this.spec!.io.includes(`GP${p}`) || this.spec!.inner.includes(`GP${p}`),
+      digitalWrite: (p, v) => {
+        for (const s of this.slices) if (s?.on.has(p)) return; // PWM holds the pin until deinit()
+        const n = name(p), r = this.reg(n);
+        if (r.mode !== 1 && !this.inner(n)) this.report({ rule: "not-output", severity: "warning", parts: [this.board!], wires: [], title: `${n} isn't an output`, message: `The code sets ${n} while it is still an input, so nothing happens on the pin. Create it with Pin(${p}, Pin.OUT).` });
+        hw.digitalWrite(p, v);
+      },
+      level: (p) => this.reg(name(p)).level,
+      temperature: () => this.reading(Math.round(((0.706 - (CLIMATE.temp + 3 - 27) * 0.001721) / this.spec!.vcc) * 4096), 4096),
+      pwm: (p, next) => {
+        const s = slice(p), others = [...s.on].filter((o) => o !== p);
+        if (next.hz !== undefined) {
+          if (others.some((o) => s.set.has(o)) && next.hz !== s.hz) this.report({
+            rule: "pwm-shared", severity: "warning", parts: [this.board!], wires: [], title: `${name(p)} and ${name(others[0])} share one PWM timer`,
+            message: `Both pins always run at the same frequency, so setting ${next.hz} Hz on ${name(p)} changed ${name(others[0])} too. ${(others[0] & 1) === (p & 1) ? "These two even share their duty." : "Each can still have its own duty."} Move one of the wires two pins along to get a different timer.`,
+          });
+          s.hz = next.hz; s.set.add(p);
+        }
+        if (next.duty !== undefined) s.duty[p & 1] = next.duty;
+        s.on.add(p);
+        for (const o of s.on) drive(o);
+        return { hz: s.hz, duty: s.duty[p & 1] };
+      },
+      pwmOff: (p) => { const s = slice(p); if (s.on.delete(p)) { s.set.delete(p); s.duty[p & 1] = 0; this.set(name(p), { mode: 1, level: 0 }); } },
+      pulse: (p, level, timeout) => {
+        const n = name(p), vm = this.vm!;
+        this.reg(n);
+        let limit = vm.time + timeout, began: number | null = null;
+        vm.waiting = (until) => {
+          const s = this.now(), floating = s.isFloating(this.board!, n);
+          if (floating) this.reportFloating(n);
+          const on = !floating && !this.dead.has(n) && s.voltage(this.board!, n) >= 0.5 * this.spec!.vcc === !!level;
+          if (began === null && on) { began = vm.time; limit = vm.time + timeout; }
+          else if (began !== null && !on) return Math.max(1, Math.round(vm.time - began));
+          if (vm.time >= limit) return began === null ? -2 : -1;
+          vm.time = Math.min(until, limit, this.nextEdge(vm.time));
+        };
+      },
+      watch: (p, changed) => { if (changed) { this.watches.set(name(p), { level: null, changed }); this.look(); } else this.watches.delete(name(p)); },
+      print: (text) => { this.out += text; const vm = this.vm!; vm.wakeAt = Math.max(vm.wakeAt, vm.time) + text.length * USB_US; },
+      typed: () => this.rx,
+      dht: (p, kind) => {
+        const was = lastDht.get(p);
+        if (was?.bytes && this.clock - was.at < DHT_EVERY_US * (kind === "DHT11" ? 0.5 : 1) * 0.98) { if (++was.early === 6) this.dhtTooFast(); this.vm!.wakeAt = this.vm!.time + 23_000; return was.bytes; }
+        const bytes = this.askDht(name(p), kind);
+        lastDht.set(p, { at: this.clock, bytes, early: bytes ? 0 : was?.early ?? 0 });
+        return bytes;
+      },
+      report: (f) => this.report({ parts: [this.board!], wires: [], ...f }),
+    };
+  }
   private hardware(): Hardware {
     return {
       pinMode: (p, m) => {
-        const mode = (m === 1 || m === 2 ? m : 0) as 0 | 1 | 2;
+        const mode = (m === 1 || m === 2 || m === 3 ? m : 0) as 0 | 1 | 2 | 3;
         const name = this.pinName(p);
         if (mode === 1 && this.analogOnly(name)) return;
-        this.set(name, { mode, level: mode === 2 ? 1 : mode === 0 ? 0 : this.reg(name).level });
+        this.set(name, { mode, level: mode === 2 ? 1 : mode === 0 || mode === 3 ? 0 : this.reg(name).level });
       },
       digitalWrite: (p, v) => {
         const name = this.pinName(p);
@@ -643,22 +759,26 @@ export class Simulation {
         const name = this.pinName(p);
         if (this.analogOnly(name)) return 0;
         this.reg(name);
+        if (this.dead.has(name)) return 0;
+        if (this.inner(name)) return this.reg(name).level;
         const s = this.now(), { vcc } = this.spec!;
         if (s.isFloating(this.board!, name)) { this.reportFloating(name); return this.noise() < 0.5 ? 0 : 1; }
         const v = s.voltage(this.board!, name);
         for (const [id, eye] of this.pirs) if (v > 2 && this.clock - eye.on < PIR_WARM_S * 1e6 && this.net.netOf(id, "OUT") === this.net.netOf(this.board!, name)) this.report({
           rule: "pir-warming", severity: "info", parts: [id], wires: [], title: "The motion sensor is still warming up",
-          message: `For its first moments with power it can go off when nothing moved. Here that takes ${PIR_WARM_S} seconds; a real one needs up to a minute. Add delay(${PIR_WARM_S * 1000}); at the end of setup() so your sketch waits for it.`,
+          message: `For its first moments with power it can go off when nothing moved. Here that takes ${PIR_WARM_S} seconds; a real one needs up to a minute. ${this.python ? `Put time.sleep(${PIR_WARM_S}) above your loop so the program waits for it.` : `Add delay(${PIR_WARM_S * 1000}); at the end of setup() so your sketch waits for it.`}`,
         });
         return v >= 0.6 * vcc ? 1 : v <= 0.3 * vcc ? 0 : this.noise() < 0.5 ? 0 : 1;
       },
       analogRead: (p) => {
         const name = this.pinName(p < this.spec!.io.length - 14 ? p + 14 : p);
-        if (!name.startsWith("A")) throw new CodeError(`analogRead() only works on A0 to ${this.spec!.io.at(-1)}, not pin ${p}`, 0);
+        if (!this.spec!.analog.includes(name)) throw new CodeError(`analogRead() only works on ${analogRange(this.spec!)}, not pin ${p}`, 0);
         this.reg(name);
+        if (this.dead.has(name)) return 0;
         const s = this.now();
-        if (s.isFloating(this.board!, name)) { this.reportFloating(name); return 200 + Math.floor(this.noise() * 400); }
-        return Math.min(1023, Math.max(0, Math.floor((s.voltage(this.board!, name) / this.spec!.vcc) * 1024)));
+        if (s.isFloating(this.board!, name)) { this.reportFloating(name); return this.reading(200 + Math.floor(this.noise() * 400), 1024); }
+        const steps = this.spec!.reading > 1023 ? 4096 : 1024;
+        return this.reading(Math.min(steps - 1, Math.max(0, Math.floor((s.voltage(this.board!, name) / this.spec!.vcc) * steps))), steps);
       },
       tone: (p, hz, ms) => {
         const name = this.pinName(p);
@@ -671,7 +791,7 @@ export class Simulation {
         this.vm!.stop = Math.min(this.vm!.stop, this.toning.until);
       },
       noTone: (p) => { if (this.toning?.pin === this.pinName(p)) this.silence(); },
-      serialBegin: (baud) => { if (baud < 300) throw new CodeError("Use a standard speed such as Serial.begin(9600)", 0); this.byteUs = 10e6 / baud; this.mark(); for (const pin of ["D0", "D1"]) this.recorder?.own(pin, this.clock, 1); },
+      serialBegin: (baud) => { if (baud < 300) throw new CodeError("Use a standard speed such as Serial.begin(9600)", 0); this.byteUs = 10e6 / baud; this.mark(); for (const pin of Object.values(this.spec!.serial ?? {})) this.recorder?.own(pin, this.clock, 1); },
       serialWrite: (text) => {
         if (!this.byteUs) {
           this.report({
@@ -682,7 +802,7 @@ export class Simulation {
         }
         const t = this.vm!.time, bytes = [...new TextEncoder().encode(text)], start = Math.max(this.txEnd, t);
         this.txEnd = start + bytes.length * this.byteUs;
-        if (bytes.length) this.recorder?.put("D1", { t: start, k: "serial", end: this.txEnd, bit: this.byteUs / 10, bytes });
+        if (bytes.length && this.spec!.serial) this.recorder?.put(this.spec!.serial.tx, { t: start, k: "serial", end: this.txEnd, bit: this.byteUs / 10, bytes });
         if (this.txEnd - t > TX_BUFFER * this.byteUs) this.vm!.wakeAt = this.txEnd - TX_BUFFER * this.byteUs;
         this.out += text;
       },

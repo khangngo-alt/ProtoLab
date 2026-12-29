@@ -1,7 +1,7 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { freshId } from "../circuit/fixes";
 import { buildNetlist, rotate, type Netlist, type PlacedPin } from "../circuit/netlist";
-import { defOf, findDef } from "../parts/registry";
+import { boardPart, defOf, findDef } from "../parts/registry";
 
 export const RED = "#e5484d", BLACK = "#24282d";
 export const SIGNALS = ["#f5b83d", "#3e9bff", "#3dd68c", "#ff8b3e", "#b48cff", "#f4f6f8"];
@@ -15,14 +15,33 @@ export function addPart(doc: ProjectDoc, type: string, x: number, y: number): { 
   const part: Part = { id: freshId(type), type, x: Math.round(x), y: Math.round(y), rotation: 0, props: { ...defOf(type).defaults } };
   return { doc: { ...doc, parts: [...doc.parts, part] }, id: part.id };
 }
+/** The space each part takes up, turned the way it lies. */
+const boxes = (doc: ProjectDoc) => doc.parts.filter((p) => findDef(p.type)).map((p) => {
+  const b = defOf(p.type).box, c = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => rotate(x, y, p.rotation));
+  const xs = c.map((q) => q.x + p.x), ys = c.map((q) => q.y + p.y);
+  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys), big: !!findDef(p.type)!.isBreadboard || findDef(p.type)!.category === "Boards" };
+});
+/** Puts another board where the old one was. Power wires and pins with the same name move across; `lost` counts the wires that had nowhere to go. */
+export function swapBoard(doc: ProjectDoc, type: string): { doc: ProjectDoc; id: string; lost: number } {
+  const old = boardPart(doc);
+  if (!old || old.type === type) return { doc, id: old?.id ?? "", lost: 0 };
+  const from = defOf(old.type).board!, def = defOf(type), to = def.board!, rest = { ...doc, parts: doc.parts.filter((p) => p !== old) };
+  const box = { left: old.x + def.box.x, right: old.x + def.box.x + def.box.w, top: old.y + def.box.y, bottom: old.y + def.box.y + def.box.h };
+  const clear = !boxes(rest).some((t) => box.left < t.right && box.right > t.left && box.top < t.bottom && box.bottom > t.top), at = clear ? old : freeSpot(rest, type);
+  const made = addPart(rest, type, at.x, at.y), has = (pin: string) => def.pins.some((p) => p.name === pin);
+  const pinOn = (pin: string): string | undefined => (pin === from.rails.five ? to.rails.five : pin === from.rails.outside ? to.rails.outside : has(pin) ? pin : pin.startsWith("GND") ? "GND1" : undefined);
+  const wires = doc.wires.flatMap((w): Wire[] => {
+    if (w.from.part !== old.id && w.to.part !== old.id) return [w];
+    const move = (r: PinRef) => { if (r.part !== old.id) return r; const pin = pinOn(r.pin); return pin ? { part: made.id, pin } : null; };
+    const a = move(w.from), b = move(w.to);
+    return a && b ? [{ ...w, from: a, to: b, bends: [] }] : [];
+  });
+  return { doc: { ...made.doc, wires }, id: made.id, lost: doc.wires.length - wires.length };
+}
 /** The first clear space below the boards, row by row, so a new part never covers another or plugs in by accident. */
 export function freeSpot(doc: ProjectDoc, type: string): { x: number; y: number } {
   const GAP = 2, box = defOf(type).box;
-  const taken = doc.parts.filter((p) => findDef(p.type)).map((p) => {
-    const b = defOf(p.type).box, c = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => rotate(x, y, p.rotation));
-    const xs = c.map((q) => q.x + p.x), ys = c.map((q) => q.y + p.y);
-    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys), big: !!findDef(p.type)!.isBreadboard || findDef(p.type)!.category === "Boards" };
-  });
+  const taken = boxes(doc);
   const base = taken.filter((t) => t.big), from = base.length ? base : taken;
   if (!from.length) return { x: Math.ceil(-box.x), y: Math.ceil(-box.y) };
   const left = Math.min(...from.map((t) => t.left)), right = Math.max(...from.map((t) => t.right), left + 40, left + box.w);
@@ -65,7 +84,7 @@ export const editWire = (doc: ProjectDoc, id: string, change: Partial<Wire>): Pr
 
 export function wireColor(net: Netlist, a: PinRef, b: PinRef, count: number): string {
   const names = [a, b].flatMap((r) => { const p = net.pin(r.part, r.pin); return p ? net.pinsOnNet(p.net).map((q) => q.ref.pin) : []; });
-  if (names.some((n) => n === "5V" || n === "3V3" || n === "VIN")) return RED;
+  if (names.some((n) => ["5V", "3V3", "VIN", "VBUS", "VSYS"].includes(n))) return RED;
   if (names.some((n) => /^GND\d?$/.test(n))) return BLACK;
   return SIGNALS[count % SIGNALS.length];
 }

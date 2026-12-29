@@ -1,0 +1,700 @@
+### arithmetic
+print(7 + 3, 7 - 10, 7 * 3, 7 / 2, 7 // 2, 7 % 3, 2 ** 10)
+### floor division and remainder of negatives
+print(-7 // 2, -7 % 2, 7 // -2, 7 % -2, -7 // -2, -7 % -2)
+print(-7.5 // 2, -7.5 % 2, 7.5 % -2)
+### true division is decimal
+print(4 / 2, 1 / 4, 10 / 5, 1 / 3)
+### big whole numbers
+print(2 ** 100, 2 ** 64 - 1, 10 ** 20 // 7, -(2 ** 70) % 13)
+x = 9007199254740991
+print(x + 1, x + 2, x * x, (x + 2) - 3)
+### factorial
+def fact(n):
+    return 1 if n < 2 else n * fact(n - 1)
+print(fact(5), fact(20), fact(30))
+### precedence
+print(2 + 3 * 4, (2 + 3) * 4, 2 ** 3 ** 2, -2 ** 2, 2 ** -1, not 1 == 2, 1 + 2 << 1, 5 & 3 | 8 ^ 1)
+### bits
+print(5 & 3, 5 | 3, 5 ^ 3, ~5, 1 << 10, 1024 >> 3, -5 >> 1, -1 & 255, 0xFF, 0b1010, 0o17)
+print(1 << 40, (1 << 40) >> 38, 0xFFFFFFFF & 0xF0F0F0F0, ~0xFFFFFFFF)
+### decimals
+print(0.1 + 0.2, 1.0, 100.0, 1e3, 1.5e-7, 1e16, 123456789.125, 1e22, 0.0001, 0.00001)
+print(-0.0, 3.0 * 2, 2.5 * 2)
+### infinity
+print(float("inf"), float("-inf"), float("inf") > 10 ** 30, float("nan") == float("nan"))
+### comparisons
+print(1 < 2, 2 <= 2, 3 > 4, 3 >= 4, 1 == 1.0, 1 != 1, "a" < "b", "Zebra" < "apple", [1, 2] < [1, 3], (1, 2) < (1, 2, 3))
+### chained comparisons
+x = 5
+print(1 < x < 10, 1 < x > 10, 10 > x > 6, 1 < 2 < 3 < 4, 1 < 2 > 3 < 4)
+def say(n):
+    print("say", n)
+    return n
+print(say(1) < say(0) < say(5))
+### and or give back a value
+print(0 or "x", "a" and "b", None or 0 or [], 1 and 0 and 2, not "", not [0])
+### booleans are numbers
+print(True + True, True * 5, sum([True, False, True]), True == 1, isinstance(True, int), int(True), str(True))
+### conditional expression
+for n in range(4): print("even" if n % 2 == 0 else "odd", end=" ")
+print()
+### print options
+print("a", "b", sep="-", end="!\n")
+print()
+print(1, 2.5, None, True, "x", [1, "a"], ("t",), {"k": 1})
+### strings
+s = "Hello, World"
+print(s.upper(), s.lower(), len(s), s[0], s[-1], s[0:5], s[7:], s[::-1], s[::2], s[-5:-1])
+print("l" in s, "xyz" in s, s.find("World"), s.find("q"), s.count("l"), s.replace("l", "L"), s.index("o"))
+### string methods
+print("  pad ".strip() + "|", "xxhixx".strip("x"), "  a".lstrip(), "a  ".rstrip() + "|")
+print("a,b,,c".split(","), " a  b c ".split(), "a-b-c".split("-", 1), "-".join(["x", "y"]), "a b c".rsplit(" ", 1))
+print("abc".startswith("ab"), "abc".endswith(("x", "c")), "12".isdigit(), "ab".isalpha(), "a1".isalnum(), " ".isspace())
+print("hi".center(6) + "|", "hi".ljust(5) + "|", "hi".rjust(5, "."), "7".zfill(3), "-7".zfill(4), "hello world".title(), "hELLO".capitalize())
+print("key=value".partition("="), "none".partition("="), "a\nb\nc".splitlines(), "aXbX".lower(), "Ab".swapcase())
+### string escapes
+print("tab\tend", "back\\slash", 'it\'s', "new\nline", "\x41\u00b0", r"raw\n", "a" "b" 'c')
+print(repr("it's"), repr('say "hi"'), repr("both ' and \""), repr("a\nb\t"), repr("\\"))
+### triple quotes
+text = """first
+  second
+third"""
+print(text)
+print('''one 'two' "three"''')
+### string times and plus
+print("ab" * 3, 2 * "-=", "a" + "b" + str(3), "=" * 10)
+### looping over text
+for c in "abc": print(ord(c), chr(ord(c) + 1), end=";")
+print()
+### f strings
+name, n, x = "Ada", 42, 3.14159
+print(f"{name} is {n}", f"{x:.2f}", f"{n:5d}|{n:<5}|{n:^6}|{n:05d}", f"{n:x} {n:X} {n:b} {n:#x} {n:o}", f"{name!r} {name:>6} {name:*^9}")
+print(f"{x:8.3f}|{x:<8.1f}|{x:+.1f}|{-x:.0f}", f"{1234567:,} {1234567.891:,.2f}", f"{{braces}}", f"{n + 1} {n * 2:>4}")
+### f string nested and calls
+d = {"a": 1}
+w = 7
+print(f"{d['a']} {'yes' if w > 3 else 'no'} {w:{w}} {max(3, 9)} {[i for i in range(3)]} {len('abc')}")
+print(f"{w=} {w = } {w=:03d}")
+### f string lines
+a = 1
+print(f"""x {a}
+y {a + 1}""")
+print(f'{a:>3}' f'{a:<3}' 'plain')
+### percent formatting
+print("%d %s %.2f %5d|%-5d|%05d %x %%" % (3, "hi", 2.5, 42, 42, 42, 255), "%s" % 5, "%r" % "a", "%c%c" % (65, "B"), "%5s|%-5s|" % ("a", "b"))
+### str format
+print("{} {}".format(1, "a"), "{1} {0}".format("x", "y"), "{n} {v:.1f}".format(n="t", v=2.25), "{:>5}|{:<5}|{:^5}".format(1, 2, 3), "{{}}".format(), "{0[1]}".format([5, 6]))
+### format of percent and exponent
+print(f"{0.256:.1%} {12345.678:.2e} {0.00001234:g} {1e10:g} {123456.0:g} {1234567.0:g} {5.0:g}")
+### rounding
+print(round(2.5), round(3.5), round(-2.5), round(2.567, 2), round(2.675, 2), round(1234, -2), round(1.0), round(0.5), round(7), round(2.25, 1))
+print(f"{0.5:.0f} {1.5:.0f} {2.5:.0f} {0.125:.2f} {0.375:.2f} {1.005:.2f}")
+### int from things
+print(int("42"), int("-7"), int(" 5 "), int(3.99), int(-3.99), int("ff", 16), int("0b101", 2), int("101", 2), int("0x1f", 0), int("1_000"))
+### float from things
+print(float("3.5"), float("1e3"), float(2), float(" -4 "), float(".5"), float("5."))
+### int errors
+for t in ("abc", "3.5", ""):
+    try: int(t)
+    except ValueError: print("bad", t)
+try: float("x")
+except ValueError: print("bad float")
+### hex bin oct
+print(hex(255), bin(10), oct(8), hex(-16), bin(0))
+### lists
+l = [3, 1, 2]
+l.append(5); l.insert(1, 9); print(l, len(l), l[0], l[-1])
+l.sort(); print(l); l.reverse(); print(l, l.pop(), l.pop(0), l)
+l.remove(3); print(l, l.index(2), l.count(2), 2 in l, 7 not in l)
+l.extend([7, 8]); l += (1,); print(l, l * 2, [0] * 3); l.clear(); print(l)
+### list slices
+l = list(range(10))
+print(l[2:5], l[:3], l[7:], l[::3], l[::-1], l[-3:], l[5:2], l[8:100], l[-2::-3])
+l[2:4] = ["a", "b", "c"]; print(l); del l[0]; print(l); del l[1:3]; print(l); l[::2] = [0] * len(l[::2]); print(l)
+### lists are shared
+a = [1]; b = a; b.append(2); c = a[:]; c.append(3); d = a.copy(); d.append(4)
+print(a, b, c, d, a is b, a is c, a == [1, 2])
+### nested lists
+g = [[0] * 3 for _ in range(2)]
+g[0][1] = 5; g[1][2] += 7
+print(g, [row[1] for row in g], sum(g, []))
+### tuples
+t = (1, 2, 3)
+print(t, t[1], t[1:], len(t), t + (4,), (1,), (), t * 2, 2 in t, t.index(3), t.count(1))
+a, b = 1, 2; a, b = b, a; print(a, b)
+### unpacking
+a, *b, c = [1, 2, 3, 4, 5]; print(a, b, c)
+*a, b = "xyz"; print(a, b)
+(a, b), c = (1, 2), 3; print(a, b, c)
+for i, (x, y) in enumerate([(1, 2), (3, 4)]): print(i, x, y)
+a = b = [1]; print(a is b); [p, q] = 7, 8; print(p, q)
+### unpacking errors
+for v in ([1], [1, 2, 3]):
+    try: a, b = v
+    except ValueError: print("wrong count")
+### dictionaries
+d = {"a": 1, "b": 2}
+d["c"] = 3; d["a"] += 10; print(d, len(d), d["a"], d.get("z"), d.get("z", 0), "a" in d, "z" in d)
+print(list(d.keys()), list(d.values()), list(d.items())); del d["b"]; print(d, d.pop("a"), d, d.pop("q", None))
+for k in d: print(k)
+for k, v in {"x": 1, "y": 2}.items(): print(k, v)
+### dictionary methods
+d = dict(a=1, b=2); d.update({"b": 3, "c": 4}); d.update(e=5); print(d, d.setdefault("a", 9), d.setdefault("z", 9))
+e = d.copy(); e.clear(); print(len(d), e, dict([("k", 1), ("m", 2)]), {**{"a": 1}, "b": 2}, dict.fromkeys(["p", "q"], 0))
+### dictionary keys of all kinds
+d = {1: "int", "1": "str", (1, 2): "tuple", None: "none", 2.5: "float"}
+print(d[1], d["1"], d[(1, 2)], d[None], d[2.5], d[1.0], d[True])
+d[True] = "changed"; print(d[1], len(d))
+### keys that can't be used
+for k in ([], {}, [1]):
+    try: {k: 1}
+    except TypeError: print("no")
+### missing key
+try: {}["x"]
+except KeyError as e: print("missing", e)
+### sets
+s = {3, 1, 2, 3}; s.add(5); s.discard(9); s.remove(1); print(len(s), 5 in s, 1 in s, sorted(s))
+print(sorted({1, 2} | {3}), {1, 2} & {2, 3}, {1, 2} - {2}, sorted({1, 2} ^ {2, 3}), {1} <= {1, 2}, set(), sorted(set("hello")))
+### if elif else
+for n in (-1, 0, 5, 50):
+    if n < 0: print("neg")
+    elif n == 0: print("zero")
+    elif n < 10:
+        print("small")
+    else: print("big")
+### while with else break continue
+n = 0
+while n < 10:
+    n += 1
+    if n == 2: continue
+    if n == 5: break
+    print(n, end=" ")
+else: print("never")
+while n < 7: n += 1
+else: print("done", n)
+### for with else
+for x in [1, 2, 3]:
+    if x == 9: break
+else: print("not found")
+for x in []: pass
+else: print("empty")
+### nested loops with break
+for i in range(3):
+    for j in range(3):
+        if j == 1: continue
+        if i == 1: break
+        print(i, j)
+### ranges
+print(list(range(5)), list(range(2, 8, 3)), list(range(5, 0, -2)), list(range(0)), len(range(1, 10, 2)), range(3), 4 in range(0, 10, 2), 5 in range(0, 10, 2), range(10)[3], range(10)[-1])
+### functions
+def add(a, b=10, *rest, key=1, **more): return (a, b, rest, key, more)
+print(add(1), add(1, 2), add(1, 2, 3, 4), add(1, key=5), add(b=3, a=4), add(1, x=9), add(*[1, 2, 3], **{"key": 7, "z": 8}))
+def nothing(): pass
+print(nothing())
+### keyword only
+def f(a, *, b): return a + b
+print(f(1, b=2))
+try: f(1, 2)
+except TypeError: print("no")
+### default is made once
+def f(x, box=[]):
+    box.append(x); return box
+print(f(1), f(2), f(3, []))
+### wrong number of inputs
+def f(a, b): return a
+for args in ((), (1,), (1, 2, 3)):
+    try: f(*args)
+    except TypeError: print("wrong")
+try: f(1, c=2)
+except TypeError: print("wrong name")
+### recursion
+def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
+print([fib(i) for i in range(12)])
+### global
+count = 0
+def up():
+    global count
+    count += 1
+up(); up(); print(count)
+def hide():
+    count = 99
+    return count
+print(hide(), count)
+### unset local
+x = 1
+def f():
+    try: print(x)
+    except NameError: print("unset")
+    x = 2
+f()
+### closures
+def counter(start):
+    n = start
+    def step(by=1):
+        nonlocal n
+        n += by
+        return n
+    return step
+a, b = counter(0), counter(10)
+print(a(), a(), b(5), a(), b())
+### closures in a loop
+fs = [lambda: i for i in range(3)]
+print([f() for f in fs])
+gs = [lambda i=i: i for i in range(3)]
+print([g() for g in gs])
+### closures three deep
+def a(x):
+    def b(y):
+        def c(z): return x + y * 10 + z * 100
+        return c
+    return b
+print(a(1)(2)(3))
+### lambda and higher order
+print(list(map(lambda x: x * x, [1, 2, 3])), list(filter(lambda x: x % 2, range(6))), sorted(["bb", "a", "ccc"], key=len, reverse=True), sorted([3, 1, 2]), (lambda a, b=2: a + b)(1))
+print(max([1, 5, 3], key=lambda v: -v), min("hello"), max(3, 7, 5), min([4, 2]), max([], default=0))
+### stable sort
+people = [("Bo", 3), ("Al", 1), ("Cy", 3), ("Di", 1)]
+people.sort(key=lambda p: p[1]); print(people); people.sort(key=lambda p: p[1], reverse=True); print(people)
+### builtin helpers
+print(sum([1, 2, 3]), sum([1.5, 2]), sum([1], 10), abs(-5), abs(-2.5), divmod(17, 5), divmod(-7, 2), pow(2, 5), pow(3, 4, 5), any([0, 1]), all([]), all([1, 0]))
+print(list(zip([1, 2, 3], "ab")), list(enumerate("ab", 1)), list(reversed([1, 2, 3])), "".join(reversed("abc")))
+### iterators
+it = iter([1, 2]); print(next(it), next(it), next(it, "end"))
+try: next(it)
+except StopIteration: print("stop")
+### types
+print(type(1) == int, type("a") is str, type(1.5) == float, type([]) == list, isinstance(1, (str, int)), isinstance("a", int), isinstance([], object), type(None) == type(None))
+print(type(5), type("x"), type([]), type(2.5), type(True), type({}))
+### list comprehensions
+print([x * 2 for x in range(5)], [x for x in range(10) if x % 3 == 0], [(x, y) for x in range(2) for y in "ab"], [x for x in range(20) if x % 2 if x % 3])
+x = "kept"
+print([x for x in range(3)], x)
+print([[j * i for j in range(3)] for i in range(3)])
+### dict and set comprehensions
+print({k: k * k for k in range(4)}, sorted({c.upper() for c in "abca"}), {v: k for k, v in {"a": 1, "b": 2}.items()})
+### generator expressions
+print(sum(x * x for x in range(5)), any(x > 3 for x in [1, 2, 5]), max(len(w) for w in ["a", "abc"]), list(i for i in "ab"), ",".join(str(i) for i in range(4)))
+### comprehension inside a function
+def f(n):
+    k = 10
+    return [i * k + n for i in range(3)], [(lambda q: q + i)(1) for i in range(3)]
+print(f(1))
+### try except else finally
+def f(x):
+    try:
+        r = 10 // x
+    except ZeroDivisionError:
+        print("zero"); return -1
+    else:
+        print("fine"); return r
+    finally:
+        print("always")
+print(f(2), f(0))
+### nested try
+try:
+    try: [][1]
+    except KeyError: print("no")
+    finally: print("inner")
+except IndexError: print("outer")
+### finally with break and continue
+for i in range(4):
+    try:
+        if i == 1: continue
+        if i == 3: break
+        print("body", i)
+    finally: print("last", i)
+print("after", i)
+### return from finally path keeps value
+def f():
+    x = 1
+    try: return x
+    finally: x = 2; print("x is", x)
+print(f())
+def g():
+    for i in range(5):
+        try:
+            for j in range(5):
+                try:
+                    if j == 2: return (i, j)
+                finally: print("j", j)
+        finally: print("i", i)
+print(g())
+### raise and reraise
+def f():
+    try: raise ValueError("bad value")
+    except ValueError as e:
+        print("saw", e, e.args); raise
+try: f()
+except Exception as e: print(type(e) == ValueError, e)
+try: raise RuntimeError
+except RuntimeError as e: print("empty", str(e) == "")
+### several kinds of error
+for job in (lambda: 1 / 0, lambda: [1][5], lambda: {}[0], lambda: "a" + 1, lambda: int("q"), lambda: None.x, lambda: undefined_thing):
+    try: job()
+    except (ZeroDivisionError, IndexError): print("math or index")
+    except (KeyError, TypeError) as e: print("key or type")
+    except ValueError: print("value")
+    except AttributeError: print("attribute")
+    except: print("other")
+### own errors
+class TooFar(Exception): pass
+class WayTooFar(TooFar):
+    def __init__(self, cm): super().__init__("far: " + str(cm)); self.cm = cm
+for e in (TooFar("x"), WayTooFar(9)):
+    try: raise e
+    except TooFar as t: print(t, isinstance(t, Exception), getattr(t, "cm", None))
+### error in except is new
+try:
+    try: 1 / 0
+    except ZeroDivisionError: raise KeyError("k")
+except KeyError as e: print("second", e)
+### assert
+try: assert 1 == 2, "nope"
+except AssertionError as e: print("assert", e)
+assert True
+### classes
+class Dog:
+    kind = "dog"
+    def __init__(self, name, age=1): self.name = name; self.age = age
+    def speak(self): return self.name + " says woof"
+    def birthday(self): self.age += 1; return self
+a, b = Dog("Rex"), Dog("Bo", age=5)
+print(a.speak(), b.age, a.birthday().birthday().age, a.kind, Dog.kind, Dog.speak(b))
+Dog.kind = "hound"; a.kind = "own"; print(a.kind, b.kind, hasattr(a, "name"), hasattr(a, "x"), getattr(b, "age"))
+### inheritance
+class A:
+    def hi(self): return "A" + self.who()
+    def who(self): return "a"
+class B(A):
+    def who(self): return "b" + super().who()
+class C(B):
+    def hi(self): return "C" + super().hi()
+print(A().hi(), B().hi(), C().hi(), isinstance(C(), A), issubclass(C, A), issubclass(A, C))
+### diamond inheritance
+class A:
+    def f(self): return "A"
+class B(A):
+    def f(self): return "B" + super().f()
+class C(A):
+    def f(self): return "C" + super().f()
+class D(B, C): pass
+print(D().f())
+### special methods
+class V:
+    def __init__(self, x, y): self.x, self.y = x, y
+    def __add__(self, o): return V(self.x + o.x, self.y + o.y)
+    def __mul__(self, k): return V(self.x * k, self.y * k)
+    def __rmul__(self, k): return self * k
+    def __eq__(self, o): return self.x == o.x and self.y == o.y
+    def __lt__(self, o): return self.x < o.x
+    def __repr__(self): return "V(%d, %d)" % (self.x, self.y)
+    def __len__(self): return 2
+    def __getitem__(self, i): return (self.x, self.y)[i]
+    def __neg__(self): return V(-self.x, -self.y)
+    def __call__(self, n): return self.x * n
+    def __contains__(self, n): return n in (self.x, self.y)
+    def __bool__(self): return self.x != 0
+a, b = V(1, 2), V(3, 4)
+print(a + b, a * 3, 3 * a, a == V(1, 2), a != b, a < b, len(a), a[1], -a, a(10), 2 in a, 5 in a, list(a), bool(V(0, 1)), str(a), f"{a}", [a], sorted([b, a]))
+### iterator class
+class Down:
+    def __init__(self, n): self.n = n
+    def __iter__(self): return self
+    def __next__(self):
+        if self.n == 0: raise StopIteration
+        self.n -= 1; return self.n
+for x in Down(3): print(x, end=" ")
+print(list(Down(4)), sum(Down(5)))
+### str and repr
+class T:
+    def __str__(self): return "str"
+    def __repr__(self): return "repr"
+t = T(); print(t, [t], str(t), repr(t), f"{t} {t!r}", "%s %r" % (t, t))
+### property and staticmethod
+class P:
+    def __init__(self): self._v = 3
+    @property
+    def double(self): return self._v * 2
+    @staticmethod
+    def add(a, b): return a + b
+p = P(); print(p.double, p.add(1, 2), P.add(3, 4)); p._v = 5; print(p.double)
+### decorators
+def twice(f):
+    def inner(*a, **k): return f(*a, **k) * 2
+    return inner
+@twice
+def three(x=3): return x
+print(three(), three(5), three(x=1))
+### class made in a function
+def make(n):
+    class K:
+        size = n
+        def get(self): return n + self.size
+    return K
+print(make(2)().get(), make(5).size)
+### class attributes from expressions
+class Z:
+    a = 1
+    b = a + 1
+    c = [a, b]
+    def f(self): return self.a + Z.b
+print(Z.b, Z.c, Z().f())
+### del
+a = [1, 2, 3]; del a[1]; b = 5; del b
+try: b
+except NameError: print("gone", a)
+class O: pass
+o = O(); o.x = 1; del o.x; print(hasattr(o, "x"))
+### walrus
+n = 10
+while (n := n - 3) > 0: print(n, end=" ")
+print([y for x in range(5) if (y := x * x) > 3], n)
+### bytes
+b = b"abc\x01"; print(b, len(b), b[0], b[1:], list(b), b + b"d", b"a" in [b"a"], b.hex())
+m = bytearray(3); m[0] = 65; m[2] = 0x42; m.append(67); print(m, bytes([1, 2]), bytes(2), "hé".encode(), b"hi".decode(), bytes(m))
+print(int.from_bytes(b"\x01\x02", "big"), int.from_bytes(b"\x01\x02", "little"), (258).to_bytes(2, "big"), (258).to_bytes(4, "little"))
+### none
+x = None
+print(x is None, x is not None, x == None, not x, [None], str(None))
+### is and equality
+a = [1]; b = [1]; print(a == b, a is b, a is a, 1 == "1", None == 0, [1, 2.0] == [1.0, 2], {"a": 1} == {"a": 1}, (1,) == [1])
+### semicolons and line joining
+a = 1; b = 2; print(a + b)
+total = 1 + \
+    2 + 3
+long = [1,
+    2,   # a note
+
+    3]
+print(total, long, (1 +
+  2))
+### comments and blank lines
+# start
+if True:
+    # inside
+
+    print("a")   # after
+
+# out here
+    print("b")
+### one line blocks
+for i in range(3): print(i, end=""); print("-", end="")
+print()
+if 1: a = 5; b = 6
+print(a, b)
+### text sorting and searching
+words = "the quick brown fox jumps over the lazy dog".split()
+print(sorted(words), sorted(set(words))[:3], max(words, key=len), [w[0] for w in words], {w: len(w) for w in words}["quick"])
+### word count
+counts = {}
+for c in "mississippi": counts[c] = counts.get(c, 0) + 1
+print(sorted(counts.items(), key=lambda p: (-p[1], p[0])))
+### primes
+n = 50; sieve = [True] * n; out = []
+for i in range(2, n):
+    if sieve[i]:
+        out.append(i)
+        for j in range(i * i, n, i): sieve[j] = False
+print(out)
+### bubble sort
+l = [5, 2, 9, 1, 7]
+for i in range(len(l)):
+    for j in range(len(l) - 1 - i):
+        if l[j] > l[j + 1]: l[j], l[j + 1] = l[j + 1], l[j]
+print(l)
+### running average
+readings, avg = [10, 20, 30, 25], 0.0
+for i, r in enumerate(readings):
+    avg += (r - avg) / (i + 1); print("%.3f" % avg, end=" ")
+print()
+### state machine
+state, log = "off", []
+for ev in "ppxp":
+    if ev == "p": state = "on" if state == "off" else "off"
+    log.append(state)
+print(log)
+### stack and queue
+s = []; [s.append(i) for i in range(3)]; print(s.pop(), s.pop(), s); q = [1, 2, 3]; print(q.pop(0), q)
+### matrix
+m = [[1, 2], [3, 4]]
+print([[sum(a * b for a, b in zip(r, c)) for c in zip(*m)] for r in m], [list(r) for r in zip(*m)])
+### augmented assignment
+x = 10; x += 5; x -= 3; x *= 2; x //= 5; x **= 3; x %= 50; x <<= 2; x |= 1; x &= 0xFF; x ^= 3; x >>= 1; print(x)
+y = 7; y /= 2; print(y)
+class B: pass
+b = B(); b.n = 1; b.n += 4; d = {"k": [1]}; d["k"] += [2]; d["k"][0] *= 9; print(b.n, d)
+### order of evaluation
+def t(n):
+    print(n, end=" "); return n
+d = {}
+d[t(2)] = t(1); print(d); print(t(1) + t(2) * t(3), [t(4), t(5)])
+### text comparisons and membership
+print("a" == 'a', "abc" > "abd", "" < "a", "b" in "abc", "" in "abc", "ab" not in "abc", "10" < "9")
+### math
+import math
+print(math.pi, math.sqrt(16), math.floor(2.7), math.ceil(2.1), math.floor(-2.5), math.trunc(-2.7), math.pow(2, 3), math.fabs(-3))
+print(round(math.sin(1), 6), round(math.cos(1), 6), round(math.atan2(1, 2), 6), round(math.log(10), 6), round(math.exp(1), 6), math.degrees(math.pi), round(math.radians(180), 6), round(math.log(8, 2), 6), math.isnan(float("nan")), math.log10(1000))
+### import forms
+import math as m
+from math import pi, sqrt as root
+print(m.floor(3.9), round(pi, 3), root(9))
+### missing import
+try: import no_such_library
+except ImportError: print("not here")
+### main check
+def main(): print("running")
+if __name__ == "__main__": main()
+### infinite loop with break
+n = 0
+while True:
+    n += 1
+    if n > 1000: break
+print(n)
+### mutation while looping a copy
+l = [1, 2, 3, 4]
+for x in l[:]:
+    if x % 2 == 0: l.remove(x)
+print(l)
+### text of numbers in containers
+print([1.0, 2.50, 1e-10, 10 ** 18], (0.1,), {1.5: 2.0}, str(3.0), repr(0.1))
+### type notes are ignored
+def f(a: int, b: str = "x") -> str:
+    c: int = 5
+    return b * a + str(c)
+n: int
+print(f(2), f(1, b="y"))
+### deep data
+data = {"pins": [1, 2, {"name": "led", "on": (True, None)}], "n": 1.5}
+print(data["pins"][2]["on"][0], data["pins"][-1]["name"][::-1], data)
+### unicode
+s = "né 25°C ✓"; print(len(s), s[1], s[-1], s.upper(), "°" in s, ord("°"))
+### returning functions and tables
+ops = {"+": lambda a, b: a + b, "-": lambda a, b: a - b}
+print(ops["+"](2, 3), ops["-"](2, 3), [f(1, 1) for f in ops.values()])
+### map range
+def scale(x, a0, a1, b0, b1): return (x - a0) * (b1 - b0) // (a1 - a0) + b0
+print(scale(32768, 0, 65535, 0, 180), scale(0, 0, 65535, 1000, 9000), scale(65535, 0, 65535, 0, 100))
+### swap in dict and del in loop
+d = {i: i * i for i in range(5)}
+for k in list(d):
+    if k % 2: del d[k]
+print(d, d == {0: 0, 2: 4, 4: 16})
+### instance dictionary of functions
+class Menu:
+    def __init__(self): self.jobs = {"a": self.one, "b": self.two}; self.log = []
+    def one(self): self.log.append(1)
+    def two(self): self.log.append(2)
+    def run(self, keys):
+        for k in keys: self.jobs[k]()
+        return self.log
+print(Menu().run("abba"))
+### starred in literals
+a = [1, 2]; print([*a, 3, *"xy"], (*a, 9), {*a, 5} == {1, 2, 5}, [*range(3)])
+### tuple in a list literal
+print([(1, 2)], [(1, 2), 3], [1, 2], [(1,)], [()], [((1))])
+### loops leave their variable
+for i in range(3): pass
+print(i)
+### shadowing a builtin
+def f(list): return list + 1
+print(f(1)); sum = 5; print(sum)
+### yes and no text
+print("yes" if [] else "no", "yes" if [0] else "no", "yes" if 0.0 else "no", "yes" if "0" else "no")
+### long chain of elif
+def grade(n):
+    if n >= 90: return "A"
+    elif n >= 80: return "B"
+    elif n >= 70: return "C"
+    return "F"
+print([grade(x) for x in (95, 85, 75, 10)])
+### list of lists sorting
+print(sorted([[2, "b"], [1, "z"], [2, "a"]]), sorted("banana"), sorted({"b": 1, "a": 2}), sorted([True, False]), sorted([2.5, 1, 3]))
+### string building
+out = ""
+for i in range(3):
+    for j in range(i + 1): out += "*"
+    out += "\n"
+print(out, end="")
+### gcd and while
+a, b = 48, 36
+while b: a, b = b, a % b
+print(a)
+### collatz
+n, steps = 27, 0
+while n != 1: n = n // 2 if n % 2 == 0 else 3 * n + 1; steps += 1
+print(steps)
+### caesar
+print("".join(chr((ord(c) - 97 + 3) % 26 + 97) if c.isalpha() else c for c in "hello xyz"))
+### binary text
+print([bin(n)[2:].zfill(4) for n in range(5)], int("1101", 2), f"{5:08b}", f"{5:#010b}")
+### clamp
+clamp = lambda v, lo, hi: max(lo, min(hi, v))
+print(clamp(5, 0, 3), clamp(-1, 0, 3), clamp(2, 0, 3), clamp(2.5, 0, 3))
+### nested functions with defaults and globals
+total = 0
+def outer(k=2):
+    def inner(v, m=k):
+        global total
+        total += v * m
+    for v in range(3): inner(v)
+outer(); outer(5); print(total)
+### empty and falsy returns
+def f(x):
+    if x: return
+    return []
+print(f(1), f(0), f(1) is None)
+### multiple except types order
+class Mine(ValueError): pass
+for E in (Mine, ValueError, Exception):
+    try: raise E("x")
+    except Mine: print("mine")
+    except ValueError: print("value")
+    except Exception: print("exception")
+### integer text round trip
+print([str(int(str(n))) == str(n) for n in (0, -5, 10 ** 12)], int(str(2 ** 80)) == 2 ** 80, str(-0))
+### slices with none
+s = "abcdef"; print(s[None:3], s[1:None], s[slice(1, 4)], [1, 2, 3][slice(None, None, -1)])
+### float mixed work
+print(7.0 // 2, 7.5 // 1, -1.5 // 1, 2.0 ** 3, 2 ** 0.5, 9 ** 0.5, 1.5 + 1, 3 - 0.5, 10 % 3.5)
+### boolean operators short circuit
+def boom(): print("boom"); return True
+print(False and boom(), True or boom(), True and boom())
+### sum of text fails
+try: sum(["a", "b"])
+except TypeError: print("no")
+### for over dict items while reading
+total = 0
+for name, (price, count) in {"a": (2, 3), "b": (5, 1)}.items(): total += price * count
+print(total)
+### call results indexed
+def pair(): return [1, 2], {"k": (3, 4)}
+print(pair()[0][1], pair()[1]["k"][0], "abc".upper()[1], [3, 1].copy()[0])
+### continue in while with finally
+n = 0
+while n < 3:
+    n += 1
+    try:
+        if n == 2: continue
+        print("n", n)
+    finally:
+        print("f", n)
+### try inside except
+try: 1 / 0
+except ZeroDivisionError:
+    try: [][0]
+    except IndexError: print("both")
+    print("still here")
+### exception variable text
+try: raise ValueError("a", 2)
+except ValueError as e: print(e, e.args[1], repr(e))
+### nested data copy
+a = [[1], [2]]; b = [r[:] for r in a]; b[0].append(9); print(a, b)
+### number formats line up
+for v in (1.0, 22.456, 333.3): print(f"|{v:>8.2f}|{v:<8.1f}|{int(v):>4}|")
+### text multiplication table
+for i in range(1, 4): print(" ".join(f"{i * j:2}" for j in range(1, 5)))
+### abs min max with floats
+print(abs(-0.5), min(1, 0.5), max(1, 1.0), max(2.5, 2), min(-1, -1.5), sum([0.5] * 4))
+### rounding large whole numbers
+print(round(-64411981484780657926, -1), round(150, -2), round(250, -2), round(-150, -2), round(1255, -1), round(99, -3))

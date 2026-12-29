@@ -37,9 +37,13 @@ export function pickFile(accept: string): Promise<File | null> {
   });
 }
 export const MAX_SKETCH = 200_000;
-export async function readSketch(f: File): Promise<string> {
-  if (/\.py$/i.test(f.name)) throw new Error("Python files will work once ProtoLab has Python boards. For now, use an Arduino .ino file.");
-  if (!/\.(ino|cpp|c|h|txt)$/i.test(f.name)) throw new Error("Choose an Arduino sketch (.ino).");
+export const CODE_FILES = { cpp: { ext: "ino", accept: ".ino,.cpp,.c,.h,.txt,.py" }, python: { ext: "py", accept: ".py,.txt,.ino" } };
+/** Reads code from a file, if it is in the language the board runs. */
+export async function readSketch(f: Pick<File, "name" | "text">, language: "cpp" | "python" = "cpp"): Promise<string> {
+  const py = /\.py$/i.test(f.name), ino = /\.(ino|cpp|c|h)$/i.test(f.name);
+  if (py && language === "cpp") throw new Error("That file is Python, and this board runs Arduino C++. Click Raspberry Pi Pico in the parts list to swap boards, then import it again.");
+  if (ino && language === "python") throw new Error("That file is an Arduino sketch, and this board runs Python. Click Arduino Uno in the parts list to swap boards, then import it again.");
+  if (!py && !ino && !/\.txt$/i.test(f.name)) throw new Error(language === "python" ? "Choose a Python file (.py)." : "Choose an Arduino sketch (.ino).");
   const text = (await f.text()).replace(/\r\n/g, "\n");
   if (text.length > MAX_SKETCH) throw new Error("That sketch is too large.");
   return text;

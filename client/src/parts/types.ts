@@ -11,7 +11,7 @@ export interface PinDef {
   about: string;
 }
 
-export interface PinState { mode: "input" | "input_pullup" | "output"; level: 0 | 1; /** 0..1 while the pin is switching by itself, from PWM or tone() */ duty?: number; /** How often it switches, for tone(). PWM uses the board's own rate. */ hz?: number }
+export interface PinState { mode: "input" | "input_pullup" | "input_pulldown" | "output"; level: 0 | 1; /** 0..1 while the pin is switching by itself, from PWM or tone() */ duty?: number; /** How often it switches, for tone(). PWM uses the board's own rate. */ hz?: number }
 export type PinStates = Record<string, PinState>;
 /** What the student is doing to the part right now, e.g. holding a button. Never saved. */
 export type Interaction = Record<string, number | boolean>;
@@ -29,13 +29,36 @@ export type Element =
 export interface Board {
   /** How messages refer to it: "Uno". */
   short: string;
+  /** What its code is written in. */
+  language: "cpp" | "python";
   /** Pins a sketch can use, digital first. */
   io: string[];
+  /** Pins that only reach something on the board itself. */
+  inner: string[];
+  /** The pin's number in code, and back again. */
+  numberOf(name: string): number;
+  nameOf(n: number): string;
+  /** Pins that measure voltage, and what they give at full voltage. */
+  analog: string[];
+  reading: number;
   /** Pins that only work with analogRead(). */
   analogOnly: string[];
   /** PWM pins and how many times a second each one switches. */
   pwm: Record<string, number>;
+  /** The voltage its pins work at. */
   vcc: number;
+  /** Its power pins: the one signals are measured against, the 5V one, and the one for outside supplies. */
+  rails: { signal: string; five: string; outside: string };
+  /** The most each power pin survives, in volts. Every other pin survives half a volt over `vcc`. */
+  most: Record<string, number>;
+  /** Amps a pin is happy to give, and the most before damage. */
+  amps: { good: number; most: number };
+  /** Pairs of pins that can be SDA and SCL. The first is the usual one. */
+  i2c: [sda: string, scl: string][];
+  /** The pin behind the board's own LED. */
+  led: string;
+  /** Pins that carry Serial, if it uses any. */
+  serial?: { rx: string; tx: string };
 }
 
 /** What a chip can tell about its own pins. `drivenWith` is true when something sets this pin's voltage relative to the other. */

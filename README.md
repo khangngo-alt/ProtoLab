@@ -1,6 +1,6 @@
 # ProtoLab
 
-A browser lab for beginner engineering students. Wire an Arduino to parts on a breadboard, run real code on it, and find out what's wrong before anything burns.
+A browser lab for beginner engineering students. Wire an Arduino or a Raspberry Pi Pico to parts on a breadboard, run real code on it, and find out what's wrong before anything burns.
 
 ## Run it
 
@@ -13,23 +13,25 @@ npm run dev
 
 Open http://localhost:5173. The first run creates a local SQLite database and a random signing secret in `server/.env`. No accounts, keys or internet connection are needed after installing.
 
-## What works today (milestones 1 to 3)
+## What works today (milestones 1 to 3, and Python on the Pico)
 
-- A dashboard with a picture of every circuit, rename, duplicate, delete, and seventeen ready-made templates marked Beginner, Intermediate or Advanced
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and twenty-one ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first
-- Export and import whole projects (`.json`) and sketches (`.ino`)
+- Export and import whole projects (`.json`) and code (`.ino` or `.py`)
 - Arduino Uno, half-size breadboard, resistor, LED, pushbutton, 9V battery and an adjustable bench supply. Circuits also run with no board
 - A multimeter with two probes: volts any time, ohms only while the simulation is stopped
 - Knobs, switches, sensors, buzzers, displays, servos, motors, an Arduino Nano, LCD and OLED screens, and a tilt sensor, with their usual Arduino libraries
 - A Signals tab that shows every pin over time, like a logic analyzer: PWM, echoes, and the bytes sent over Serial and I2C. It can stop at the exact moment a pin changes
 - Snap-to-pin wiring, bendable wires, and breadboard continuity highlighting
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first
-- A terminal where you type what the circuit should do ("blink the LED twice, then wait a second"). The TA writes the sketch to match your wiring, and runs it on your circuit before offering it. No AI service or API key; it knows LEDs, buttons and printing, and says so when it doesn't understand
+- A terminal where you type what the circuit should do ("blink the LED twice, then wait a second"). The TA writes the sketch to match your wiring, and runs it on your circuit before offering it. No AI service or API key; it knows LEDs, buttons, sensors, sound, motors and screens, in C++ or Python, and says so when it doesn't understand
 - **Hide code**, for working on the hardware alone
 - Safety checks: short circuits, missing or too-small LED resistors, overloaded pins, too much or backwards voltage, supplies that don't share a GND, floating inputs, and a missing `Serial.begin`
 - Arduino C++ with a serial monitor and live pin highlighting
+- A Raspberry Pi Pico that runs MicroPython. "New project" asks which board you have, and swapping boards on the bench swaps the code too
+- 3.3V safety: a warning before Run when 5V would reach a Pico pin, and two resistors that fix it. Run it anyway and that pin is dead until the next Run
 
 See [docs/design.md](docs/design.md) for the full plan.
 
@@ -45,6 +47,18 @@ ProtoLab interprets a subset of Arduino C++. It isn't a chip emulator. Anything 
 - **Serial:** `begin`, `print`, `println`, `write`, `available`, `read`
 - **Not yet:** libraries, `struct`, `class`, pointers, references, interrupts, `tone`
 
+## Supported Python
+
+The Pico runs a documented part of MicroPython, in ProtoLab's own interpreter. Its output is checked against real Python 3. Anything outside this list stops with an error on the right line.
+
+- **Language:** numbers, text, f-strings, lists, tuples, dictionaries, sets, `if`, `while`, `for`, functions, simple classes, `try`/`except`, `import`, `global`, slices, list comprehensions and the common built-ins
+- **`machine`:** `Pin` (with interrupts), `PWM`, `ADC`, `I2C`, `SoftI2C`, `Timer`, `time_pulse_us`
+- **Also:** `time`, `math`, `random`, `dht`
+- **Library files:** `ssd1306`, `pico_i2c_lcd`, `gpio_lcd` and `imu` work here straight away. On a real Pico you first save their `.py` files onto the board, and the Lab TA reminds you
+- **Not yet:** `with`, `yield`, `async`, files, Wi-Fi, the second core, PIO, `neopixel`
+
+Timing is typical for MicroPython, not exact. A real pin that gets 5V may fail later, or take the whole chip with it.
+
 ## Tests
 
 ```sh
@@ -58,7 +72,7 @@ npm run e2e         # full flows in Google Chrome
 - `shared/` project format and API types
 - `server/` Express API, Prisma and SQLite
 - `client/src/circuit/` netlist, solver and rule checks
-- `client/src/runtime/` C++ parser, compiler, virtual machine and simulation worker
+- `client/src/runtime/` C++ and Python parsers, compilers and virtual machines, and the simulation worker
 - `client/src/parts/` one definition per part
-- `client/src/ta/chat/` understands requests, writes sketches and proves them in the simulator
+- `client/src/ta/chat/` understands requests, writes C++ or Python and proves them in the simulator
 - `client/src/workbench/` canvas and editing

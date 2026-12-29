@@ -1,6 +1,7 @@
 import type { Project, ProjectDoc } from "@protolab/shared";
 import { create } from "zustand";
 import { AutoSaver, type SaveStatus } from "../storage/autosave";
+import { matchCode } from "../lib/starter";
 import type { ProjectStore } from "../storage/types";
 
 const HISTORY = 100;
@@ -27,8 +28,8 @@ export const useProject = create<ProjectState>((set, get) => {
   const travel = (from: "past" | "future", to: "past" | "future") => {
     const s = get(), doc = s[from].at(-1);
     if (!doc || !s.doc) return;
-    // Undo covers the workbench; the code editor keeps its own history.
-    set({ doc: { ...doc, files: s.doc.files }, [from]: s[from].slice(0, -1), [to]: [...s[to], s.doc], selected: null } as Partial<ProjectState>);
+    // Undo covers the workbench; the code editor keeps its own history. A board that comes back brings its language.
+    set({ doc: matchCode({ ...doc, files: s.doc.files }), [from]: s[from].slice(0, -1), [to]: [...s[to], s.doc], selected: null } as Partial<ProjectState>);
     changed();
   };
   return {
@@ -40,14 +41,14 @@ export const useProject = create<ProjectState>((set, get) => {
         save: async (v, revision) => (await store.update(p.id, { revision, ...v })).revision,
         onStatus: (save) => set({ save }),
       });
-      set({ id: p.id, name: p.name, doc: p.doc, save: "saved", selected: null, past: [], future: [] });
+      set({ id: p.id, name: p.name, doc: matchCode(p.doc), save: "saved", selected: null, past: [], future: [] });
     },
     async close() { const s = saver; await s?.flush(); s?.stop(); if (saver === s) saver = null; },
     rename(name) { set({ name }); changed(); },
     edit(change, step = true) {
       const { doc, past } = get();
       if (!doc) return;
-      const next = change(doc);
+      const next = matchCode(change(doc));
       if (next === doc) return;
       set({ doc: next, ...(step && { past: [...past, doc].slice(-HISTORY) }), future: [] });
       changed();

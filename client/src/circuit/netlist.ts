@@ -2,7 +2,8 @@ import type { Part, PinRef, ProjectDoc } from "@protolab/shared";
 import { findDef } from "../parts/registry";
 import type { PinDef } from "../parts/types";
 
-export interface PlacedPin { index: number; ref: PinRef; def: PinDef; x: number; y: number; net: number }
+/** `strip` is like `net`, but only what touches without any wires: a hole, the rest of its row, and whatever is plugged in there. */
+export interface PlacedPin { index: number; ref: PinRef; def: PinDef; x: number; y: number; net: number; strip: number }
 interface Edge { a: number; b: number; wire?: string }
 
 export function rotate(x: number, y: number, deg: number): { x: number; y: number } {
@@ -32,7 +33,7 @@ export class Netlist {
       const def = findDef(part.type);
       if (!def) continue;
       for (const pin of def.pins) {
-        const placed: PlacedPin = { index: this.pins.length, ref: { part: part.id, pin: pin.name }, def: pin, ...placePin(part, pin), net: 0 };
+        const placed: PlacedPin = { index: this.pins.length, ref: { part: part.id, pin: pin.name }, def: pin, ...placePin(part, pin), net: 0, strip: 0 };
         this.pins.push(placed);
         this.byKey.set(pinKey(part.id, pin.name), placed);
         if (def.isBreadboard) holes.set(cell(placed.x, placed.y), placed);
@@ -46,7 +47,9 @@ export class Netlist {
 
     const parent = this.pins.map((_, i) => i);
     const find = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
-    for (const e of this.edges) parent[find(e.a)] = find(e.b);
+    for (const e of this.edges) if (!e.wire) parent[find(e.a)] = find(e.b);
+    for (const p of this.pins) p.strip = find(p.index);
+    for (const e of this.edges) if (e.wire) parent[find(e.a)] = find(e.b);
     for (const p of this.pins) p.net = find(p.index);
   }
 
@@ -59,6 +62,8 @@ export class Netlist {
     if (!p) throw new Error(`No pin ${pin} on ${part}`);
     return p.net;
   }
+  /** Whether a wire put here would touch this pin directly. */
+  touches(ref: PinRef, part: string, pin: string) { const a = this.pin(ref.part, ref.pin), b = this.pin(part, pin); return !!a && !!b && a.strip === b.strip; }
   pinsOnNet(net: number) { return this.pins.filter((p) => p.net === net); }
 
   /** Wires on the shortest route between two pins, optionally crossing `bridges` such as a closed button. */

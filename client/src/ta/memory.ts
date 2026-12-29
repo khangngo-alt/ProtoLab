@@ -11,6 +11,7 @@ const PRAISE: Record<string, string> = {
   "short-circuit": "Good catch. The short is gone.",
   "led-no-resistor": "Much better. The resistor is protecting that LED now.",
   "led-overcurrent": "Good. That's a safe amount of current.",
+  "pin-overvolt": "Well done. That pin is safe now.",
   "led-reversed": "That's the right way round.",
 };
 

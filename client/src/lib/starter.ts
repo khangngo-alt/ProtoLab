@@ -1,5 +1,6 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
-import { BLACK } from "../workbench/edit";
+import { boardPart, boardSpec } from "../parts/registry";
+import type { Board } from "../parts/types";
 
 export const BLINK_CODE = `// Blink: pin 13 on for 1 s, then off for 1 s.
 
@@ -17,13 +18,38 @@ void loop() {
   delay(1000);
 }
 `;
+export const BLINK_PYTHON = `# Blink: the Pico's own LED on for 1 s, then off for 1 s.
+from machine import Pin
+import time
+
+led = Pin("LED", Pin.OUT)
+
+while True:
+    led.on()
+    print("on")
+    time.sleep(1)
+    led.off()
+    print("off")
+    time.sleep(1)
+`;
+const BLACK = "#24282d";
 const part = (id: string, type: string, x: number, y: number, props: Part["props"] = {}): Part => ({ id, type, x, y, rotation: 0, props });
 const file = (content: string): ProjectDoc["files"] => [{ name: "sketch.ino", language: "cpp", content }];
+const starter = (language: Board["language"]): ProjectDoc["files"][number] => (language === "python" ? { name: "main.py", language, content: BLINK_PYTHON } : file(BLINK_CODE)[0]);
 
-export const newProjectDoc = (): ProjectDoc => ({
-  version: 1, wires: [], files: file(BLINK_CODE),
-  parts: [part("uno", "arduino-uno", 0, 0), part("breadboard", "breadboard-half", -3, -26)],
-});
+/** Small boards start out pushed into the breadboard, across its gap. */
+const START: Record<string, [id: string, x: number, y: number]> = { "arduino-uno": ["uno", 0, 0], "arduino-nano": ["nano", -1, -18], "raspberry-pi-pico": ["pico", -1, -19] };
+export function newProjectDoc(board = "arduino-uno"): ProjectDoc {
+  const [id, x, y] = START[board];
+  return { version: 1, wires: [], files: [starter(boardSpec(board)!.language)], parts: [part(id, board, x, y), part("breadboard", "breadboard-half", -3, -26)] };
+}
+/** Puts the code for this board's language first. Code in the other language stays behind it, for when that board returns. */
+export function matchCode(doc: ProjectDoc): ProjectDoc {
+  const language = boardSpec(boardPart(doc)?.type)?.language;
+  if (!language || doc.files[0].language === language) return doc;
+  const kept = doc.files.find((f) => f.language === language);
+  return { ...doc, files: [kept ?? starter(language), ...doc.files.filter((f) => f !== kept)] };
+}
 
 const wire = (id: string, from: string, to: string, color: string, bends: Wire["bends"]): Wire => {
   const ref = (s: string): PinRef => { const [p, pin] = s.split("."); return { part: p, pin }; };

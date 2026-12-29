@@ -29,7 +29,7 @@ async function register(page: Page) {
   return email;
 }
 async function newProject(page: Page) {
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
 }
 async function buildBlink(page: Page) {

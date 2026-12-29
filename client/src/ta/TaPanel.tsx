@@ -2,27 +2,34 @@ import type { ProjectDoc } from "@protolab/shared";
 import { Check, ChevronRight, CircleCheck, Eye, Lightbulb, OctagonAlert, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import type { Advice, Move, Topic } from "../circuit/coach";
+import { specOf } from "../circuit/board";
 import type { Finding } from "../circuit/rules";
 import { LED_VF } from "../parts/led";
 import { findDef } from "../parts/registry";
 import { formatOhms } from "../parts/resistor";
 import type { CoachView } from "./memory";
 
-function OhmsLaw({ doc, led, volts = 5 }: { doc: ProjectDoc; led?: string; volts?: number }) {
+function OhmsLaw({ doc, led, volts = specOf(doc).vcc }: { doc: ProjectDoc; led?: string; volts?: number }) {
   const color = String(doc.parts.find((p) => p.id === led)?.props.color ?? "red");
-  const vf = LED_VF[color] ?? 1.8, left = volts - vf, ohms = Math.round(left / 0.015);
+  const vf = LED_VF[color] ?? 1.8, left = volts - vf, amps = volts < 5 ? 0.007 : 0.015, ohms = Math.round(left / amps);
   const sizes = [220, 330, 470, 1000, 1500, 2200].filter((r) => r >= ohms).slice(0, 2).map(formatOhms).join(" and ");
   return (
     <>
       <p>Ohm's Law says resistance = voltage ÷ current.</p>
       <ol className="mt-1.5 list-decimal space-y-1 pl-5">
         <li>The supply gives {volts} V. A {color} LED uses about {vf} V of it, so {left.toFixed(1)} V is left for the resistor.</li>
-        <li>Aim for 15 mA (0.015 A), which is bright and safe.</li>
-        <li className="text-ink">{left.toFixed(1)} V ÷ 0.015 A = {ohms} Ω. Round up to a common size: {sizes} both work.</li>
+        <li>Aim for {amps * 1000} mA ({amps} A), which is bright and safe{volts < 5 ? " for a pin on this board" : ""}.</li>
+        <li className="text-ink">{left.toFixed(1)} V ÷ {amps} A = {ohms} Ω. Round up to a common size: {sizes} both work.</li>
       </ol>
     </>
   );
 }
+/** Where a Pico needs another explanation than an Arduino. */
+const ON_PYTHON: Partial<Record<Topic, string>> = {
+  code: "Pin(15, Pin.OUT) only controls the pin marked GP15. The board has no idea what you wired where, so the number in the code has to match the hole the wire is in.",
+  supply: "Every pin has a highest voltage it can survive. VBUS is the 5 V from the USB cable. A battery goes into VSYS, which takes 1.8 to 5.5 V, and the board makes its own 3.3 V from that.",
+  i2c: "I2C lets many parts share two wires. SCL ticks like a clock, and on each tick SDA carries one bit. A Pico has two I2C blocks, and your code chooses their pins, so the wires have to go to the ones it names.",
+};
 const WHY: Record<Exclude<Topic, "ohms">, string> = {
   loop: "Current only flows around a complete loop: out of the pin or 5V, through your parts, and back to GND. If any step is missing, nothing flows anywhere, not even part of the way.",
   rows: "Under the plastic, a metal clip joins the five holes that share a row number on one side of the gap. Legs in the same row are connected. Legs in different rows aren't, even when the holes are neighbours. Hover any hole to see its clip light up.",
@@ -47,6 +54,7 @@ const WHY: Record<Exclude<Topic, "ohms">, string> = {
   address: "Every part on the I2C wires hears every message. Each message starts with an address, like a house number on a letter, and only the part with that number answers. That is how two wires can serve many parts.",
   lcd: "The screen reads its data wires at the moment E pulses. RS tells it whether they hold a letter or a command, and RW must be LOW for writing. Each wire has its own job, so the order in the code has to match.",
   contrast: "Liquid crystal twists when it feels a voltage, and that blocks or passes the light behind it. V0 sets how strong that voltage is. Too weak and nothing shows, too strong and every cell shows.",
+  levels: "Boards don't all speak at the same voltage. An Uno's HIGH is 5 V and a Pico's is 3.3 V, and the thin layers inside a 3.3 V chip break down when they get more. Two resistors in a row share the voltage in proportion to their size. With 1 kΩ and then 2 kΩ to GND, the point between them sits at two thirds of 5 V, about 3.3 V.",
   pin: "Each hole along the header does one job, and the label is printed right beside it. Hover a pin to check its name before you plug in.",
 };
 
@@ -56,7 +64,7 @@ interface Props {
 }
 export function TaPanel({ view, live, doc, paused, shown, onShow, onApply }: Props) {
   const { now, later, reply } = view;
-  const next = !doc.parts.some((p) => ["Boards", "Power"].includes(findDef(p.type)?.category ?? "")) ? "Add an Arduino Uno from the parts list and we'll get going."
+  const next = !doc.parts.some((p) => ["Boards", "Power"].includes(findDef(p.type)?.category ?? "")) ? "Add a board from the parts list and we'll get going."
     : !doc.parts.some((p) => ["Inputs", "Outputs"].includes(findDef(p.type)?.category ?? "")) ? "Try adding an LED and a resistor, and push them into the breadboard. Two parts connect when their legs share a row."
     : !doc.wires.length ? "Now for the wires. Click a pin, then click the hole you want it to reach."
     : "I don't see a problem. Press Run and let's see what your code does.";
@@ -105,7 +113,7 @@ function Main({ a, doc, shown, onShow, onApply }: { a: Advice; doc: ProjectDoc; 
         {a.moves.map((m) => <button key={m.label} className="btn btn-quiet" onClick={() => onApply(m)}>{m.label}</button>)}
         <button className="btn btn-bare" aria-expanded={why} onClick={() => setWhy(!why)}>{a.topic === "ohms" ? (why ? "Hide Ohm's Law" : "Show me Ohm's Law") : why ? "Got it" : "Why?"}</button>
       </div>
-      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} volts={a.volts} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : WHY[a.topic]}</div>}
+      {why && <div className="mt-3 rounded-md bg-bench p-3 text-sm text-mute">{a.topic === "ohms" ? <OhmsLaw doc={doc} volts={a.volts} led={a.parts.find((id) => doc.parts.find((p) => p.id === id)?.type === "led")} /> : (specOf(doc).language === "python" && ON_PYTHON[a.topic]) || WHY[a.topic]}</div>}
     </article>
   );
 }

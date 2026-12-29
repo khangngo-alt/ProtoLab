@@ -22,7 +22,7 @@ test("templates are grouped by how hard they are to set up", async ({ page }) =>
     const group = page.getByRole("region", { name: `${level} templates` });
     await expect(group.getByRole("button", { name: new RegExp(`^${name}`) })).toContainText(new RegExp(`${level}, \\d+ wires`));
   }
-  await expect(page.locator("[data-level]")).toHaveCount(17);
+  await expect(page.locator("[data-level]")).toHaveCount(21);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/levels.png`, fullPage: true });
 });
 
@@ -88,7 +88,7 @@ test("wired by hand: swapped I2C wires are found and fixed, then the terminal wr
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   await page.getByRole("button", { name: "LCD screen (I2C)", exact: true }).click();
   await page.getByRole("button", { name: "Fit to screen" }).click();
@@ -112,7 +112,7 @@ test("wired by hand: swapped I2C wires are found and fixed, then the terminal wr
 
 test("every new part can be placed", async ({ page }) => {
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   for (const name of ["LCD screen (I2C)", "LCD screen (16 pins)", "OLED screen", "Tilt sensor (MPU6050)"]) {
     await page.getByRole("button", { name, exact: true }).click();

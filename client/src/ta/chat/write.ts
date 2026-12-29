@@ -1,4 +1,6 @@
+import type { Board } from "../../parts/types";
 import type { Button, Lamp, Rig } from "../../circuit/hardware";
+import { writePython } from "./python";
 import { lampsOf, runsOnce, type Action, type Plan, type Task } from "./plan";
 
 export interface Sketch { code: string; /** One plain sentence per idea in the code. */ explain: string[] }
@@ -7,11 +9,12 @@ export interface Sketch { code: string; /** One plain sentence per idea in the c
 export const span = (ms: number) => (ms < 500 ? `${ms} ms` : ms === 500 ? "half a second" : `${+(ms / 1000).toFixed(2)} second${ms === 1000 ? "" : "s"}`);
 export const andList = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 /** "red LED", with the pin added when two share a colour. */
-export function lampName(lamps: { id: string; color: string; pin?: number }[], id: string): string {
+export function lampName(lamps: { id: string; color: string; pin?: number; at?: string }[], id: string): string {
   const l = lamps.find((x) => x.id === id)!, twin = lamps.filter((x) => x.color === l.color).length > 1;
-  return `${l.color} LED${twin ? (l.pin === undefined ? " that isn't wired yet" : ` on pin ${pinText(l.pin)}`) : ""}`;
+  return `${l.color} LED${twin ? (l.pin === undefined ? " that isn't wired yet" : ` on pin ${l.at ?? pinText(l.pin)}`) : ""}`;
 }
-export const pinText = (n: number) => (n > 13 ? `A${n - 14}` : String(n));
+/** The pin as its board has it printed: 9, A0 or GP15. */
+export const pinText = (n: number, board?: Board) => (board?.language === "python" ? board.nameOf(n) : n > 13 ? `A${n - 14}` : String(n));
 
 /** Plain-language summary, such as "blinks the red LED". */
 export function describe(a: Action, rig: { lamps: { id: string; color: string; pin?: number }[] }): string {
@@ -42,6 +45,7 @@ export function describePlan(plan: Plan, rig: { lamps: { id: string; color: stri
 
 /** Writes the plan as a sketch a beginner can read. One steady job uses delay(); anything that must share time uses millis(). */
 export function write(plan: Plan, rig: Rig): Sketch {
+  if (rig.board.language === "python") return writePython(plan, rig);
   const explain: string[] = [], consts: string[] = [], state: string[] = [], setup: string[] = [], helpers = new Map<string, string>();
   const used = [...new Set(plan.tasks.flatMap((t) => [...lampsOf(t.act), ...lampsOf(t.otherwise)]))].map((id) => rig.lamps.find((l) => l.id === id)!);
   const buttons = [...new Set(plan.tasks.flatMap((t) => [t.button, ...[t.act, t.otherwise].map((a) => (a?.do === "report" ? a.button : undefined))]).filter((b) => b !== undefined))].map((id) => rig.buttons.find((b) => b.id === id)!);

@@ -66,7 +66,7 @@ test("every new part can be placed, and a switch slides on a click", async ({ pa
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await page.getByRole("button", { name: "Continue as guest" }).click();
-  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   await shot(page, "drawer");
   for (const name of ["Full-size breadboard", "Capacitor", "Slide switch", "Potentiometer", "Light sensor (LDR)", "RGB LED", "7-segment display", "Active buzzer", "Passive buzzer"])

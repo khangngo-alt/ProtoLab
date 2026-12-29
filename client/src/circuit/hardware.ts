@@ -1,16 +1,16 @@
 import type { ProjectDoc } from "@protolab/shared";
-import type { Interaction, PinState } from "../parts/types";
+import type { Board, Interaction, PinState } from "../parts/types";
 import { boardPart, boardSpec, defOf } from "../parts/registry";
 import { dhtKind } from "../parts/sensors";
 import { buildNetlist, type Netlist } from "./netlist";
-import { ioName, ioNumber, netsInUse, tryPins, type Trial } from "./rules";
-import { readAt } from "./partChecks";
-import { i2cAddress } from "./screenChecks";
+import { specOf } from "./board";
+import { netsInUse, tryPins, type Trial } from "./rules";
+import { pinBehind, readAt } from "./partChecks";
+import { i2cAddress, wiredBus } from "./screenChecks";
 import { solveDoc } from "./solveDoc";
 
 /** Current above which an LED visibly lights. */
 export const LIT_A = 1e-3;
-export { ioName, ioNumber };
 
 type InputMode = "input_pullup" | "input";
 export interface Felt { name: string; mode: InputMode; /** What digitalRead gives while the button is held. */ pressed: 0 | 1 }
@@ -29,7 +29,7 @@ export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button
   return felt;
 }
 
-export interface Lamp { id: string; color: string; pin: number; /** The level that lights it. */ on: 0 | 1 }
+export interface Lamp { id: string; color: string; pin: number; /** The pin as written on the board, on boards where that isn't just the number. */ at?: string; /** The level that lights it. */ on: 0 | 1 }
 export interface Button { id: string; pin: number; mode: InputMode; pressed: 0 | 1 }
 /** A knob or light sensor on an analog pin. */
 export interface Dial { id: string; kind: "knob" | "ldr"; pin: number; /** The reading goes up as it is turned right, or as light gets brighter. */ rising: boolean; /** The reading between a dim room and a normal one. */ limit: number }
@@ -45,11 +45,11 @@ export interface MotionSensor { id: string; pin: number }
 /** `address` is for I2C screens. `pins` are the classic LCD's, in the order its library wants them. */
 export interface ScreenRig { id: string; kind: "lcd-i2c" | "lcd" | "oled"; address?: number; pins?: number[] }
 export interface TiltRig { id: string; address: number }
-export interface Rig { screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[] }
+export interface Rig { board: Board; /** The pins the I2C parts share. */ bus: [sda: string, scl: string]; screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[] }
 
 /** What a sketch could control on this bench. Parts no pin can switch or sense are left out. */
 export function readRig(doc: ProjectDoc): Rig {
-  const board = boardPart(doc)?.id, rig: Rig = { screens: [], tilts: [], servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [] };
+  const board = boardPart(doc)?.id, spec = specOf(doc), { numberOf } = spec, rig: Rig = { board: spec, bus: spec.i2c[0], screens: [], tilts: [], servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [] };
   if (!board) return rig;
   const net = buildNetlist(doc);
   const lit = new Map<string, Set<0 | 1>>();
@@ -62,11 +62,11 @@ export function readRig(doc: ProjectDoc): Rig {
   for (const p of doc.parts) {
     if (p.type === "led") {
       const by = [...lit].find(([k, levels]) => k.startsWith(`${p.id}|`) && levels.size === 1);
-      if (by) rig.lamps.push({ id: p.id, color: String(p.props.color ?? "red"), pin: ioNumber(by[0].slice(p.id.length + 1)), on: [...by[1]][0] });
+      if (by) rig.lamps.push({ id: p.id, color: String(p.props.color ?? "red"), pin: numberOf(by[0].slice(p.id.length + 1)), ...(spec.language === "python" && { at: by[0].slice(p.id.length + 1) }), on: [...by[1]][0] });
     }
     if (p.type === "pushbutton") {
       const [f] = pinsFeeling(doc, net, board, p.id);
-      if (f) rig.buttons.push({ id: p.id, pin: ioNumber(f.name), mode: f.mode, pressed: f.pressed });
+      if (f) rig.buttons.push({ id: p.id, pin: numberOf(f.name), mode: f.mode, pressed: f.pressed });
     }
   }
   // Which single pin lights each part of a multi-light component. Null unless all of them have one, switched the same way.
@@ -75,7 +75,7 @@ export function readRig(doc: ProjectDoc): Rig {
     for (const n of names) {
       const by = [...lit].filter(([k, l]) => k.startsWith(`${id}.${n}|`) && l.size === 1);
       if (by.length !== 1) return null;
-      pins[n] = ioNumber(by[0][0].slice(`${id}.${n}|`.length));
+      pins[n] = numberOf(by[0][0].slice(`${id}.${n}|`.length));
       for (const l of by[0][1]) levels.add(l);
     }
     return levels.size === 1 && new Set(Object.values(pins)).size === names.length ? { pins, on: [...levels][0] } : null;
@@ -83,15 +83,15 @@ export function readRig(doc: ProjectDoc): Rig {
   for (const p of doc.parts) switch (p.type) {
     case "slide-switch": {
       const [f] = pinsFeeling(doc, net, board, p.id, { side: 1 }, { side: 0 });
-      if (f) rig.switches.push({ id: p.id, pin: ioNumber(f.name), mode: f.mode, pressed: f.pressed });
+      if (f) rig.switches.push({ id: p.id, pin: numberOf(f.name), mode: f.mode, pressed: f.pressed });
       break;
     }
     case "potentiometer": case "ldr": {
       const kind = p.type === "ldr" ? "ldr" : "knob", key = kind === "ldr" ? "light" : "turn";
-      for (const name of boardSpec(boardPart(doc)!.type)!.io.filter((n) => n.startsWith("A"))) {
+      for (const name of spec.analog) {
         const at = (v: number) => readAt(doc, net, name, { [p.id]: { [key]: v } }) ?? 0, low = at(0), high = at(1);
         if (Math.abs(high - low) < 0.3) continue;
-        rig.dials.push({ id: p.id, kind, pin: ioNumber(name), rising: high > low, limit: Math.round(((at(0.15) + at(0.5)) / 2) * 1023) });
+        rig.dials.push({ id: p.id, kind, pin: numberOf(name), rising: high > low, limit: Math.round(((at(0.15) + at(0.5)) / 2) * spec.reading) });
         break;
       }
       break;
@@ -104,17 +104,19 @@ export function readRig(doc: ProjectDoc): Rig {
       for (const t of trials) {
         if (!t.pin || t.pin.level !== 1) continue;
         const other = trials.find((o) => o.pin?.name === t.pin!.name && o.pin.level === 0)!, swing = volts(t) - volts(other);
-        if (Math.abs(swing) < 2) continue;
-        rig.buzzers.push({ id: p.id, pin: ioNumber(t.pin.name), active, on: swing > 0 ? 1 : 0 });
+        if (Math.abs(swing) < 0.4 * spec.vcc) continue;
+        rig.buzzers.push({ id: p.id, pin: numberOf(t.pin.name), active, on: swing > 0 ? 1 : 0 });
         break;
       }
     }
   }
   // These parts talk over a plain wire, so what matters is which pin shares their net and whether they have power.
-  const io = boardSpec(boardPart(doc)!.type)!.io, idle = solveDoc(doc, {}, net);
-  const pinOf = (part: string, pin: string): number | undefined => { const at = net.netOf(part, pin), name = io.find((n) => net.netOf(board, n) === at); return name === undefined ? undefined : ioNumber(name); };
+  const { io } = spec, idle = solveDoc(doc, {}, net);
+  const pinOf = (part: string, pin: string): number | undefined => { const at = net.netOf(part, pin), name = io.find((n) => net.netOf(board, n) === at); return name === undefined ? undefined : numberOf(name); };
+  const heardOn = (part: string, pin: string) => { const name = pinBehind(doc, net, part, pin); return name === undefined ? undefined : numberOf(name); };
   const powered = (id: string, type: string) => { const p = defOf(type).power!, v = idle.voltage(id, p.plus) - idle.voltage(id, p.minus); return v >= p.min && v <= p.max; };
-  const [sda, scl] = ["A4", "A5"].map((n) => net.netOf(board, n)), heard = new Set<number>();
+  rig.bus = wiredBus(doc, net);
+  const [sda, scl] = rig.bus.map((n) => net.netOf(board, n)), heard = new Set<number>();
   for (const p of doc.parts) {
     if (["servo", "hc-sr04", "dht", "pir", "lcd-i2c", "lcd-1602", "oled", "mpu6050"].includes(p.type) && !powered(p.id, p.type)) continue;
     switch (p.type) {
@@ -132,9 +134,9 @@ export function readRig(doc: ProjectDoc): Rig {
         break;
       }
       case "servo": { const pin = pinOf(p.id, "SIG"); if (pin !== undefined) rig.servos.push({ id: p.id, pin }); break; }
-      case "pir": { const pin = pinOf(p.id, "OUT"); if (pin !== undefined) rig.motions.push({ id: p.id, pin }); break; }
+      case "pir": { const pin = heardOn(p.id, "OUT"); if (pin !== undefined) rig.motions.push({ id: p.id, pin }); break; }
       case "dht": { const pin = pinOf(p.id, "DATA"); if (pin !== undefined) rig.climates.push({ id: p.id, pin, kind: dhtKind(p) }); break; }
-      case "hc-sr04": { const trig = pinOf(p.id, "TRIG"), echo = pinOf(p.id, "ECHO"); if (trig !== undefined && echo !== undefined && trig !== echo) rig.sonars.push({ id: p.id, trig, echo }); break; }
+      case "hc-sr04": { const trig = pinOf(p.id, "TRIG"), echo = heardOn(p.id, "ECHO"); if (trig !== undefined && echo !== undefined && trig !== echo) rig.sonars.push({ id: p.id, trig, echo }); break; }
       case "dc-motor":
         for (const d of doc.parts.filter((x) => x.type === "l298n" && powered(x.id, x.type))) for (const [one, two, side] of [[1, 2, "ENA"], [3, 4, "ENB"]] as const) {
           const [m1, m2] = ["1", "2"].map((n) => net.netOf(p.id, n)), [o1, o2] = [one, two].map((n) => net.netOf(d.id, `OUT${n}`)), same = m1 === o1 && m2 === o2;

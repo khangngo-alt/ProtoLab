@@ -35,7 +35,7 @@ export function Meter({ doc, net, probes, placing, pressed, place, close }: Prop
   }, [ready, mode, live, doc, net, red, black, snapshot, pressed, doing]);
   const name = (r: PinRef | null) => { const p = r && net.pin(r.part, r.pin); return p ? (p.def.label ?? p.def.name) : "Not placed"; };
   const help = placing ? `Click any pin or hole for the ${placing} probe.` : mode === "ohms" && live ? "Stop the simulation first. Measuring resistance on a powered circuit gives wrong readings and can damage a real meter."
-    : reading?.note ?? (mode === "ohms" ? "Measured with the power unplugged." : live ? "" : "Power is on, but your sketch isn't running.");
+    : reading?.note ?? (mode === "ohms" ? "Measured with the power unplugged." : live ? "" : "Power is on, but your code isn't running.");
   return (
     <section aria-label="Multimeter" className="absolute top-3 right-3 w-60 rounded-lg border border-line bg-panel p-3 shadow-xl">
       <header className="flex items-center justify-between"><h2 className="text-sm font-semibold">Multimeter</h2><button className="btn btn-bare -mr-1 px-1.5" aria-label="Close multimeter" onClick={close}><X className="size-4" /></button></header>

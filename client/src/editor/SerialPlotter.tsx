@@ -1,6 +1,7 @@
 import { Pause, Play } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSim } from "../runtime/useSim";
+import { useProject } from "../workbench/useProject";
 import { MAX_SERIES, ticks, type Plot } from "./plot";
 
 // Checked for colour-blind separation and contrast against the panel colour. A series keeps its colour for good.
@@ -10,6 +11,7 @@ const show = (v: number) => String(Number(v.toPrecision(6)));
 
 export function SerialPlotter() {
   const { plot: live, clearSerial } = useSim();
+  const python = useProject((s) => s.doc?.files[0].language === "python");
   const [frozen, setFrozen] = useState<Plot | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -43,7 +45,7 @@ export function SerialPlotter() {
       </div>
       <div ref={box} className="relative min-h-0 flex-1">
         {!samples.length ? (
-          <p className="px-3 py-1 text-sm text-mute">Print numbers and they're drawn here. Try <code className="font-mono text-ink">Serial.println(analogRead(A0));</code> with a short delay. For several lines, print them as <code className="font-mono text-ink">knob:512 light:80</code>.</p>
+          <p className="px-3 py-1 text-sm text-mute">Print numbers and they're drawn here. Try <code className="font-mono text-ink">{python ? "print(ADC(Pin(26)).read_u16())" : "Serial.println(analogRead(A0));"}</code> with a short delay. For several lines, print them as <code className="font-mono text-ink">knob:512 light:80</code>.</p>
         ) : size.w > 0 && size.h > 0 && (
           <svg width={size.w} height={size.h} className="absolute inset-0" role="img" aria-label={`Graph of ${names.join(", ")}. The same numbers are listed in the Serial monitor.`}
             onPointerMove={(e) => setHover(e.nativeEvent.offsetX)} onPointerLeave={() => setHover(null)}>

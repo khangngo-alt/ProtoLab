@@ -15,17 +15,23 @@ export type Instr = { line: number } & (
   | { op: "call"; fn: number; argc: number } | { op: "native"; fn: Native; argc: number } | { op: "ret" });
 export interface CompiledFn { name: string; locals: number; code: Instr[] }
 /** Pins a sketch names. `known` is false when any pin number is only decided while running. */
-export interface PinUse { outputs: number[]; inputs: number[]; known: boolean; /** It includes a library that uses A4 and A5 for I2C. */ i2c?: boolean; devices?: DeviceUse[] }
+export interface PinUse { outputs: number[]; inputs: number[]; known: boolean; /** It includes a library that uses A4 and A5 for I2C. */ i2c?: boolean; /** The SDA and SCL pins it chose, where it has a choice. */ bus?: [sda: number, scl: number]; devices?: DeviceUse[] }
 /** A screen or I2C part the sketch talks to. A value is undefined when it is only decided while running. An LCD entry with neither pins nor address marks a println(). */
 export interface DeviceUse { type: LibraryType; line: number; address?: number; pins?: (number | undefined)[] }
 export interface Compiled { fns: CompiledFn[]; globals: number; main: number; pins: PinUse }
 
+/** What the simulator needs from whatever runs the code. */
+export interface Runner {
+  time: number; wakeAt: number; stop: number;
+  waiting: ((until: number) => number | undefined) | null;
+  run(until: number): void;
+}
 interface Frame { fn: CompiledFn; pc: number; locals: Value[] }
 
 const US_PER_INSTR = 0.5; // about 8 cycles of a 16 MHz AVR
 const MAX_DEPTH = 200; // roughly where 2 KB of RAM would run out
 
-export class VM {
+export class VM implements Runner {
   /** Virtual time in microseconds. */
   time = 0;
   wakeAt = 0;

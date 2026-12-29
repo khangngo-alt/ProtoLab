@@ -8,7 +8,7 @@ export type Entry =
   /** Bytes on a Serial wire: a start bit, eight bits from the lowest up, a stop bit. */
   | { t: number; k: "serial"; end: number; bit: number; bytes: number[] }
   /** One I2C message on one of its two wires. The first byte is the address. */
-  | { t: number; k: "i2c"; end: number; bit: number; bytes: number[]; line: "sda" | "scl"; heard: boolean };
+  | { t: number; k: "i2c"; end: number; bit: number; bytes: number[]; line: "sda" | "scl"; /** The pin with the other wire. */ mate: string; heard: boolean };
 export interface Batch { /** Only what is new, unless `whole` is set. */ pins: Record<string, Entry[]>; restarts: number[]; whole?: boolean }
 export interface Edge { t: number; v: Level }
 
