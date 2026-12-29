@@ -10,18 +10,20 @@ import { TOUCH_LIMIT, TOUCH_TIP } from "./motion";
 import { andList, pinText, type Sketch } from "./write";
 
 const FULL = 65535, STEP = 1285, BEEP_MS = 150, NOTE = 880;
-const sec = (ms: number) => String(+(ms / 1000).toFixed(4)), wait = (ms: number) => `time.sleep(${sec(ms)})`;
-const text = (t: string) => JSON.stringify(t), pad = (l: string[]) => l.map((x) => (x ? `    ${x}` : x)), hex = (n: number) => `0x${n.toString(16)}`;
-const block = (head: string, body: string[]) => [`${head}:`, ...pad(body.length ? body : ["pass"])];
+export const sec = (ms: number) => String(+(ms / 1000).toFixed(4));
+export const wait = (ms: number) => `time.sleep(${sec(ms)})`;
+export const text = (t: string) => JSON.stringify(t);
+const pad = (l: string[]) => l.map((x) => (x ? `    ${x}` : x)), hex = (n: number) => `0x${n.toString(16)}`;
+export const block = (head: string, body: string[]) => [`${head}:`, ...pad(body.length ? body : ["pass"])];
 
 /** Collects the pieces of one program and puts them in the order a beginner would write them. */
-class Program {
+export class Program {
   readonly explain: string[] = [];
   private readonly machine = new Set<string>(["Pin"]);
-  private readonly plain = new Set<string>();
-  private readonly from: string[] = [];
+  protected readonly plain = new Set<string>();
+  protected readonly from: string[] = [];
   readonly top: string[] = []; readonly begin: string[] = []; readonly loop: string[] = [];
-  private readonly helpers = new Map<string, string[]>();
+  protected readonly helpers = new Map<string, string[]>();
   private readonly names = new Map<string, string>();
   readonly esp: boolean;
   constructor(readonly rig: Rig) { this.esp = rig.board.chip === "esp32"; }
@@ -38,6 +40,12 @@ class Program {
   clock() {
     if (!this.top.includes("start = time.ticks_ms()")) { this.top.push("start = time.ticks_ms()"); this.helper("clock", ["# Milliseconds since the program began.", ...block("def clock()", ["return time.ticks_diff(time.ticks_ms(), start)"])]); }
   }
+  /** Defines fade_level(ms), which gives a brightness. */
+  fadeLevel() { this.helper("fade_level", ["# Climbs from 0 to 65535 in ms milliseconds, then back down.", ...block("def fade_level(ms)", ["t = clock() % (2 * ms)", "if t > ms:", "    t = 2 * ms - t", `return t * ${FULL} // ms`])]); }
+  /** Runs these lines in the loop, once every so often. */
+  every(last: string, ms: number, lines: string[]) { this.top.push(`${last} = time.ticks_ms()`); this.loop.push(...block(`if time.ticks_diff(time.ticks_ms(), ${last}) >= ${ms}`, [`${last} = time.ticks_add(${last}, ${ms})`, ...lines])); }
+  /** Whether the whole job could be written without a loop of its own. Only some libraries can. */
+  simple(_list: Task[], _down: Map<string, string>): boolean { return false; }
   // ---- LEDs ----
   private readonly fading = new Set<string>();
   lamps(ids: string[], fading: string[] = []) {
@@ -112,7 +120,7 @@ export function writePython(plan: Plan, rig: Rig): Sketch {
 
 // ---- LEDs, buttons and printing ----
 
-function tasks(list: Task[], p: Program) {
+export function tasks(list: Task[], p: Program) {
   const acts = list.flatMap((t) => [t.act, ...(t.otherwise ? [t.otherwise] : [])]);
   p.lamps(acts.flatMap(lampsOf), acts.flatMap((a) => (a.do === "fade" ? a.lamps : [])));
   const buttons = [...new Set(list.flatMap((t) => [t.button, t.act.do === "report" ? t.act.button : undefined]).filter((b) => b !== undefined))], down = new Map(buttons.map((b) => [b, p.hold(b)]));
@@ -122,6 +130,7 @@ function tasks(list: Task[], p: Program) {
     if (a.times && a.times > 1) p.tell(`The for line repeats the lines indented under it ${a.times} times.`);
     return [...(a.times && a.times > 1 ? block(`for i in range(${a.times})`, once) : once), ...(a.rest ? [wait(a.rest)] : [])];
   };
+  if (p.simple(list, down)) return;
   const [only] = list;
   if (list.length === 1 && only.when === "always" && only.act.do !== "report") {
     const a = only.act;
@@ -157,7 +166,7 @@ function tasks(list: Task[], p: Program) {
         if (a.times && a.rest) { p.helper("burst_on", ["# Blinks for burst_ms, then stays dark for rest_ms.", ...block("def burst_on(on_ms, off_ms, burst_ms, rest_ms)", ["t = clock() % (burst_ms + rest_ms)", "return t < burst_ms and t % (on_ms + off_ms) < on_ms"])]); return a.lamps.map((id) => p.setIf(id, `burst_on(${a.on}, ${a.off}, ${burst}, ${a.rest})`)); }
         return a.lamps.map((id) => p.setIf(id, a.times ? `clock() < ${burst} and blink_on(${a.on}, ${a.off})` : `blink_on(${a.on}, ${a.off})`));
       }
-      case "fade": p.helper("fade_level", ["# Climbs from 0 to 65535 in ms milliseconds, then back down.", ...block("def fade_level(ms)", ["t = clock() % (2 * ms)", "if t > ms:", "    t = 2 * ms - t", `return t * ${FULL} // ms`])]); return a.lamps.map((id) => p.level(id, `fade_level(${a.ms})`));
+      case "fade": p.fadeLevel(); return a.lamps.map((id) => p.level(id, `fade_level(${a.ms})`));
       case "chase": {
         const t = `t${i || ""}`, total = a.steps.reduce((n, s) => n + s.ms, a.rest ?? 0); let from = 0;
         return [`${t} = clock() % ${total}`, ...a.steps.flatMap((s) => { const lo = from, hi = (from += s.ms); return s.lamps.map((id) => p.setIf(id, lo ? (hi === total ? `${t} >= ${lo}` : `${lo} <= ${t} < ${hi}`) : `${t} < ${hi}`)); })];
@@ -175,7 +184,7 @@ function tasks(list: Task[], p: Program) {
     } else if (a.do === "print") {
       const line = `print(${text(a.text)})`;
       if (t.when !== "always") { p.loop.push(...block(`if ${fresh}`, [line])); p.tell("Checking that the button wasn't pressed last time makes it print once per press, not over and over."); }
-      else if (a.every) { const last = `last_print${i ? `_${i}` : ""}`; p.top.push(`${last} = time.ticks_ms()`); p.begin.push(line); p.loop.push(...block(`if time.ticks_diff(time.ticks_ms(), ${last}) >= ${a.every}`, [`${last} = time.ticks_add(${last}, ${a.every})`, line])); }
+      else if (a.every) { const last = `last_print${i ? `_${i}` : ""}`; p.begin.push(line); p.every(last, a.every, [line]); }
       else p.begin.push(line);
     } else if (t.when === "always") p.loop.push(...act(a, i));
     else {

@@ -9,7 +9,7 @@ import type { ScreenView } from "../../runtime/devices";
 import type { Gadget, GadgetKind, Job, Plan } from "./plan";
 import type { Bench, Choice, Understood } from "./understand";
 import type { Sketch } from "./write";
-import { writePython } from "./python";
+import { writeProgram } from "./piWriter";
 import { howToAdd } from "./wiring";
 import { andList, codePin, lampName, pinText, serialBegin, span, write } from "./write";
 
@@ -199,7 +199,7 @@ const BEEP_MS = 150;
 /** What the simulator leaves out about measuring with an ESP32. */
 export const roughly = (board: Board) => (board.chip === "esp32" ? ["On a real ESP32 the numbers are a little off close to 0 V and 3.3 V, and a knob reaches the top before the end of its turn."] : []);
 export function writeGadget(g: Job, rig: Rig): Sketch {
-  if (rig.board.language === "python") return writePython({ tasks: [], gadget: g }, rig);
+  if (rig.board.language === "python") return writeProgram({ tasks: [], gadget: g }, rig);
   if (isMotion(g)) return writeMotion(g, rig);
   if (isShow(g)) return writeShow(g, rig);
   const pin = (n: number) => codePin(n, rig.board), full = rig.board.reading;
@@ -325,7 +325,7 @@ export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string
       }
       case "color": {
         const r = rig.rgbs.find((x) => x.id === g.rgb)!, legs = ["red", "green", "blue"] as const;
-        const full = start(rig.board.language === "python" ? `from machine import Pin\n${legs.map((c) => `Pin(${r.pins[c]}, Pin.OUT, value=${r.on})`).join("\n")}` : `void setup() { ${legs.map((c) => `pinMode(${r.pins[c]}, OUTPUT); digitalWrite(${r.pins[c]}, ${r.on ? "HIGH" : "LOW"});`).join(" ")} } void loop() {}`);
+        const full = start(rig.board.chip === "bcm2711" ? `import RPi.GPIO as GPIO\nGPIO.setmode(GPIO.BCM)\n${legs.map((c) => `GPIO.setup(${r.pins[c]}, GPIO.OUT, initial=${r.on})`).join("\n")}` : rig.board.language === "python" ? `from machine import Pin\n${legs.map((c) => `Pin(${r.pins[c]}, Pin.OUT, value=${r.on})`).join("\n")}` : `void setup() { ${legs.map((c) => `pinMode(${r.pins[c]}, OUTPUT); digitalWrite(${r.pins[c]}, ${r.on ? "HIGH" : "LOW"});`).join(" ")} } void loop() {}`);
         full.advance(60); sim.advance(60);
         const now = sim.snapshot().leds, most = full.snapshot().leds;
         return legs.every((c, i) => Math.abs(now[`${g.rgb}.${c}`].current / most[`${g.rgb}.${c}`].current - g.mix[i] / 255) < 0.08) ? null : "the colours didn't mix as planned";

@@ -241,13 +241,13 @@ const lcdRows = (v: ScreenView | undefined): string[] => (v?.kind === "lcd" && v
 export function proveShow(g: Show, rig: Rig, sim: Bench2Sim): string | null {
   const view = () => sim.snapshot().screens["screen" in g ? g.screen : ""], bits = () => { const v = view(); return v?.kind === "oled" && v.on ? v.bits : new Uint8Array(1024); };
   const numbers = (t: string) => (t.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
-  const python = rig.board.language === "python", look = (y: number, size: number) => (python ? petmeRead(bits(), 0, y) : oledRead(bits(), 0, y, size));
+  const python = rig.board.language === "python", pi = rig.board.chip === "bcm2711", scrolled = (x: number) => (pi ? oledRead(bits(), x, 30, 1) : python ? petmeRead(bits(), x, 28) : oledRead(bits(), x, 24, 2)), look = (y: number, size: number) => (pi ? oledRead(bits(), 0, y + 2, 1) : python ? petmeRead(bits(), 0, y) : oledRead(bits(), 0, y, size));
   switch (g.do) {
     case "words": {
       sim.advance(500);
       if (!g.scroll) { const { rows, size } = layout(g.text, g.lcd, python)!, seen = g.lcd ? lcdRows(view()) : rows.map((_, i) => look(python ? i * 10 : i * 8 * size, size)); return rows.every((r, i) => seen[i] === r) ? null : "the words didn't show up on the screen"; }
       if (g.lcd) { const first = lcdRows(view())[0]; sim.advance(900); const then = lcdRows(view())[0]; return first !== then && [first, then].some((t) => t.trim() && g.text.includes(t.trim().slice(0, 5))) ? null : "the words didn't scroll"; }
-      let seen = false; const first = bits(); for (let t = 0; t < 4000 && !seen; t += 50) { sim.advance(50); for (let x = 0; x < (python ? 8 : 4) && !seen; x++) seen = (python ? petmeRead(bits(), x, 28) : oledRead(bits(), x, 24, 2)).includes(g.text.slice(0, 6).trim()); }
+      let seen = false; const first = bits(); for (let t = 0; t < 4000 && !seen; t += 50) { sim.advance(50); for (let x = 0; x < (pi ? 6 : python ? 8 : 4) && !seen; x++) seen = scrolled(x).includes(g.text.slice(0, 6).trim()); }
       return seen && bits().some((b, i) => b !== first[i]) ? null : "the words didn't scroll";
     }
     case "smile": { sim.advance(500); const v = view(); return (v?.kind === "lcd" ? v.cells[7] === 1 && v.contrast > 0.3 && v.light > 0.2 : bits().filter(Boolean).length > 40) ? null : "the face didn't show up"; }
@@ -259,7 +259,7 @@ export function proveShow(g: Show, rig: Rig, sim: Bench2Sim): string | null {
         case "temperature": ok = near(at({ temp: 20 }, 4600), [20], 1) && near(at({ temp: 35 }, 4600), [35], 1); break;
         case "humidity": ok = near(at({ humid: 40 }, 4600), [40], 1) && near(at({ humid: 70 }, 4600), [70], 1); break;
         case "weather": ok = near(at({ temp: 20, humid: 40 }, 4600), [20, 40], 1) && near(at({ temp: 35, humid: 70 }, 4600), [35, 70], 1); break;
-        case "distance": ok = near(at({ cm: 150 }, 700), [150], 4) && near(at({ cm: 20 }, 700), [20], 2); break;
+        case "distance": ok = near(at({ cm: 150 }, pi ? 1200 : 700), [150], 4) && near(at({ cm: 20 }, 700), [20], 2); break;
         case "tilt": ok = near(at({ tiltX: 45, tiltY: 0 }, 400), [45, 0], 2) && near(at({ tiltX: 0, tiltY: -30 }, 400), [0, -30], 2); break;
         case "seconds": sim.advance(1500); ok = near(read(), [1], 0); sim.advance(2000); ok &&= near(read(), [3], 0); break;
         default: { const key = g.what === "knob" ? "turn" : "light", [a] = at({ [key]: 0 }, 400), [b] = at({ [key]: 1 }, 400); ok = Math.abs(a - b) > 50; }

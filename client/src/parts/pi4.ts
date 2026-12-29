@@ -58,7 +58,7 @@ export const pi4: PartDefinition = {
     short: "Raspberry Pi", chip: "bcm2711", languages: ["python"], language: "python", io, inner: [], analogOnly: [], pwm: Object.fromEntries(io.map((n) => [n, 100])), vcc: PI_VCC,
     numberOf: (name) => Number(name.slice(4)), nameOf: g,
     analog: [], reading: 1023,
-    rails: { signal: "3V3", five: "5V", outside: "5V" }, most: { "5V": 5.5, "3V3": 3.6 }, amps: { good: 0.016, most: 0.05 },
+    rails: { signal: "3V3", five: "5V", outside: "5V" }, most: { "5V": 5.5, "5V_2": 5.5, "3V3": 3.6, "3V3_2": 3.6 }, amps: { good: 0.016, most: 0.05 },
     i2c: [[g(2), g(3)]], led: "",
   },
   pins: HEADER.map((n, i) => describe(typeof n === "number" ? g(n) : n, i)),

@@ -260,21 +260,21 @@ class SonarThing extends Sensed {
     super(zero, cls, [echo, trig], { when: "when_in_range", whenNot: "when_out_of_range", is: "in_range", wait: "wait_for_in_range", waitNot: "wait_for_out_of_range" }, vm);
     const { hw } = zero;
     hw.pinMode(echo, 0); hw.pinMode(trig, 1); hw.digitalWrite(trig, 0);
-    let step = 0, heard = false;
+    let step: "ping" | "end" | "late" = "ping";
     hw.watch(echo, (level) => {
       if (level) { this.rose = vm.time; return; }
       if (this.rose === null) return;
-      heard = true; this.seen.push(Math.min(this.most, (vm.time - this.rose) * M_PER_US)); this.rose = null;
+      step = "ping"; this.task.at = vm.time + PING_GAP_US; vm.schedule(); this.seen.push(Math.min(this.most, (vm.time - this.rose) * M_PER_US)); this.rose = null;
       if (this.seen.length > many) this.seen.shift();
       if (!this.full()) return;
       const now = this.active(); if (this.was !== null && now !== this.was) this.changed(now); this.was = now;
     });
     this.task = new Task(vm, 100, () => {
-      step = (step + 1) % 3;
-      if (step === 1) { heard = false; hw.digitalWrite(trig, 1); return 10; }
-      if (step === 2) { hw.digitalWrite(trig, 0); return ECHO_WAIT_US - PING_GAP_US; }
-      if (!heard && this.rose === null) hw.report({ rule: "no-echo", severity: "warning", title: "No echo from the distance sensor", message: `DistanceSensor is still waiting to hear from the sensor on GPIO${echo}, so the program waits with it. Check the sensor's 5V and GND, that Trig goes to GPIO${trig}, and that Echo reaches GPIO${echo} through its two resistors. In the code, echo comes first: DistanceSensor(echo, trigger).` });
-      return PING_GAP_US - 10;
+      if (step === "ping") { step = "end"; this.rose = null; hw.digitalWrite(trig, 1); return 10; }
+      if (step === "end") { step = "late"; hw.digitalWrite(trig, 0); return ECHO_WAIT_US; }
+      step = "ping";
+      if (this.rose === null) hw.report({ rule: "no-echo", severity: "warning", title: "No echo from the distance sensor", message: `DistanceSensor is still waiting to hear from the sensor on GPIO${echo}, so the program waits with it. Check the sensor's 5V and GND, that Trig goes to GPIO${trig}, and that Echo reaches GPIO${echo} through its two resistors. In the code, echo comes first: DistanceSensor(echo, trigger).` });
+      return PING_GAP_US;
     });
   }
   private full() { return this.seen.length >= (this.partial ? 1 : this.many); }
@@ -524,7 +524,8 @@ export function piPython(hw: BoardHardware, shared: Record<string, () => Record<
         this.wrapped = false;
         if (c === "\n") { this.go(this.x, (this.y + 1) % this.rows); continue; }
         if (c === "\r") { this.go(0, this.y); continue; }
-        lcd.print(c); this.x++;
+        // RPLCD knows which letters this screen keeps under another number.
+        lcd.print(c === "°" ? "\xdf" : c === "ß" ? "\xe2" : c); this.x++;
         if (this.wraps && this.x >= this.cols) { this.go(0, (this.y + 1) % this.rows); this.wrapped = true; }
       }
     }
