@@ -26,11 +26,15 @@ export class VM {
   /** Virtual time in microseconds. */
   time = 0;
   wakeAt = 0;
+  /** Set by a call that has to wait for something to happen. Moves time on, at most to `until`, and returns the call's result once there is one. */
+  waiting: ((until: number) => number | undefined) | null = null;
   private readonly globals: Value[];
   private readonly stack: Value[] = [];
   private readonly frames: Frame[] = [];
 
-  constructor(private readonly prog: Compiled, private readonly hw: Hardware) {
+  /** `start` is the time on the clock when the board switches on. */
+  constructor(private readonly prog: Compiled, private readonly hw: Hardware, start = 0) {
+    this.time = this.wakeAt = start;
     this.globals = new Array(prog.globals).fill(0);
     this.enter(prog.main, 0, 0);
   }
@@ -55,6 +59,11 @@ export class VM {
     const st = this.stack;
     while (this.time < until) {
       if (this.wakeAt > this.time) { this.time = Math.min(this.wakeAt, until); continue; }
+      if (this.waiting) {
+        const v = this.waiting(until);
+        if (v !== undefined) { this.waiting = null; st[st.length - 1] = v; }
+        continue;
+      }
       const f = this.frames[this.frames.length - 1];
       const i = f.fn.code[f.pc++];
       this.time += US_PER_INSTR;

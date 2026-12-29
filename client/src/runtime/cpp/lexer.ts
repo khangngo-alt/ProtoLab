@@ -1,14 +1,16 @@
 import { CodeError } from "../errors";
+import { LIBRARIES } from "../libraries";
 
 export type Token = { kind: "id" | "num" | "str" | "chr" | "op" | "eof"; text: string; line: number };
 
 const OPS = ["<<=", ">>=", "...", "++", "--", "->", "::", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>",
   ..."+-*/%=<>!&|^~?:;,.()[]{}"];
 const ESCAPES: Record<string, string> = { n: "\n", r: "\r", t: "\t", "0": "\0", "\\": "\\", "'": "'", '"': '"' };
-const AVAILABLE_HEADERS = new Set(["Arduino.h"]);
+const AVAILABLE_HEADERS = new Set(["Arduino.h", ...Object.keys(LIBRARIES)]);
 
-/** Tokenises a sketch and applies #include and simple #define lines. */
-export function lex(src: string): Token[] {
+/** Tokenises a sketch and applies simple #define lines. `headers` lists what it includes. */
+export function lex(src: string): { toks: Token[]; headers: string[] } {
+  const headers: string[] = [];
   const macros = new Map<string, Token[]>();
   const out: Token[] = [];
   let i = 0, line = 1, freshLine = true;
@@ -69,7 +71,8 @@ export function lex(src: string): Token[] {
     const text = src.slice(i, end);
     let m: RegExpExecArray | null;
     if ((m = /^#\s*include\s*[<"]([^>"]+)[>"]/.exec(text))) {
-      if (!AVAILABLE_HEADERS.has(m[1])) throw new CodeError(`The library ${m[1]} isn't available in ProtoLab yet`, line);
+      if (!AVAILABLE_HEADERS.has(m[1])) throw new CodeError(`The library ${m[1]} isn't available in ProtoLab yet. It has ${Object.keys(LIBRARIES).join(" and ")}.`, line);
+      headers.push(m[1]);
       i = end;
     } else if ((m = /^#\s*define\s+([A-Za-z_]\w*)(\(?)/.exec(text))) {
       if (m[2]) throw new CodeError("#define with parameters isn't supported. Write a function instead.", line);
@@ -84,5 +87,5 @@ export function lex(src: string): Token[] {
   };
   for (const t of scan(false)) out.push(...expand(t, []));
   out.push({ kind: "eof", text: "the end of the sketch", line });
-  return out;
+  return { toks: out, headers };
 }

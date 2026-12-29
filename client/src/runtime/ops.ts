@@ -51,4 +51,4 @@ export function toText(v: Value, t: Scalar, format?: number): string {
 
 export const zero = (t: Type): Value => (typeof t === "object" ? Array.from({ length: t.len ?? 0 }, () => zero(t.of)) : t === "String" || t === "cstr" ? "" : 0);
 export const sizeOf = (t: Type): number =>
-  typeof t === "object" ? (t.len ?? 0) * sizeOf(t.of) : { void: 1, bool: 1, char: 1, i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, String: 6, cstr: 2 }[t];
+  typeof t === "object" ? (t.len ?? 0) * sizeOf(t.of) : { void: 1, bool: 1, char: 1, i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, String: 6, cstr: 2, Servo: 3, DHT: 28 }[t];

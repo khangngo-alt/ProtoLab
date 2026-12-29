@@ -1,7 +1,8 @@
 import { CodeError } from "../errors";
+import { isLibraryType, LIBRARIES, missingInclude, type LibraryType } from "../libraries";
 import { lex, type Token } from "./lexer";
 
-export type Scalar = "void" | "bool" | "char" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "float" | "String" | "cstr";
+export type Scalar = "void" | "bool" | "char" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "float" | "String" | "cstr" | LibraryType;
 export type Type = Scalar | { of: Type; len: number | null };
 
 type At = { line: number };
@@ -13,13 +14,13 @@ export type Expr = At & (
   | { k: "call"; name: string; args: Expr[] } | { k: "method"; obj: Expr; name: string; args: Expr[] }
   | { k: "cast"; t: Scalar; a: Expr } | { k: "sizeof"; a: Expr | Type } | { k: "comma"; a: Expr; b: Expr });
 export type Init = Expr | { k: "list"; items: Init[]; line: number };
-export type Decl = At & { name: string; base: Scalar; dims: (Expr | null)[]; init?: Init; isConst: boolean; isStatic: boolean };
+export type Decl = At & { name: string; base: Scalar; dims: (Expr | null)[]; init?: Init; /** What a library object is created with. */ args?: Expr[]; isConst: boolean; isStatic: boolean };
 export type Stmt = At & (
   | { k: "expr"; e: Expr } | { k: "decl"; ds: Decl[] } | { k: "block"; body: Stmt[] } | { k: "if"; c: Expr; a: Stmt; b?: Stmt }
   | { k: "while"; c: Expr; body: Stmt } | { k: "do"; c: Expr; body: Stmt } | { k: "for"; init?: Stmt; c?: Expr; step?: Expr; body: Stmt }
   | { k: "switch"; v: Expr; cases: { v: Expr | null; body: Stmt[]; line: number }[] } | { k: "break" | "continue" } | { k: "return"; v?: Expr });
 export type Fn = At & { name: string; ret: Scalar; params: { name: string; type: Type }[]; body: Stmt[] };
-export type Program = { decls: Decl[]; enums: { name: string; v?: Expr; line: number }[]; fns: Fn[]; order: ({ decl: Decl } | { enumIndex: number })[] };
+export type Program = { headers: string[]; decls: Decl[]; enums: { name: string; v?: Expr; line: number }[]; fns: Fn[]; order: ({ decl: Decl } | { enumIndex: number })[] };
 
 const TYPES: Record<string, Scalar> = {
   void: "void", bool: "bool", boolean: "bool", char: "char", byte: "u8", int: "i16", word: "u16", short: "i16", long: "i32", float: "float", double: "float",
@@ -36,7 +37,8 @@ const LEVELS = [["||"], ["&&"], ["|"], ["^"], ["&"], ["==", "!="], ["<", ">", "<
 const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]);
 
 export function parse(src: string): Program {
-  const toks = lex(src);
+  const { toks, headers } = lex(src);
+  const types: Record<string, Scalar> = { ...TYPES, ...Object.fromEntries(headers.flatMap((h) => (LIBRARIES[h] ? [[LIBRARIES[h].type, LIBRARIES[h].type]] : []))) };
   const enumTypes = new Set<string>();
   let p = 0;
   const cur = () => toks[p];
@@ -53,9 +55,12 @@ export function parse(src: string): Program {
     if (cur().kind !== "id") throw new CodeError(`Expected ${what} but found ${show(cur())}`, cur().line);
     return toks[p++];
   };
-  const refuse = () => { if (cur().kind === "id" && Object.hasOwn(REFUSED, cur().text)) throw new CodeError(REFUSED[cur().text], cur().line); };
+  const refuse = () => { if (cur().kind === "id" && Object.hasOwn(REFUSED, cur().text)) throw new CodeError(REFUSED[cur().text], cur().line);
+    const need = cur().kind === "id" && !Object.hasOwn(types, cur().text) && toks[p + 1]?.kind === "id" && missingInclude(cur().text);
+    if (need) throw new CodeError(need, cur().line);
+  };
 
-  const isType = (t = cur()) => t.kind === "id" && (Object.hasOwn(TYPES, t.text) || enumTypes.has(t.text) || ["const", "static", "volatile", "unsigned", "signed"].includes(t.text));
+  const isType = (t = cur()) => t.kind === "id" && (Object.hasOwn(types, t.text) || enumTypes.has(t.text) || ["const", "static", "volatile", "unsigned", "signed"].includes(t.text));
 
   function typeSpec() {
     let isConst = false, isStatic = false, unsigned = false, sized = false, base: Scalar | null = null;
@@ -68,10 +73,10 @@ export function parse(src: string): Program {
       else if (accept("unsigned")) unsigned = sized = true;
       else if (accept("signed")) sized = true;
       else if (cur().kind === "id" && !base && enumTypes.has(t)) { p++; base = "i16"; }
-      else if (cur().kind === "id" && Object.hasOwn(TYPES, t) && (!base || (["long", "short"].includes(toks[p - 1].text) && ["int", "long"].includes(t)))) {
+      else if (cur().kind === "id" && Object.hasOwn(types, t) && (!base || (["long", "short"].includes(toks[p - 1].text) && ["int", "long"].includes(t)))) {
         if (base && t === "long") throw new CodeError("long long isn't supported. Use long.", line);
         p++;
-        base = base ?? TYPES[t];
+        base = base ?? types[t];
       } else break;
     }
     if (!base && !sized) throw new CodeError(`Expected a type but found ${show(cur())}`, line);
@@ -106,6 +111,13 @@ export function parse(src: string): Program {
       const n = first ?? ident("a variable name");
       first = undefined;
       const d: Decl = { name: n.text, line: n.line, base: spec.base, dims: dims(), isConst: spec.isConst, isStatic: spec.isStatic };
+      if (isLibraryType(spec.base)) {
+        if (d.dims.length) throw new CodeError(`ProtoLab can't make an array of ${spec.base} objects yet. Give each one its own name.`, n.line);
+        if (is("=")) throw new CodeError(`${spec.base} isn't a value you can set with =. Create it like this: ${Object.values(LIBRARIES).find((l) => l.type === spec.base)!.example}`, n.line);
+        d.args = accept("(") ? argList() : [];
+        ds.push(d);
+        continue;
+      }
       if (accept("=")) d.init = init();
       else if (is("{")) d.init = init();
       else if (accept("(")) { d.init = expr(); expect(")"); }
@@ -124,6 +136,7 @@ export function parse(src: string): Program {
     if (accept("(")) { const e = expr(); expect(")"); return e; }
     if (isType()) {
       const { base } = typeSpec();
+      if (isLibraryType(base)) throw new CodeError(`Create the ${base} above setup(), with a name of its own`, line);
       expect("(");
       const args = argList();
       if (base === "String") return { k: "call", name: "String", args, line };
@@ -241,7 +254,7 @@ export function parse(src: string): Program {
     return { k: "expr", e, line };
   }
 
-  const prog: Program = { decls: [], enums: [], fns: [], order: [] };
+  const prog: Program = { headers, decls: [], enums: [], fns: [], order: [] };
   while (cur().kind !== "eof") {
     refuse();
     const line = cur().line;
@@ -268,6 +281,7 @@ export function parse(src: string): Program {
       if (is("void") && toks[p + 1].text === ")") p++;
       if (!is(")")) do {
         const s = typeSpec();
+        if (isLibraryType(s.base)) throw new CodeError(`A ${s.base} can't be passed into a function. Use it by name instead: it is visible everywhere when you create it above setup().`, line);
         const pn = cur().kind === "id" ? toks[p++].text : `(unnamed ${params.length})`;
         const ds = dims();
         params.push({ name: pn, type: ds.reduceRight<Type>((of) => ({ of, len: null }), s.base) });
