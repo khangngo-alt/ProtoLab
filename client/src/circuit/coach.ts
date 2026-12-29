@@ -12,7 +12,7 @@ import { checkCircuit, pinLabel, sourceName, tryPins, type Finding, type Trial }
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
-export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver";
+export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast";
 export interface Advice {
   /** Changes when the advice does. */
   id: string;
@@ -41,9 +41,9 @@ interface Candidate { doc: ProjectDoc; cost: number; change: Change }
 
 const REACH = 4;
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
-const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board"]);
+const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println"]);
 /** Unfinished rather than wrong. */
-const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered"]);
+const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered", "i2c-open"]);
 const isDanger = (f: Finding) => !MILD.has(f.rule) && !UNFINISHED.has(f.rule);
 
 interface State {
@@ -354,11 +354,13 @@ function forFinding(s: State, f: Finding): Advice {
       return { ...base, title: `Stop! Your ${wireName(w)} makes a short circuit`, message: `It runs from ${place(a)} to ${place(b)}, which joins both sides of ${src} with nothing in between to slow the current. Real hardware would overheat or shut itself off. Take it out, then decide which part should sit in that path.`, moves: labelled([out]) };
     }
     case "led-reversed": {
+      if (typeOf(s.doc, part) === "lcd-1602") return { ...base, topic: "polarity" };
       const flip = search(s, (a) => gone(a) && a.ok.has(`led:${part}`), [...partMoves(s)].filter((c) => c.change.type === "part" && c.change.part === part && c.change.turn))[0];
       return { ...base, topic: "polarity", title: "Your LED is in backwards", message: "Current only goes in at the long leg and out at the short one, and yours are swapped. Nothing broke. It just can't light this way round.", praise: flip && praise(s, flip, part), moves: flip ? labelled([flip]) : [] };
     }
     case "led-no-resistor": {
       if (f.leg) {
+        if (typeOf(s.doc, part) === "lcd-1602") return { ...base, title: "The screen's backlight needs a resistor", message: "The light behind the screen is an LED, so it needs a resistor like any other. Put 220 Ω between 5V and A. Without one it can burn out.", moves: cure("Add a 220 Ω resistor", protectLegs(s.doc, part)) };
         const fixed = protectLegs(s.doc, part), many = s.findings.filter((x) => x.rule === f.rule && x.parts[0] === part).length;
         const each = typeOf(s.doc, part) === "rgb-led" ? "colour" : "segment";
         return { ...base, message: `Every ${each} is an LED of its own, so each one needs its own resistor. ${many > 1 ? `${COUNT[many] ? upperFirst(COUNT[many]) : many} of them have none.` : ""} Put 220 Ω or 330 Ω between each pin and its leg.`.replace("  ", " "), moves: fixed ? [{ label: many > 1 ? "Add the resistors for me" : "Add a 220 Ω resistor", doc: fixed }] : [] };
@@ -396,7 +398,23 @@ function forFinding(s: State, f: Finding): Advice {
       return { ...base, topic: "ground", title: `${upperFirst(source)} and the board don't share a GND`, message: `Until their GNDs are joined, the board has nothing to compare ${source}'s voltage with, so signals between them mean nothing. Run a wire from the - terminal to any GND pin.`, moves: gone(evaluate(joined)) ? [{ label: "Add it for me", doc: joined }] : [] };
     }
     case "supply-overload": case "motor-on-pin": case "motor-on-board": return { ...base, topic: "motor" };
-    case "part-unpowered": case "part-undervolt": case "part-overvolt": case "part-backwards": return { ...base, topic: "power" };
+    case "part-unpowered": {
+      const { plus, minus } = defOf(typeOf(s.doc, part)).power!, board = boardPart(s.doc), only = board && isJoined(s.doc, s.net, part, plus) && !isJoined(s.doc, s.net, part, minus);
+      return { ...base, topic: "power", moves: only ? cure("Add the GND wire", addWire(s.doc, freeHole(s, part, minus), { part: board.id, pin: "GND1" }, [])) : [] };
+    }
+    case "i2c-swapped": {
+      const board = boardPart(s.doc)!.id, other = (r: PinRef): PinRef => (r.part !== part ? r : r.pin === "SDA" ? { ...r, pin: "SCL" } : r.pin === "SCL" ? { ...r, pin: "SDA" } : r), flip = (r: PinRef): PinRef => (r.part !== board ? r : r.pin === "A4" ? { ...r, pin: "A5" } : r.pin === "A5" ? { ...r, pin: "A4" } : r);
+      // Swap at the part when it is wired directly, so others on the same wires aren't disturbed. Otherwise swap at the board.
+      const swap = (f: (r: PinRef) => PinRef) => cure("Swap them for me", { ...s.doc, wires: s.doc.wires.map((w) => ({ ...w, from: f(w.from), to: f(w.to) })) });
+      const atPart = swap(other), atBoard = atPart.length ? [] : swap(flip).filter((m) => !evaluate(m.doc).findings.some((x) => x.rule === "i2c-swapped"));
+      return { ...base, topic: "i2c", moves: atPart.length ? atPart : atBoard };
+    }
+    case "i2c-pins": case "i2c-busy": return { ...base, topic: "i2c" };
+    case "i2c-open": return { ...base, topic: typeOf(s.doc, part) === "lcd-1602" ? "lcd" : "i2c" };
+    case "i2c-address": case "i2c-shared": return { ...base, topic: "address" };
+    case "lcd-contrast": return { ...base, topic: "contrast", moves: typeOf(s.doc, part) === "lcd-i2c" ? cure("Turn it up for me", setProp(s.doc, part, "contrast", 0.6)) : [] };
+    case "lcd-rw": case "lcd-pins": case "lcd-println": return { ...base, topic: "lcd" };
+    case "part-undervolt": case "part-overvolt": case "part-backwards": return { ...base, topic: "power" };
     case "ground-apart": return { ...base, topic: "ground", praise: "Giving it its own supply is a good idea.", moves: cure("Add it for me", addWire(s.doc, { part, pin: "GND" }, { part: boardPart(s.doc)!.id, pin: "GND1" }, [])) };
     case "jumper-on": return { ...base, topic: "driver", moves: cure("Take the jumper off", setProp(s.doc, part, f.title.includes("ENA") ? "ena" : "enb", "off")) };
     case "echo-swapped": {

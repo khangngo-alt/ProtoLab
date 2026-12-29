@@ -1,0 +1,223 @@
+import type { Part } from "@protolab/shared";
+import type { Finding } from "../circuit/rules";
+import { CONTRAST } from "../parts/screens";
+import { CodeError } from "./errors";
+import { LcdChip, LcdDriver, type LcdView } from "./lcd";
+import { OledChip, OledDriver, OLED_H, OLED_W, type OledView } from "./oled";
+
+export type ScreenView = LcdView | OledView;
+/** What the screens and I2C parts need to know about the circuit around them. */
+export interface Bench {
+  parts(): Part[];
+  board: string;
+  /** Whether a part has its supply and shares the board's GND. */
+  powered(part: string): boolean;
+  /** Whether this leg and that pin (or a second leg) are on the same piece of metal. */
+  joined(part: string, leg: string, to: { pin: number } | { leg: string }): boolean;
+  /** Volts on a leg, measured from the part's own GND leg. */
+  volts(part: string, leg: string, gnd: string): number;
+  /** Volts on one of the board's own pins. */
+  pinVolts(pin: number): number;
+  /** Light from a part's backlight, 0 to 1. */
+  glow(part: string): number;
+  act(part: string): Record<string, number | boolean> | undefined;
+  /** Makes the sketch wait, as it does while bytes go out. */
+  wait(us: number): void;
+  now(): number;
+  output(pin: number): void;
+  release(pin: number): void;
+  report(f: Omit<Finding, "wires" | "parts"> & { parts?: string[] }): void;
+}
+const SDA = 18, SCL = 19, BYTE_US = 90, G = 9.81;
+/** An unsent drawing this old means display() was forgotten. */
+const FORGOT_US = 1_500_000;
+export const addressOf = (p: Part, joined: Bench["joined"]): number => (p.type === "mpu6050" ? (joined(p.id, "AD0", { leg: "VCC" }) ? 0x69 : 0x68) : Number(p.props.address));
+
+/** The tilt sensor's chip. */
+class TiltChip {
+  awake = false; pointer = 0;
+  /** Full scale: ±2, 4, 8 or 16 g, and ±250 to 2000 degrees a second. */
+  g = 0; spin = 0;
+  last = { x: 0, y: 0 }; rate = { x: 0, y: 0 };
+}
+const clip = (v: number, most: number) => Math.max(-most, Math.min(most, v));
+
+/** Every screen and I2C part on the bench, and the library objects a sketch uses to reach them. */
+export class Devices {
+  private readonly lcds = new Map<string, LcdChip>();
+  private readonly oleds = new Map<string, OledChip>();
+  private readonly tilts = new Map<string, TiltChip>();
+  /** What the sketch has created, in order. Forgotten when the board restarts. */
+  private made: (LcdDriver | OledDriver | { address: number | null })[] = [];
+  private wire = { on: false, to: 0, out: [] as number[], in: [] as number[] };
+  constructor(private readonly bench: Bench) {}
+
+  /** The board has lost power, and so has everything it feeds. */
+  restart() { this.made = []; this.wire = { on: false, to: 0, out: [], in: [] }; this.lcds.clear(); this.oleds.clear(); this.tilts.clear(); }
+  /** Keeps up with the bench: parts that appear, leave, lose power or are being tilted. */
+  tick(span: number) {
+    const parts = this.bench.parts(), live = new Set<string>();
+    for (const p of parts) if (["lcd-i2c", "lcd-1602", "oled", "mpu6050"].includes(p.type) && this.bench.powered(p.id)) {
+      live.add(p.id);
+      if (p.type !== "mpu6050") continue;
+      const t = this.tilt(p.id), now = this.angles(p.id);
+      t.rate = { x: ((now.x - t.last.x) * 1e6) / span, y: ((now.y - t.last.y) * 1e6) / span }; t.last = now;
+    }
+    for (const m of [this.lcds, this.oleds, this.tilts]) for (const id of m.keys()) if (!live.has(id)) m.delete(id);
+    for (const d of this.made) if (d instanceof OledDriver && d.unsent !== null && this.bench.now() - d.unsent > FORGOT_US) {
+      d.unsent = null;
+      this.bench.report({ rule: "oled-not-sent", severity: "warning", parts: parts.filter((p) => p.type === "oled").map((p) => p.id), title: "Your drawing never reached the screen", message: "The library draws into the board's memory first, so the screen doesn't flicker. Call display.display() when the picture is finished, and it appears all at once." });
+    }
+  }
+  views(): Record<string, ScreenView> {
+    const out: Record<string, ScreenView> = {};
+    for (const p of this.bench.parts()) {
+      if (p.type === "oled" && this.bench.powered(p.id)) out[p.id] = this.oled(p.id).view();
+      if (p.type !== "lcd-i2c" && p.type !== "lcd-1602") continue;
+      const on = this.bench.powered(p.id), chip = on ? this.lcd(p.id) : new LcdChip(), c = this.contrast(p);
+      const light = p.type === "lcd-1602" ? this.bench.glow(p.id) : on && chip.lamp ? 1 : 0;
+      if (on || light) out[p.id] = chip.view(on ? Math.min(1, Math.max(0, (c - 0.15) / 0.3)) : 0, on && c > CONTRAST.strong, light);
+    }
+    return out;
+  }
+  private contrast(p: Part): number { return p.type === "lcd-i2c" ? Number(p.props.contrast ?? CONTRAST.start) : Math.min(1, Math.max(0, 1 - this.bench.volts(p.id, "V0", "VSS") * 0.47)); }
+  private lcd(id: string) { return this.lcds.get(id) ?? this.lcds.set(id, new LcdChip()).get(id)!; }
+  private oled(id: string) { return this.oleds.get(id) ?? this.oleds.set(id, new OledChip()).get(id)!; }
+  private tilt(id: string) { return this.tilts.get(id) ?? this.tilts.set(id, Object.assign(new TiltChip(), { last: this.angles(id) })).get(id)!; }
+  private angles(id: string) { const a = this.bench.act(id); return { x: (Number(a?.tiltX ?? 0) * Math.PI) / 180, y: (Number(a?.tiltY ?? 0) * Math.PI) / 180 }; }
+
+  // ---- the I2C wires ----
+  private startWire() { this.wire.on = true; this.bench.release(SDA); this.bench.release(SCL); }
+  /** Both wires have to rest high. Something pulling one down silences every part on them. */
+  private busFree() { return this.bench.pinVolts(SDA) > 2.4 && this.bench.pinVolts(SCL) > 2.4; }
+  /** The parts that answer to an address. */
+  private at(address: number): Part[] {
+    if (!this.wire.on || !this.busFree()) return [];
+    return this.bench.parts().filter((p) => ["lcd-i2c", "oled", "mpu6050"].includes(p.type) && this.bench.joined(p.id, "SDA", { pin: SDA }) && this.bench.joined(p.id, "SCL", { pin: SCL })
+      && addressOf(p, this.bench.joined) === address && this.bench.powered(p.id));
+  }
+  readonly wireBegin = () => this.startWire();
+  readonly wireTo = (address: number) => { this.wire.to = address & 127; this.wire.out = []; };
+  readonly wireWrite = (b: number) => { this.wire.out.push(b & 255); return 1; };
+  wireEnd(): number {
+    const { to, out } = this.wire;
+    this.needWire();
+    const heard = this.at(to);
+    this.bench.wait(BYTE_US * (heard.length ? out.length + 1 : 1) + 20);
+    for (const p of heard) if (p.type === "mpu6050" && out.length) {
+      const t = this.tilt(p.id); t.pointer = out[0];
+      for (const b of out.slice(1)) { if (t.pointer === 0x6b) t.awake = !(b & 0x40); if (t.pointer === 0x1b) t.spin = (b >> 3) & 3; if (t.pointer === 0x1c) t.g = (b >> 3) & 3; t.pointer++; }
+    }
+    this.wire.out = [];
+    return heard.length ? 0 : 2;
+  }
+  wireRequest(address: number, count: number): number {
+    this.needWire();
+    const n = Math.min(32, count), tilt = this.at(address & 127).find((p) => p.type === "mpu6050");
+    this.bench.wait(BYTE_US * (tilt ? n + 1 : 1) + 20);
+    this.wire.in = tilt ? Array.from({ length: n }, () => this.register(tilt.id)) : [];
+    return this.wire.in.length;
+  }
+  readonly wireAvailable = () => this.wire.in.length;
+  readonly wireRead = () => this.wire.in.shift() ?? -1;
+  private needWire() { if (!this.wire.on) this.bench.report({ rule: "wire-not-started", severity: "warning", title: "I2C was never started", message: "The sketch talks to the I2C wires but never calls Wire.begin(), so nothing is sent. Add it inside setup()." }); }
+  private register(id: string): number {
+    const t = this.tilt(id), r = t.pointer++, v = this.motion(id);
+    if (r === 0x75) return 0x68;
+    if (r === 0x6b) return t.awake ? 0 : 0x40;
+    if (r < 0x3b || r > 0x48 || !t.awake) return 0;
+    const raw = [...v.a.map((x) => (x / G) * (16384 >> t.g)), (v.temp - 36.53) * 340, ...v.w.map((x) => ((x * 180) / Math.PI) * (131 / 2 ** t.spin))][(r - 0x3b) >> 1], n = Math.round(clip(raw, 32767)) & 0xffff;
+    return (r - 0x3b) % 2 ? n & 255 : n >> 8;
+  }
+  /** m/s², radians a second and degrees C. Flat on the table, gravity is all on z. */
+  private motion(id: string) {
+    const t = this.tilt(id), { x, y } = this.angles(id), most = 2 * 2 ** t.g * G, fast = ((250 * 2 ** t.spin) * Math.PI) / 180;
+    return { a: [G * Math.sin(x), G * Math.sin(y) * Math.cos(x), G * Math.cos(x) * Math.cos(y)].map((v) => clip(v, most)), w: [t.rate.y, t.rate.x, 0].map((v) => clip(v, fast)), temp: 24 };
+  }
+
+  // ---- what the libraries make ----
+  private add<T extends LcdDriver | OledDriver | { address: number | null }>(d: T): number { return this.made.push(d) - 1; }
+  readonly lcdOf = (id: number) => this.made[id] as LcdDriver;
+  /** The driver for a call that puts something on the screen, which needs it to have been started. */
+  readonly lcdDraw = (id: number) => {
+    const d = this.lcdOf(id);
+    if (!d.started) this.bench.report({ rule: "not-begun", severity: "warning", parts: this.bench.parts().filter((p) => p.type === (d.lamp ? "lcd-i2c" : "lcd-1602")).map((p) => p.id), title: "The LCD was never started", message: d.lamp ? "The sketch prints before calling lcd.init(), so the screen doesn't know how to read what it is sent. Put lcd.init() and lcd.backlight() in setup(), above the printing." : "The sketch prints before calling lcd.begin(16, 2), so the screen doesn't know how to read what it is sent. Put that line in setup(), above the printing." });
+    return d;
+  };
+  readonly oledOf = (id: number) => this.made[id] as OledDriver;
+
+  lcdI2cNew(address: number, rows: number): number {
+    const chips = () => this.at(address).filter((p) => p.type === "lcd-i2c").map((p) => this.lcd(p.id));
+    const d = new LcdDriver((b, data) => { const c = chips(); this.bench.wait(c.length ? 1100 : 250); for (const x of c) if (data) x.data(b); else x.command(b); }, (us) => this.bench.wait(us), rows, (on) => { this.bench.wait(200); for (const c of chips()) c.lamp = on; });
+    const begin = d.begin.bind(d);
+    d.begin = (n) => { this.startWire(); begin(n); };
+    return this.add(d);
+  }
+  /** `rw` is null when the sketch leaves that pin to the wiring. */
+  lcdNew(rs: number, rw: number | null, e: number, data: number[]): number {
+    let set = false;
+    const claim = () => { if (!set) { set = true; for (const p of [rs, e, ...data, ...(rw === null ? [] : [rw])]) this.bench.output(p); } };
+    const d = new LcdDriver((b, letter) => {
+      claim(); this.bench.wait(240);
+      for (const p of this.bench.parts()) {
+        if (p.type !== "lcd-1602" || !this.bench.joined(p.id, "E", { pin: e }) || !this.bench.powered(p.id) || this.bench.volts(p.id, "RW", "VSS") > 1.5) continue;
+        // Each data leg carries whichever bit the code sends on the pin it is wired to.
+        const bits = [4, 5, 6, 7].map((n) => data.findIndex((pin) => this.bench.joined(p.id, `D${n}`, { pin }))), half = (v: number) => bits.reduce((sum, from, to) => sum | (from >= 0 && (v >> from) & 1 ? 1 << to : 0), 0);
+        const chip = this.lcd(p.id), got = (half(b >> 4) << 4) | half(b & 15), isLetter = this.bench.joined(p.id, "RS", { pin: rs }) ? letter : this.bench.volts(p.id, "RS", "VSS") > 2.5;
+        // Crossed data wires spoil the set-up message, so the screen never leaves its boxes.
+        if (!isLetter && b >> 5 === 1 && half(2) !== 2) continue;
+        if (isLetter) { if (chip.ready) chip.data(got); } else chip.command(got);
+      }
+    }, (us) => this.bench.wait(us), 1);
+    return this.add(d);
+  }
+  oledNew(w: number, h: number): number {
+    if (w !== OLED_W || (h !== OLED_H && h !== 32)) throw new CodeError(`This screen is 128 dots wide and 64 high, so create it with 128, 64. You have ${w}, ${h}.`, 0);
+    return this.add(new OledDriver(w, h));
+  }
+  oledBegin(id: number, address: number): number {
+    const d = this.oledOf(id);
+    // The real library shows its maker's logo here. We start with an empty picture.
+    this.startWire(); d.bits = new Uint8Array((d.w * d.h) / 8); this.bench.wait(5000);
+    (d as OledDriver & { address?: number }).address = address || (d.h === 32 ? 0x3c : 0x3d);
+    for (const p of this.targets(d)) this.oled(p.id).on = true;
+    // Like the real library, this only fails when memory runs out. A missing screen goes unnoticed.
+    return 1;
+  }
+  private targets(d: OledDriver) { return this.at((d as OledDriver & { address?: number }).address ?? -1).filter((p) => p.type === "oled"); }
+  oledDraw(id: number): OledDriver {
+    const d = this.oledOf(id);
+    if (!d.bits) this.bench.report({ rule: "not-begun", severity: "warning", parts: this.bench.parts().filter((p) => p.type === "oled").map((p) => p.id), title: "The OLED screen was never started", message: "The sketch draws before calling display.begin(SSD1306_SWITCHCAPVCC, 0x3C), so there is nowhere to draw. Put that line in setup(), above the drawing." });
+    else d.unsent ??= this.bench.now();
+    return d;
+  }
+  oledShow(id: number) {
+    const d = this.oledDraw(id);
+    d.unsent = null;
+    if (!d.bits) return;
+    const heard = this.targets(d);
+    this.bench.wait(heard.length ? 25_000 : 3000);
+    for (const p of heard) { const c = this.oled(p.id), bits = new Uint8Array(1024); bits.set(d.bits); if (c.on) c.bits = bits; }
+  }
+  oledInvert(id: number, on: boolean) { for (const p of this.targets(this.oledOf(id))) this.oled(p.id).inverted = on; }
+
+  tiltNew(): number { return this.add({ address: null }); }
+  private tiltAt(id: number) { const { address } = this.made[id] as { address: number | null }; return address === null ? undefined : this.at(address).find((p) => p.type === "mpu6050"); }
+  tiltBegin(id: number, address: number): number {
+    this.startWire(); this.bench.wait(200);
+    (this.made[id] as { address: number }).address = address;
+    const p = this.tiltAt(id);
+    if (!p) return 0;
+    this.bench.wait(100_000);
+    Object.assign(this.tilt(p.id), { awake: true, g: 0, spin: 1 });
+    return 1;
+  }
+  tiltRange(id: number, what: "g" | "spin", v?: number): number { const p = this.tiltAt(id), t = p && this.tilt(p.id); if (t && v !== undefined) t[what] = v & 3; return t?.[what] ?? 0; }
+  /** Acceleration, rotation and temperature, as the library hands them over. */
+  tiltRead(id: number): { a: number[]; w: number[]; temp: number } {
+    if ((this.made[id] as { address: number | null }).address === null) this.bench.report({ rule: "not-begun", severity: "warning", parts: this.bench.parts().filter((p) => p.type === "mpu6050").map((p) => p.id), title: "The tilt sensor was never started", message: "The sensor sleeps until the sketch wakes it with mpu.begin(). Put that line in setup(), or every reading is 0." });
+    const p = this.tiltAt(id);
+    this.bench.wait(p ? 1600 : 300);
+    return p && this.tilt(p.id).awake ? this.motion(p.id) : { a: [0, 0, 0], w: [0, 0, 0], temp: 0 };
+  }
+}

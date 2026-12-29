@@ -5,6 +5,7 @@ import { dhtKind } from "../parts/sensors";
 import { buildNetlist, type Netlist } from "./netlist";
 import { ioName, ioNumber, netsInUse, tryPins, type Trial } from "./rules";
 import { readAt } from "./partChecks";
+import { i2cAddress } from "./screenChecks";
 import { solveDoc } from "./solveDoc";
 
 /** Current above which an LED visibly lights. */
@@ -41,11 +42,14 @@ export interface MotorDrive { id: string; a: number; b: number; side: "ENA" | "E
 export interface Sonar { id: string; trig: number; echo: number }
 export interface Climate { id: string; pin: number; kind: "DHT11" | "DHT22" }
 export interface MotionSensor { id: string; pin: number }
-export interface Rig { servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[] }
+/** `address` is for I2C screens. `pins` are the classic LCD's, in the order its library wants them. */
+export interface ScreenRig { id: string; kind: "lcd-i2c" | "lcd" | "oled"; address?: number; pins?: number[] }
+export interface TiltRig { id: string; address: number }
+export interface Rig { screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[] }
 
 /** What a sketch could control on this bench. Parts no pin can switch or sense are left out. */
 export function readRig(doc: ProjectDoc): Rig {
-  const board = boardPart(doc)?.id, rig: Rig = { servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [] };
+  const board = boardPart(doc)?.id, rig: Rig = { screens: [], tilts: [], servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [] };
   if (!board) return rig;
   const net = buildNetlist(doc);
   const lit = new Map<string, Set<0 | 1>>();
@@ -110,9 +114,23 @@ export function readRig(doc: ProjectDoc): Rig {
   const io = boardSpec(boardPart(doc)!.type)!.io, idle = solveDoc(doc, {}, net);
   const pinOf = (part: string, pin: string): number | undefined => { const at = net.netOf(part, pin), name = io.find((n) => net.netOf(board, n) === at); return name === undefined ? undefined : ioNumber(name); };
   const powered = (id: string, type: string) => { const p = defOf(type).power!, v = idle.voltage(id, p.plus) - idle.voltage(id, p.minus); return v >= p.min && v <= p.max; };
+  const [sda, scl] = ["A4", "A5"].map((n) => net.netOf(board, n)), heard = new Set<number>();
   for (const p of doc.parts) {
-    if (["servo", "hc-sr04", "dht", "pir"].includes(p.type) && !powered(p.id, p.type)) continue;
+    if (["servo", "hc-sr04", "dht", "pir", "lcd-i2c", "lcd-1602", "oled", "mpu6050"].includes(p.type) && !powered(p.id, p.type)) continue;
     switch (p.type) {
+      case "lcd-i2c": case "oled": case "mpu6050": {
+        const address = i2cAddress(net, p);
+        if (net.netOf(p.id, "SDA") !== sda || net.netOf(p.id, "SCL") !== scl || heard.has(address)) break;
+        heard.add(address);
+        if (p.type === "mpu6050") rig.tilts.push({ id: p.id, address }); else rig.screens.push({ id: p.id, kind: p.type, address });
+        break;
+      }
+      case "lcd-1602": {
+        const [rs, rw, ...rest] = ["RS", "RW", "E", "D4", "D5", "D6", "D7"].map((n) => pinOf(p.id, n)), grounded = idle.voltage(p.id, "RW") - idle.voltage(p.id, "VSS") < 0.5;
+        const pins = [rs, ...(rw === undefined ? [] : [rw]), ...rest];
+        if (pins.every((x) => x !== undefined) && new Set(pins).size === pins.length && (rw !== undefined || grounded)) rig.screens.push({ id: p.id, kind: "lcd", pins: pins as number[] });
+        break;
+      }
       case "servo": { const pin = pinOf(p.id, "SIG"); if (pin !== undefined) rig.servos.push({ id: p.id, pin }); break; }
       case "pir": { const pin = pinOf(p.id, "OUT"); if (pin !== undefined) rig.motions.push({ id: p.id, pin }); break; }
       case "dht": { const pin = pinOf(p.id, "DATA"); if (pin !== undefined) rig.climates.push({ id: p.id, pin, kind: dhtKind(p) }); break; }

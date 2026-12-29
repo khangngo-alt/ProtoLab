@@ -15,6 +15,7 @@ import { Climate, Driver, Eye, Motor, Restarting, Servo, Sonar } from "./art/mot
 import { Knob, LightSensor, Slide } from "./art/inputs";
 import { Nano } from "./art/nano";
 import { Buzzer, Capacitor, RgbLed, SevenSegment } from "./art/outputs";
+import { Lcd1602, LcdI2c, Oled, Tilt } from "./art/screens";
 import { stacked, wirePath } from "./edit";
 
 /** Drawing units per breadboard hole. */
@@ -146,6 +147,7 @@ const Button = ({ pressed }: { pressed: boolean }) => (
 export function PartArt({ part, snap, running, pressed, lite, act }: { lite?: boolean; part: Part; snap?: Snapshot | null; running?: boolean; pressed?: boolean; act?: Interaction}) {
   const d13 = snap?.pins.D13, l = d13?.mode === "output" ? (d13.duty ?? d13.level) : 0;
   const live = snap?.live[part.id], on = !!running && !snap?.starting;
+  const screen = snap?.screens?.[part.id], lcd = screen?.kind === "lcd" ? screen : undefined;
   switch (part.type) {
     case "arduino-uno": return <><Uno on={on} l={l} />{running && snap?.starting && <Restarting w={270} />}</>;
     case "arduino-nano": return <><Nano on={on} l={l} />{running && snap?.starting && <g transform="translate(0 -110)"><Restarting w={146} /></g>}</>;
@@ -154,6 +156,10 @@ export function PartArt({ part, snap, running, pressed, lite, act }: { lite?: bo
     case "l298n": return <Driver part={part} live={live} />;
     case "hc-sr04": return <Sonar live={live} now={snap?.timeMs ?? 0} />;
     case "dht": return <Climate part={part} />;
+    case "lcd-i2c": return <LcdI2c view={lcd} contrast={Number(part.props.contrast ?? 0.6)} />;
+    case "lcd-1602": return <Lcd1602 view={lcd} />;
+    case "oled": return <Oled view={screen?.kind === "oled" ? screen : undefined} />;
+    case "mpu6050": return <Tilt x={Number(act?.tiltX ?? 0)} y={Number(act?.tiltY ?? 0)} />;
     case "pir": return <Eye live={live} />;
     case "breadboard-half": return lite ? <BreadboardLite /> : <Breadboard />;
     case "breadboard-full": return lite ? <BreadboardLite w={660} /> : <Breadboard full />;

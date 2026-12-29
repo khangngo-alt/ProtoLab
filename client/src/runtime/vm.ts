@@ -1,5 +1,6 @@
 import type { Scalar, Type } from "./cpp/parser";
 import { CodeError } from "./errors";
+import type { LibraryType } from "./libraries";
 import type { Hardware, Native } from "./natives";
 import { arith, toText, wrap, zero, type Value } from "./ops";
 
@@ -14,7 +15,9 @@ export type Instr = { line: number } & (
   | { op: "call"; fn: number; argc: number } | { op: "native"; fn: Native; argc: number } | { op: "ret" });
 export interface CompiledFn { name: string; locals: number; code: Instr[] }
 /** Pins a sketch names. `known` is false when any pin number is only decided while running. */
-export interface PinUse { outputs: number[]; inputs: number[]; known: boolean }
+export interface PinUse { outputs: number[]; inputs: number[]; known: boolean; /** It includes a library that uses A4 and A5 for I2C. */ i2c?: boolean; devices?: DeviceUse[] }
+/** A screen or I2C part the sketch talks to. A value is undefined when it is only decided while running. An LCD entry with neither pins nor address marks a println(). */
+export interface DeviceUse { type: LibraryType; line: number; address?: number; pins?: (number | undefined)[] }
 export interface Compiled { fns: CompiledFn[]; globals: number; main: number; pins: PinUse }
 
 interface Frame { fn: CompiledFn; pc: number; locals: Value[] }

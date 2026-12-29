@@ -13,7 +13,7 @@ describe("clear messages", () => {
     [`Servo arm;${END}`, /#include <Servo\.h>/, 1], [`${S}Servo arms[2];${END}`, /array of Servo/, 2], [`${S}void setup(){ Servo a; }\nvoid loop(){}`, /above setup/, 2],
     [`${S}Servo a;\nvoid setup(){ a.Attach(9); }\nvoid loop(){}`, /\.attach\(\)/, 3], [`${S}Servo a;\nvoid setup(){ a.spin(9); }\nvoid loop(){}`, /It has attach, write/, 3],
     [`${S}Servo a;\nvoid setup(){ a.write(); }\nvoid loop(){}`, /needs 1 value/, 3], [`${D}DHT d;${END}`, /needs 2 to 3 values/, 2], [`${S}Servo a;\nvoid go(Servo x){}${END}`, /passed into a function/, 3],
-    [`${S}Servo a;\nvoid setup(){ int x = a; }\nvoid loop(){}`, /Expected a number but this is a Servo/, 3], [`#include <NewPing.h>${END}`, /NewPing\.h isn't available.*Servo\.h and DHT\.h/, 1], [`${S}Servo a = 9;${END}`, /can't set with =|isn't a value/, 2],
+    [`${S}Servo a;\nvoid setup(){ int x = a; }\nvoid loop(){}`, /Expected a number but this is a Servo/, 3], [`#include <NewPing.h>${END}`, /NewPing\.h isn't available.*Servo\.h.*DHT\.h.*and Wire\.h/, 1], [`${S}Servo a = 9;${END}`, /can't set with =|isn't a value/, 2],
   ])("%s", (code, message, line) => {
     let e: { message: string; line: number } | undefined;
     try { compile(code); } catch (x) { e = x as typeof e; }

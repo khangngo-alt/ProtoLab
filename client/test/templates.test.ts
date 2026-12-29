@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import { coach } from "../src/circuit/coach";
-import { TEMPLATES } from "../src/lib/templates";
+import { LEVELS, TEMPLATES } from "../src/lib/templates";
 import { DIGITS } from "../src/parts/lights";
+import { lcdText } from "../src/runtime/lcd";
+import type { OledView } from "../src/runtime/oled";
+import { oledRead } from "../src/ta/chat/screens";
 import { Simulation } from "../src/runtime/simulation";
 
 test.each(TEMPLATES.map((t) => [t.name, t] as const))("%s runs cleanly, and the coach has nothing to say", (_n, t) => {
@@ -43,4 +46,32 @@ test("the alarm goes off for a wave, then calms down", () => {
 test("the fan runs only when it's hot", () => {
   const s = start("Temperature fan"), at = (temp: number) => { s.interact("climate1", { temp }); s.advance(4500); return s.snapshot().live.fan1.speed; };
   expect(at(22)).toBe(0); expect(at(30)).toBeGreaterThan(0.4); expect(at(20)).toBe(0); expect(s.snapshot().restarts).toBe(0);
+});
+
+const screen = (s: Simulation, id: string) => { const v = s.snapshot().screens[id]; return v.kind === "lcd" ? lcdText(v) : ""; };
+test("the weather screen shows both readings and follows them", () => {
+  const s = start("Weather screen"), at = (temp: number, humid: number) => { s.interact("climate1", { temp, humid }); s.advance(4500); return screen(s, "lcd1"); };
+  expect(at(22, 50)).toBe("Temp: 22.0°C\nHumidity: 50%"); expect(at(8, 80)).toBe("Temp: 8.0°C\nHumidity: 80%");
+});
+test("the distance display shows a number and a bar that grows", () => {
+  const s = start("Distance display"), at = (cm: number) => { s.interact("sonar1", { cm }); s.advance(500); const v = s.snapshot().screens.screen1 as OledView; return { text: oledRead(v.bits, 0, 0, 4), bar: Array.from({ length: 128 }, (_, x) => (v.bits[x + 6 * 128] >> 4) & 1).filter(Boolean).length }; };
+  const near = at(20), far = at(150); expect(near.text).toMatch(/^(19|20)/); expect(far.text).toMatch(/^1(49|50)/); expect(far.bar).toBeGreaterThan(near.bar * 4);
+});
+test("the bubble floats to the high side, and says when it is level", () => {
+  const s = start("Tilt level"), at = (tiltX: number, tiltY: number) => { s.interact("sensor1", { tiltX, tiltY }); s.advance(400); const { bits } = s.snapshot().screens.screen1 as OledView; return { dot: (x: number, y: number) => (bits[x + (y >> 3) * 128] >> (y & 7)) & 1, text: oledRead(bits, 49, 52, 1) }; };
+  const flat = at(0, 0); expect(flat.dot(64, 32)).toBe(1); expect(flat.text).toMatch(/^Level/);
+  const right = at(45, 0); expect([right.dot(64, 32), right.dot(30, 32)]).toEqual([0, 1]); expect(right.text).not.toMatch(/Level/);
+  expect(at(0, 45).dot(64, 48)).toBe(1);
+});
+test("the reaction game times a press, and catches one that comes too soon", () => {
+  const s = start("Reaction game"), press = (ms = 60) => { s.interact("button1", { pressed: true }); s.advance(ms); s.interact("button1", { pressed: false }); s.advance(60); };
+  s.advance(300); expect(screen(s, "lcd1")).toBe("Press to start\n");
+  press(); expect(screen(s, "lcd1")).toBe("Wait for it...\n"); press(); expect(screen(s, "lcd1")).toBe("Too soon!\n"); s.advance(1700); expect(screen(s, "lcd1")).toBe("Press to start\n");
+  press(); for (let t = 0; t < 5000 && !screen(s, "lcd1").startsWith("NOW!"); t += 10) s.advance(10);
+  s.advance(250); press(); const ms = Number(/^Your time:\n(\d+) ms$/.exec(screen(s, "lcd1"))?.[1]); expect(ms).toBeGreaterThan(245); expect(ms).toBeLessThan(290);
+});
+test("every template has a level that matches how much there is to wire", () => {
+  const wires = (l: string) => TEMPLATES.filter((t) => t.level === l).map((t) => t.doc().wires.length), mean = (n: number[]) => n.reduce((a, b) => a + b, 0) / n.length;
+  for (const { level } of LEVELS) expect(wires(level).length).toBeGreaterThanOrEqual(3);
+  expect(Math.max(...wires("Beginner"))).toBeLessThanOrEqual(7); expect(mean(wires("Beginner"))).toBeLessThan(mean(wires("Intermediate"))); expect(mean(wires("Intermediate"))).toBeLessThan(mean(wires("Advanced")));
 });

@@ -16,7 +16,7 @@ export interface Task {
   act: Action;
   otherwise?: Action;
 }
-export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion";
+export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt";
 /** One whole job for a knob, sensor, buzzer, RGB LED or display. `button` may be a pushbutton or a slide switch. */
 export type Gadget =
   | { do: "dim"; lamps: string[]; dial: string; kind: "knob" | "ldr" }
@@ -40,7 +40,17 @@ export type Motion =
   | { do: "throttle"; motor: string; dial: string; kind: "knob" | "ldr" }
   /** Switches things on when a sensor notices something, or off if `off` is set. */
   | { do: "react"; sensor: string; on: "near" | "hot" | "cold" | "moved" | "pressed"; limit: number; off: boolean; lamps: string[]; buzzer?: string; motor?: string };
-export type Job = Gadget | Motion;
+/** One whole job for a screen or the tilt sensor. `lcd` is false for the OLED. */
+export type Show =
+  | { do: "words"; screen: string; lcd: boolean; text: string; scroll: boolean }
+  /** Keeps a reading on the screen up to date. `part` is what it comes from. */
+  | { do: "live"; what: "temperature" | "humidity" | "weather" | "distance" | "knob" | "light" | "seconds" | "tilt"; screen: string; lcd: boolean; part?: string }
+  | { do: "smile"; screen: string; lcd: boolean }
+  | { do: "tilts"; tilt: string }
+  | { do: "lean"; tilt: string; lamps: string[]; off: boolean; buzzer?: string }
+  /** Looks for every I2C address that answers. */
+  | { do: "scan" };
+export type Job = Gadget | Motion | Show;
 /** Either ordinary LED and button tasks, or one gadget job. */
 export interface Plan { tasks: Task[]; gadget?: Job }
 

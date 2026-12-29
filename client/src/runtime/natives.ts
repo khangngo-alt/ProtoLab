@@ -1,4 +1,5 @@
-import type { Scalar } from "./cpp/parser";
+import type { Scalar, Type } from "./cpp/parser";
+import type { Devices } from "./devices";
 import type { Value } from "./ops";
 
 /** The board, as seen by running code. Times are in microseconds of virtual time. */
@@ -29,11 +30,13 @@ export interface Hardware {
   dhtNew(pin: number, type: number): number;
   dhtBegin(dht: number): void;
   dhtRead(dht: number, what: "temp" | "humid"): number;
+  /** Screens and everything on the I2C wires. */
+  devices: Devices;
   now(): number;
   sleep(us: number): void;
 }
 export interface Native {
-  args: Scalar[];
+  args: Type[];
   /** How many trailing args may be left out. */
   optional?: number;
   ret: Scalar;
@@ -67,6 +70,7 @@ export const NATIVES: Record<string, Native> = {
     run: (h, [a, b]) => { const [lo, hi] = b === undefined ? [0, n(a)] : [n(a), n(b)]; return hi <= lo ? lo : lo + Math.floor(h.random() * (hi - lo)); },
   },
   randomSeed: { args: ["u32"], ret: "void", run: (h, [s]) => h.seed(n(s)) },
+  atan2: { args: ["float", "float"], ret: "float", us: 40, run: (_h, [a, b]) => Math.atan2(n(a), n(b)) }, atan: math(Math.atan), asin: math(Math.asin), acos: math(Math.acos),
   sqrt: math(Math.sqrt), sin: math(Math.sin), cos: math(Math.cos), tan: math(Math.tan), log: math(Math.log), exp: math(Math.exp),
   floor: math(Math.floor), ceil: math(Math.ceil), fabs: math(Math.abs),
   round: { args: ["float"], ret: "i32", us: 10, run: (_h, [x]) => Math.sign(n(x)) * Math.floor(Math.abs(n(x)) + 0.5) },

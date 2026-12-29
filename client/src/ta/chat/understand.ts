@@ -1,5 +1,6 @@
 import { understandGadget } from "./gadgets";
 import { understandMotion } from "./motion";
+import { understandScreen } from "./screens";
 import type { Action, GadgetKind, Plan, Task } from "./plan";
 
 export interface Bench { lamps: { id: string; color: string; pin?: number }[]; buttons: { id: string; pin?: number }[]; /** Knobs, sensors, buzzers, colours and digits. */ gadgets?: { id: string; kind: GadgetKind }[] }
@@ -111,7 +112,7 @@ const ASKS: [Question, RegExp][] = [
   ["help", /^(help|help me|examples?|commands?|what can (you|i) (do|say|ask|type).*|how do(es)? (i|this) .*work.*|)$/],
   ["code", /\bwhat (does|is|will|do) (this|the|my) (code|sketch|program)|\bexplain (this|the|my)? ?(code|sketch|program)/],
   ["pins", /\b(what|which) pins?\b/],
-  ["wrong", /\b(whats|what is) (wrong|the problem)\b|\bany (problems?|mistakes?)\b|\bcheck (my |the |this )?(circuit|wiring|wires|work|board)\b|^why (isnt|is not|doesnt|does not|wont|arent|not|is)\b.*\b(lit|light|lighting|on|working|work|blinking|blink)\b|\b(not|isnt|doesnt|wont) (work|working|light|lighting|blinking)\b/],
+  ["wrong", /\b(whats|what is) (wrong|the problem)\b|\bany (problems?|mistakes?)\b|\bcheck (my |the |this )?(circuit|wiring|wires|work|board)\b|^why (isnt|is not|doesnt|does not|wont|arent|not|is)\b.*\b(lit|light|lighting|on|working|work|blinking|blink)\b|\b(not|isnt|doesnt|wont) (work|working|light|lighting|blinking)\b|\b(screen|lcd|oled|display)\b.*\b(blank|empty|boxes|squares)\b/],
   ["hello", /^(hi|hello|hey|yo|good (morning|afternoon|evening))( there| ta)?$/],
   ["thanks", /^(thanks|thank you|thx|ty|cool|nice|great|awesome|perfect|good job)( .*)?$/],
 ];
@@ -120,7 +121,7 @@ interface Clause { verb?: string; lamps: string[]; vague: boolean; others?: bool
 const VERBS = ["report", "print", "chase", "traffic", "wave", "fade", "blink", "off", "on"];
 
 export function understand(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood {
-  const gadget = understandMotion(text, bench, last, choice) ?? understandGadget(text, bench, last, choice);
+  const gadget = understandScreen(text, bench, last, choice) ?? understandMotion(text, bench, last, choice) ?? understandGadget(text, bench, last, choice);
   if (gadget) return gadget;
   // LED phrases can't build on a gadget job, so those start afresh.
   try { return read(text, bench, last?.gadget ? undefined : last, choice); } catch (e) { if (e instanceof Stop) return e.result; throw e; }

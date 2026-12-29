@@ -4,6 +4,7 @@ import { sideOf } from "../parts/slideSwitch";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Netlist } from "./netlist";
 import { codePins } from "./codePins";
+import { checkScreens } from "./screenChecks";
 import { ioNumber, pinLabel, type Finding } from "./rules";
 import { solveDoc, type CircuitState } from "./solveDoc";
 
@@ -104,7 +105,7 @@ export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
       break;
     }
   }
-  return out;
+  return [...out, ...checkScreens(doc, net)];
 }
 
 /** Knobs and switches that are fine where they are now, but would cause a short somewhere else in their travel. */
