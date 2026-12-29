@@ -1,6 +1,6 @@
 # ProtoLab
 
-A browser lab for beginner engineering students. Wire an Arduino or a Raspberry Pi Pico to parts on a breadboard, run real code on it, and find out what's wrong before anything burns.
+A browser lab for beginner engineering students. Wire an Arduino, a Raspberry Pi Pico or an ESP32 to parts on a breadboard, run real code on it, and find out what's wrong before anything burns.
 
 ## Run it
 
@@ -13,9 +13,9 @@ npm run dev
 
 Open http://localhost:5173. The first run creates a local SQLite database and a random signing secret in `server/.env`. No accounts, keys or internet connection are needed after installing.
 
-## What works today (milestones 1 to 3, and Python on the Pico)
+## What works today (milestones 1 to 3, the Pico and the ESP32)
 
-- A dashboard with a picture of every circuit, rename, duplicate, delete, and twenty-one ready-made templates marked Beginner, Intermediate or Advanced
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and twenty-five ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first
@@ -31,7 +31,9 @@ Open http://localhost:5173. The first run creates a local SQLite database and a 
 - Safety checks: short circuits, missing or too-small LED resistors, overloaded pins, too much or backwards voltage, supplies that don't share a GND, floating inputs, and a missing `Serial.begin`
 - Arduino C++ with a serial monitor and live pin highlighting
 - A Raspberry Pi Pico that runs MicroPython. "New project" asks which board you have, and swapping boards on the bench swaps the code too
-- 3.3V safety: a warning before Run when 5V would reach a Pico pin, and two resistors that fix it. Run it anyway and that pin is dead until the next Run
+- An ESP32 DevKit that runs Arduino C++ or MicroPython. A switch above the code changes language, and each one keeps its own code
+- A touch pad you press and hold, and advice about the ESP32's special pins: the ones that can only read, have no pull-up, or can stop the board starting
+- 3.3V safety: a warning before Run when 5V would reach a Pico or ESP32 pin, and two resistors that fix it. Run it anyway and that pin is dead until the next Run
 
 See [docs/design.md](docs/design.md) for the full plan.
 
@@ -39,25 +41,30 @@ See [docs/design.md](docs/design.md) for the full plan.
 
 ProtoLab interprets a subset of Arduino C++. It isn't a chip emulator. Anything outside this list stops with an error on the right line; nothing is silently skipped.
 
-- **Types:** `int` (16-bit, and it overflows like a real Uno), `long`, `byte`, `char`, `bool`, `float`, their unsigned and `uint8_t`-style forms, `String`, `const char*`, `enum`, and arrays
+- **Types:** `int` (16-bit on an Uno or Nano and 32-bit on an ESP32, and it overflows like the real one), `long`, `byte`, `char`, `bool`, `float`, their unsigned and `uint8_t`-style forms, `String`, `const char*`, `enum`, and arrays
 - **Statements:** functions, `if`, `for`, `while`, `do`, `switch`, `break`, `continue`, `return`, `const`, `static`, simple `#define`
 - **Pins:** `pinMode`, `digitalWrite`, `digitalRead`, `analogRead`, `analogWrite`
 - **Time:** `delay`, `delayMicroseconds`, `millis`, `micros`
 - **Math:** `map`, `constrain`, `min`, `max`, `abs`, `random`, `randomSeed`, `round`, `sqrt`, `pow`, `sin`, `cos` and similar
 - **Serial:** `begin`, `print`, `println`, `write`, `available`, `read`
-- **Not yet:** libraries, `struct`, `class`, pointers, references, interrupts, `tone`
+- **Sound:** `tone`, `noTone`
+- **Libraries:** `Servo`, `DHT`, `Wire`, `LiquidCrystal`, `LiquidCrystal_I2C`, `Adafruit_SSD1306`, `Adafruit_GFX`, `Adafruit_MPU6050`
+- **ESP32 only:** `touchRead`, `analogReadMilliVolts`, `analogReadResolution`, `ledcAttach`, `ledcWrite` and their relatives from version 3 of the Arduino core, `ESP32Servo`, and `Wire.begin(sda, scl)`. `analogRead` gives 0 to 4095
+- **Not yet:** `struct`, `class`, pointers, references, interrupts
+- **Not on the ESP32 yet:** Wi-Fi, Bluetooth, the second core, deep sleep and the analog outputs. Each gives a message on the right line
 
 ## Supported Python
 
-The Pico runs a documented part of MicroPython, in ProtoLab's own interpreter. Its output is checked against real Python 3. Anything outside this list stops with an error on the right line.
+The Pico and the ESP32 run a documented part of MicroPython, in ProtoLab's own interpreter. Its output is checked against real Python 3. Anything outside this list stops with an error on the right line.
 
 - **Language:** numbers, text, f-strings, lists, tuples, dictionaries, sets, `if`, `while`, `for`, functions, simple classes, `try`/`except`, `import`, `global`, slices, list comprehensions and the common built-ins
 - **`machine`:** `Pin` (with interrupts), `PWM`, `ADC`, `I2C`, `SoftI2C`, `Timer`, `time_pulse_us`
+- **ESP32 only:** `TouchPad`, and `atten` for `ADC`
 - **Also:** `time`, `math`, `random`, `dht`
-- **Library files:** `ssd1306`, `pico_i2c_lcd`, `gpio_lcd` and `imu` work here straight away. On a real Pico you first save their `.py` files onto the board, and the Lab TA reminds you
+- **Library files:** `ssd1306`, `pico_i2c_lcd`, `gpio_lcd` and `imu` work here straight away. On a real board you first save their `.py` files onto the board, and the Lab TA reminds you
 - **Not yet:** `with`, `yield`, `async`, files, Wi-Fi, the second core, PIO, `neopixel`
 
-Timing is typical for MicroPython, not exact. A real pin that gets 5V may fail later, or take the whole chip with it.
+Timing is typical for MicroPython, not exact. A real ESP32's analog readings bend near 0 V and 3.3 V, and here they are straight. Touch readings are typical values. A real pin that gets 5V may fail later, or take the whole chip with it.
 
 ## Tests
 

@@ -29,7 +29,7 @@ export function NewProject({ busy, create }: { busy: boolean; create(board: stri
               return (
                 <button key={type} data-board={type} aria-label={name} disabled={busy} onClick={() => create(type)} className="flex items-center gap-3 rounded-md p-2 text-left hover:bg-raised">
                   <svg viewBox={`${b.x * U - pad} ${b.y * U - pad} ${b.w * U + pad * 2} ${b.h * U + pad * 2}`} className="h-14 w-20 shrink-0" aria-hidden><PartArt lite part={{ id: "", type, x: 0, y: 0, rotation: 0, props: defaults }} /></svg>
-                  <span className="text-sm"><span className="block font-medium">{name}</span><span className="block text-mute">{`${board!.languages.map((l) => LANGUAGE[l]).join(" or ")}, ${board!.vcc}V pins`}</span></span>
+                  <span className="text-sm"><span className="block font-medium">{name}</span><span className="block text-mute">{`${board!.languages.map((l) => LANGUAGE[l]).join(" or ").replace("Arduino C++ or", "C++ or")}, ${board!.vcc}V pins`}</span></span>
                 </button>
               );
             })}

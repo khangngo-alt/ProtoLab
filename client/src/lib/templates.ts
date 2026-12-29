@@ -828,7 +828,7 @@ void loop() {
   delay(30);
 }
 `, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["sensor1", "ldr", "d20"], ["r2", "resistor", "e22", { ohms: 10_000 }], ["pad1", "touch-pad", "3,-3", {}, 180]],
-    [ESP_POWER, ["a2 > tn1", BLACK], ["j2 > bn1", BLACK], ["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j5 > pad1.PAD", ORANGE], ["a20 > tp16", RED], ["a12 > a22", BLUE, [on(13, 3.9), on(23, 3.9)]], ["a26 > tn21", BLACK]], ESP),
+    [ESP_POWER, ["a2 > tn3", BLACK], ["j2 > bn1", BLACK], ["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j5 > pad1.PAD", ORANGE], ["a20 > tp16", RED], ["a12 > a22", BLUE, [on(13, 3.9), on(23, 3.9)]], ["a26 > tn21", BLACK]], ESP),
   },
   {
     name: "Climate alarm", level: "Advanced", about: "Temperature and humidity on an OLED, and a buzzer when it gets too hot. Everything runs on 3.3V.",
@@ -891,8 +891,8 @@ void loop() {
     delay(300);
   }
 }
-`, [["screen1", "oled", "3,-29", { address: "0x3C" }], ["climate1", "dht", "i25", { kind: "DHT11" }], ["r1", "resistor", "j22", { ohms: 10_000 }, 90], ["buzzer1", "buzzer-passive", "b18"]],
+`, [["screen1", "oled", "3,-29", { address: "0x3C" }], ["climate1", "dht", "i26", { kind: "DHT11" }], ["r1", "resistor", "j22", { ohms: 10_000 }, 90], ["buzzer1", "buzzer-passive", "b18"]],
     [["j1 > bp1", RED], ["j2 > bn2", BLACK], ["a2 > tn1", BLACK], ["tn4 > screen1.GND", BLACK], ["tp5 > screen1.VCC", RED], ["screen1.SCL > a7", YELLOW], ["screen1.SDA > a8", BLUE],
-      ["tp25 > bp25", RED, [on(34.6, 2), on(34.6, 20)]], ["j25 > bp20", RED], ["j15 > h22", GREEN], ["i22 > j26", GREEN], ["j28 > bn23", BLACK], ["a10 > a18", ORANGE, [on(11, 3.9), on(19, 3.9)]], ["a21 > tn17", BLACK]], ESP),
+      ["tp25 > bp25", RED, [on(34.6, 2), on(34.6, 20)]], ["j26 > bp21", RED], ["j15 > h22", GREEN], ["i22 > j27", GREEN], ["j29 > bn24", BLACK], ["a10 > a18", ORANGE, [on(11, 3.9), on(19, 3.9)]], ["a21 > tn17", BLACK]], ESP),
   },
 ];
