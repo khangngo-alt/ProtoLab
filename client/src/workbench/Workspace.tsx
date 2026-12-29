@@ -104,10 +104,7 @@ export default function Workspace() {
   const [shown, setShown] = useState<Move | null>(null);
   useEffect(() => setShown(null), [doc]);
 
-  const replace = (next: ProjectDoc) => {
-    if (next.parts !== doc?.parts || next.wires !== doc.wires) edit(() => next);
-    else setCode(next.files[0].content);
-  };
+  const replace = (next: ProjectDoc) => edit(() => next);
   const danger = now?.kind === "danger", count = (now ? 1 : 0) + later.length + live.length;
   const wrong = now && now.kind !== "next" ? now.id : null;
   // A conversation is only interrupted for something dangerous; otherwise the badge is enough.

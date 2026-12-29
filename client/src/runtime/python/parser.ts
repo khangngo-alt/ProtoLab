@@ -136,13 +136,24 @@ class Parser {
     }
   }
   private withs = 0;
-  /** `with x as y:` is a try block that opens x first and always closes it. */
+  /** `with x as y:` opens x first and always closes it. After a mistake, __exit__ hears about it and may answer that it is dealt with. */
   private within([first, ...more]: { of: Expr; as?: Expr }[], body: Stmt[], line: number): Stmt[] {
-    const id = `%with${this.withs++}`, held: Expr = { k: "name", id, line }, none: Expr = { k: "const", v: null, line };
+    const n = this.withs++, id = `%with${n}`, oops: Expr = { k: "name", id: `%oops${n}`, line }, fine: Expr = { k: "name", id: `%fine${n}`, line }, held: Expr = { k: "name", id, line }, none: Expr = { k: "const", v: null, line };
     const ask = (name: string, args: Expr[]): Expr => ({ k: "call", line, fn: { k: "attr", of: held, name, line }, args: args.map((value) => ({ value })) }), open = ask("__enter__", []);
     return [
       { k: "assign", line, targets: [held], value: first.of }, first.as ? { k: "assign", line, targets: [first.as], value: open } : { k: "expr", line, e: open },
-      { k: "try", line, body: more.length ? this.within(more, body, line) : body, excepts: [], other: [], last: [{ k: "expr", line, e: ask("__exit__", [none, none, none]) }] },
+      { k: "assign", line, targets: [fine], value: { k: "const", v: true, line } },
+      {
+        k: "try", line, excepts: [], other: [], last: [{ k: "if", line, test: fine, yes: [{ k: "expr", line, e: ask("__exit__", [none, none, none]) }], no: [] }],
+        body: [{
+          k: "try", line, body: more.length ? this.within(more, body, line) : body, other: [], last: [], excepts: [{
+            types: null, name: oops.id, line, body: [
+              { k: "assign", line, targets: [fine], value: { k: "const", v: false, line } },
+              { k: "if", line, test: ask("__exit__", [{ k: "call", line, fn: { k: "name", id: "type", line }, args: [{ value: oops }] }, oops, none]), yes: [], no: [{ k: "raise", line, value: null }] },
+            ],
+          }],
+        }],
+      },
     ];
   }
   private branch(word: string): Stmt {

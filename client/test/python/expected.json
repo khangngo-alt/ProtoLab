@@ -150,5 +150,8 @@
  "number formats line up": "|    1.00|1.0     |   1|\n|   22.46|22.5    |  22|\n|  333.30|333.3   | 333|\n",
  "text multiplication table": " 1  2  3  4\n 2  4  6  8\n 3  6  9 12\n",
  "abs min max with floats": "0.5 0.5 1 2.5 -1.5 2.0\n",
- "rounding large whole numbers": "-64411981484780657930 200 200 -200 1260 0\n"
+ "rounding large whole numbers": "-64411981484780657930 200 200 -200 1260 0\n",
+ "with opens and closes in order": "open a\nopen b\nab\nclose b True\nclose a True\n",
+ "with closes after a mistake and can swallow it": "exit bad 7\nwent on\nexit list index out of range\npassed on\n",
+ "with closes on return, break and continue": "on\noff\nanswer\non\noff\non\nbody 1\noff\non\noff\nend 2\n"
 }

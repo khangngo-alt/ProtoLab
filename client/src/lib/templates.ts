@@ -1055,7 +1055,7 @@ while True:
         buzzer.stop()
         sleep(cm / 100)  # the closer, the shorter the pause
 `, [["sonar1", "hc-sr04", "b8"], ["r1", "resistor", "d10", { ohms: 1000 }, 90], ["r2", "resistor", "h10", { ohms: 2000 }], ["buzzer1", "buzzer-passive", "h17"]],
-    [["bp1 > pi.5V", RED], ["e8 > bp6", RED], ["e9 > pi.GPIO23", GREEN], ["j10 > pi.GPIO24", BLUE], ["e11 > f14", BLACK], ["j14 > bn11", BLACK], ["j17 > pi.GPIO12", ORANGE], ["j20 > bn16", BLACK], ["bn6 > pi.GND3", BLACK]], PI),
+    [["bp1 > pi.5V", RED], ["e8 > bp6", RED], ["e9 > pi.GPIO23", GREEN], ["j10 > pi.GPIO24", BLUE], ["e11 > f14", BLACK], ["j14 > bn11", BLACK], ["j17 > pi.GPIO12", ORANGE], ["j20 > bn16", BLACK], ["bn3 > pi.GND1", BLACK]], PI),
   },
   {
     name: "Pi knob dimmer", level: "Advanced", about: "A Raspberry Pi can't measure a knob, so an MCP3008 chip does it. The knob sets an LED's brightness.",

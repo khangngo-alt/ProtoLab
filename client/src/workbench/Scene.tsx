@@ -12,7 +12,7 @@ import { uno } from "../parts/uno";
 import type { LedState, Snapshot } from "../runtime/simulation";
 import { Controls, hasControls, HEADROOM } from "./art/controls";
 import { Climate, Driver, Eye, Motor, Restarting, Servo, Sonar } from "./art/motion";
-import { Knob, LightSensor, Slide } from "./art/inputs";
+import { Knob, AnalogChip, LightSensor, Slide } from "./art/inputs";
 import { Nano } from "./art/nano";
 import { Esp32, TouchPad } from "./art/esp32";
 import { Pico, Scorched } from "./art/pico";
@@ -173,6 +173,7 @@ export function PartArt({ part, snap, running, pressed, lite, act }: { lite?: bo
     case "potentiometer": return <Knob turn={turnOf(part, act)} />;
     case "slide-switch": return <Slide side={sideOf(part, act)} />;
     case "ldr": return <LightSensor light={Number(act?.light ?? ROOM_LIGHT)}/>;
+    case "mcp3008": return <AnalogChip flipped={part.rotation === 180} />;
     case "capacitor": return <Capacitor ceramic={part.props.kind === "ceramic"} uf={Number(part.props.uf) || 100} />;
     case "rgb-led": return <RgbLed id={part.id} leds={snap?.leds} />;
     case "seven-segment": return <SevenSegment id={part.id} leds={snap?.leds} />;

@@ -25,11 +25,15 @@ let saver: AutoSaver<Saved> | null = null;
 
 export const useProject = create<ProjectState>((set, get) => {
   const changed = () => { const { name, doc } = get(); if (doc) saver?.change({ name: name.trim() || "Untitled project", doc }); };
+  /** Edits that rewrote the code, such as a one-click fix: the state on the other side of the edit, and the code to find in the editor for it to be undone. */
+  const rewrote = new WeakMap<ProjectDoc, string>();
   const travel = (from: "past" | "future", to: "past" | "future") => {
     const s = get(), doc = s[from].at(-1);
     if (!doc || !s.doc) return;
-    // Undo covers the workbench and which language is showing. What was typed stays, because the code editor keeps its own history.
-    set({ doc: matchCode(speak({ ...doc, files: s.doc.files }, doc.files[0].language)), [from]: s[from].slice(0, -1), [to]: [...s[to], s.doc], selected: null } as Partial<ProjectState>);
+    // Undo covers the workbench, which language is showing, and code that a fix rewrote. What was typed stays, because the code editor keeps its own history.
+    const [now, ...rest] = s.doc.files, back = now.language === doc.files[0].language && rewrote.get(doc) === now.content;
+    if (back) rewrote.set(s.doc, doc.files[0].content);
+    set({ doc: matchCode(speak({ ...doc, files: back ? [{ ...now, content: doc.files[0].content }, ...rest] : s.doc.files }, doc.files[0].language)), [from]: s[from].slice(0, -1), [to]: [...s[to], s.doc], selected: null } as Partial<ProjectState>);
     changed();
   };
   return {
@@ -50,6 +54,7 @@ export const useProject = create<ProjectState>((set, get) => {
       if (!doc) return;
       const next = matchCode(change(doc));
       if (next === doc) return;
+      if (step && next.files[0].language === doc.files[0].language && next.files[0].content !== doc.files[0].content) rewrote.set(doc, next.files[0].content);
       set({ doc: next, ...(step && { past: [...past, doc].slice(-HISTORY) }), future: [] });
       changed();
     },

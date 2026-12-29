@@ -69,3 +69,17 @@ describe("knobs and light sensors", () => {
     const { label, doc } = fixed(d, "mcp-power"); expect(label).toBe("Turn it for me"); expect(rules(doc)).toEqual([]); expect(read(doc)).toBeCloseTo(511, -1);
   });
 });
+
+describe("how much current the pins can give", () => {
+  const ROW = [5, 6, 12, 13, 16, 19], lit = (n: number, ohms: number, all = true): ProjectDoc => {
+    const ns = ROW.slice(0, n);
+    return pi(`from gpiozero import LED\nfrom time import sleep\nleds = [LED(p) for p in (${ns.join(", ")},)]\nwhile True:\n    for l in leds:\n        l.on()\n        sleep(0.01)\n${all ? "" : "        l.off()\n"}`,
+      ns.flatMap((p) => [part(`r${p}`, "resistor", 0, 0, { ohms }), part(`l${p}`, "led", 0, 0, { color: "red" })]), wiring(...ns.flatMap((p) => [`pi.GPIO${p} r${p}.1`, `r${p}.2 l${p}.A`, `l${p}.K pi.GND1`])));
+  };
+  const live = (d: ProjectDoc) => { const s = new Simulation(d); s.advance(500); expect(s.error).toBeNull(); return s.snapshot().findings; };
+  test("one pin past 16 mA", () => { const d = pi("from gpiozero import LED\nLED(17).on()", [part("r1", "resistor", 0, 0, { ohms: 100 })], wiring("pi.GPIO17 r1.1", "r1.2 pi.GND1")), f = checkCircuit(d).find((x) => x.rule === "pin-overcurrent")!; expect(f.measured).toContain("16 mA recommended"); expect(checkCircuit(lit(1, 220))).toEqual([]); });
+  test("many pins past 50 mA together, only when they are on at the same moment", () => {
+    const f = live(lit(6, 120)); expect(f.map((x) => x.rule)).toEqual(["pins-together"]); expect(f[0].measured).toContain("from 6 pins"); expect(f[0].message).toContain("50 mA");
+    expect(live(lit(6, 120, false))).toEqual([]); expect(live(lit(6, 470))).toEqual([]); expect(checkCircuit(lit(6, 120))).toEqual([]);
+  });
+});

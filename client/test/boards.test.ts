@@ -50,6 +50,11 @@ describe("code follows the board", () => {
     to("arduino-uno"); expect(doc().files[0].content).toBe("// mine"); to(PICO); expect(doc().files[0].content).toBe("# mine too"); expect(langs(doc())).toEqual(["python", "cpp"]);
   });
   test("undo and redo bring the language with the board", () => { to(PICO); s().undo(); expect(doc().files[0].content).toBe("// mine"); s().redo(); expect(langs(doc())[0]).toBe("python"); });
+  test("undo takes back code that a fix rewrote, but never what was typed since", () => {
+    const fix = () => s().edit((d) => ({ ...d, files: [{ ...d.files[0], content: "// fixed" }, ...d.files.slice(1)] })), code = () => doc().files[0].content;
+    fix(); s().undo(); expect(code()).toBe("// mine"); s().redo(); expect(code()).toBe("// fixed"); s().undo(); expect(code()).toBe("// mine");
+    fix(); s().setCode("// typed"); s().undo(); expect(code()).toBe("// typed");
+  });
   test("a Nano runs the same code as an Uno", () => { to("arduino-nano"); expect(doc().files).toHaveLength(1); });
   test("removing the board keeps the code, and adding another kind changes it", () => {
     s().edit((d) => removeItems(d, ["uno"])); expect(doc().files[0].content).toBe("// mine");

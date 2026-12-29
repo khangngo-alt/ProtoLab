@@ -11,6 +11,12 @@ const ready = (page: Page) => expect(page.locator(".monaco-editor .view-line").f
 const saved = (page: Page) => expect(page.getByTestId("save-status")).toHaveText("Saved in this browser");
 const V5 = [15, 20] as const, GND1 = [16, 20] as const;
 
+test("a running project can be left at once, by button or by Back", async ({ page }) => {
+  await guest(page);
+  const leave = async (how: () => Promise<unknown>) => { await page.getByRole("button", { name: /^Traffic light/ }).click(); await ready(page); await page.getByRole("button", { name: "Run", exact: true }).click(); await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible(); await how(); await expect(page.getByRole("heading", { name: "My projects" })).toBeVisible({ timeout: 2500 }); };
+  await leave(() => page.getByRole("button", { name: "My projects" }).click()); await leave(() => page.goBack());
+});
+
 test("dashboard: template, rename, duplicate, delete", async ({ page }) => {
   await guest(page);
   await page.getByRole("button", { name: /^Traffic light/ }).click();

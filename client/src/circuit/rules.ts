@@ -1,7 +1,7 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { LED_MAX_A } from "../parts/led";
 import type { PinStates } from "../parts/types";
-import { boardSpec, defOf, isSmall } from "../parts/registry";
+import { boardPart, boardSpec, defOf, isSmall } from "../parts/registry";
 import { isRail, pinLabel, specOf } from "./board";
 import { pinsOf } from "./codePins";
 import { checkPins } from "./espChecks";
@@ -17,7 +17,7 @@ export interface Finding {
     | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming"
     | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-pins" | "i2c-open" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println"
     | "not-output" | "pwm-shared" | "library-file" | "lcd-size" | "pin-overvolt" | "pin-damaged" | "signal-weak"
-    | "callback-none" | "no-echo" | "program-ended" | "mcp-silent" | "mcp-power" | "mcp-wires" | "no-analog" | "pin-numbering" | "wrong-python";
+    | "callback-none" | "no-echo" | "program-ended" | "mcp-silent" | "mcp-power" | "mcp-wires" | "no-analog" | "pin-numbering" | "wrong-python" | "pins-together";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;
@@ -178,6 +178,13 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
       message: `A pin is a signal, not a power supply. ${danger ? "This is past the chip's absolute limit and can permanently damage the pin." : "It works, but it is more than the chip is meant to give all day."} Add resistance to the path, or switch the load with a transistor.`,
       measured: `${mA(amps)} through ${pin}; ${mA(spec.amps.good)} recommended, ${mA(spec.amps.most)} absolute maximum${spec.chip === "rp2040" || spec.chip === "bcm2711" ? " for all pins together" : ""}.`,
     });
+  });
+  // These two chips also have a limit for everything their pins give at the same moment.
+  const giving = s.elements.flatMap((e, k) => (e.el.kind === "V" && e.el.role === "io" && s.amps[k] > 0.0005 ? [s.amps[k]] : [])), total = giving.reduce((a, x) => a + x, 0);
+  if ((spec.chip === "rp2040" || spec.chip === "bcm2711") && giving.length > 1 && total > spec.amps.most && !found.length) found.push({
+    rule: "pins-together", severity: "warning", parts: [boardPart(doc)!.id], wires: [], title: "Your pins are giving too much between them",
+    message: `Each pin is fine by itself, but all the pins of a ${spec.short} share about ${mA(spec.amps.most)}. Use bigger resistors, such as 470 Ω for each LED, or have fewer things on at once.`,
+    measured: `${mA(total)} from ${giving.length} pins at the same moment; about ${mA(spec.amps.most)} is the limit.`,
   });
   return found;
 }
