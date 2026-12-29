@@ -34,6 +34,15 @@ export function mixedUp(doc: ProjectDoc, net: Netlist): { from: number; to: numb
   return [...used].flatMap((n) => { const to = gpioAt(n); return !wired(n) && wired(to) && !used.has(to) ? [{ from: n, to }] : []; });
 }
 
+/** Python written for the other kind of board: MicroPython on a Raspberry Pi, or a Raspberry Pi's libraries on a Pico or ESP32. */
+export function checkDialect(doc: ProjectDoc): Finding[] {
+  const board = boardPart(doc), { chip, short, language } = specOf(doc), file = doc.files[0];
+  if (!board || language !== "python" || file?.language !== "python") return [];
+  const pi = chip === "bcm2711", found = (pi ? /^[ \t]*(?:from|import)[ \t]+(machine|micropython|utime)\b/m : /^[ \t]*(?:from|import)[ \t]+(gpiozero|RPi|signal|RPLCD|luma|adafruit_dht|smbus2?)\b/m).exec(file.content)?.[1];
+  if (!found) return [];
+  return [{ rule: "wrong-python", severity: "warning", parts: [board.id], wires: [], title: `This Python is for ${pi ? "a small board like the Pico" : "a Raspberry Pi"}`, message: `${pi ? `The ${found} library belongs to MicroPython, which runs on a Pico or an ESP32. A Raspberry Pi is a whole computer with ordinary Python, and its pins are controlled with gpiozero.` : `The ${found} library belongs to a Raspberry Pi, which is a whole computer. ${short === "ESP32" ? "An" : "A"} ${short} runs MicroPython, and its pins are controlled with the machine library.`} Swap to that board to keep this program, ask the terminal to write it again for this one, or start from this board's first program.` }];
+}
+
 /** Mistakes that belong to a Raspberry Pi: it can't measure voltage, and its pins can be counted in two ways. None of these are dangerous. */
 export function checkPi(doc: ProjectDoc, net: Netlist): Finding[] {
   const board = boardPart(doc), spec = specOf(doc);

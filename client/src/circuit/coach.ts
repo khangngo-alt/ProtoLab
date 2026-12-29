@@ -6,6 +6,7 @@ import { formatOhms } from "../parts/resistor";
 import { codePins, pinsOf } from "./codePins";
 import { addWire, colorName, editWire, hitTest, removeItems, setProp } from "../workbench/edit";
 import { bridgeResistor, insertResistor, protectLegs } from "./fixes";
+import { starter } from "../lib/starter";
 import { POSITION } from "../parts/pi4";
 import { mcpWanted, MCP_LEGS, mixedUp } from "./piChecks";
 import { analogOn, analogSpots, isJoined, pinBehind, pinOn } from "./partChecks";
@@ -17,7 +18,7 @@ import { checkCircuit, sourceName, tryPins, type Finding, type Trial } from "./r
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
-export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels" | "touch" | "esp" | "adc" | "pinout";
+export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels" | "touch" | "esp" | "adc" | "pinout" | "python";
 export interface Advice {
   /** Changes when the advice does. */
   id: string;
@@ -46,7 +47,7 @@ interface Candidate { doc: ProjectDoc; cost: number; change: Change }
 
 const REACH = 4;
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
-const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println", "signal-weak", "no-analog", "pin-numbering", "mcp-wires", "mcp-power"]);
+const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println", "signal-weak", "no-analog", "pin-numbering", "mcp-wires", "mcp-power", "wrong-python"]);
 /** Unfinished rather than wrong. */
 const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered", "i2c-open"]);
 const isDanger = (f: Finding) => !MILD.has(f.rule) && !UNFINISHED.has(f.rule);
@@ -419,6 +420,7 @@ function forFinding(s: State, f: Finding): Advice {
       const near = s.doc.parts.filter((p) => p.type === "resistor" && f.wires.length), pairs = near.flatMap((a) => near.filter((b) => b !== a && Number(a.props.ohms) > Number(b.props.ohms)).map((b) => setProp(setProp(s.doc, a.id, "ohms", Number(b.props.ohms)), b.id, "ohms", Number(a.props.ohms))));
       return { ...base, topic: "levels", praise: "A voltage divider is the right idea.", moves: pairs.map((d) => cure("Swap the two resistors", d)).find((m) => m.length) ?? [] };
     }
+    case "wrong-python": return { ...base, topic: "python", moves: cure("Replace it with a first program", { ...s.doc, files: [starter(spec, "python"), ...s.doc.files.slice(1)] }) };
     case "no-analog": return { ...base, topic: "adc" };
     case "pin-numbering": {
       const file = s.doc.files[0], swap = (content: string | null): Move[] => (content === null || content === file.content ? [] : cure(f.title.startsWith("The code") ? "Add GPIO.setmode(GPIO.BCM)" : f.title.startsWith("Position") ? "Count by GPIO number" : "Change the numbers in the code", { ...s.doc, files: [{ ...file, content }, ...s.doc.files.slice(1)] }));

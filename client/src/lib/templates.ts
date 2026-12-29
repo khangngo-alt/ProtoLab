@@ -41,6 +41,10 @@ const ESP = "esp32-devkit";
 /** From the ESP32's 3V3 pin around the left side to the + rail at the top. */
 const ESP_POWER: [string, string, Bends] = ["j1 > tp1", RED, [on(2, 17.4), on(-1.6, 17.4), on(-1.6, 2)]];
 
+const PI = "raspberry-pi-4";
+/** Reaches the row of header pins that is farther from the breadboard, passing between two pins of the nearer one. */
+const past = (x: number): Bends => [{ x, y: -3 }, { x, y: 1 }];
+
 export const TEMPLATES: Template[] = [
   {
     name: "Blink", level: "Beginner", about: "One LED on pin 13. The best place to start.",
@@ -978,5 +982,99 @@ while True:
 ` }, [["screen1", "oled", "3,-29", { address: "0x3C" }], ["climate1", "dht", "i26", { kind: "DHT11" }], ["r1", "resistor", "j22", { ohms: 10_000 }, 90], ["buzzer1", "buzzer-passive", "b18"]],
     [["j1 > bp1", RED], ["j2 > bn2", BLACK], ["a2 > tn1", BLACK], ["tn4 > screen1.GND", BLACK], ["tp5 > screen1.VCC", RED], ["screen1.SCL > a7", YELLOW], ["screen1.SDA > a8", BLUE],
       ["tp25 > bp25", RED, [on(34.6, 2), on(34.6, 20)]], ["j26 > bp21", RED], ["j15 > h22", GREEN], ["i22 > j27", GREEN], ["j29 > bn24", BLACK], ["a10 > a18", ORANGE, [on(11, 3.9), on(19, 3.9)]], ["a21 > tn17", BLACK]], ESP),
+  },
+  {
+    name: "Pi blink", level: "Beginner", about: "One LED on GPIO17 of a Raspberry Pi, with gpiozero. The Pi blinks it in the background.",
+    doc: () => build(`# Blinks an LED on GPIO17, which is pin 11 on the header.
+from gpiozero import LED
+from signal import pause
+
+led = LED(17)
+led.blink(on_time=1, off_time=1)  # seconds
+
+pause()  # without this the program ends, and the LED goes out
+`, [["r1", "resistor", "h7", { ohms: 220 }], ["led1", "led", "g11", { color: "red" }]], [["j7 > pi.GPIO17", GREEN, past(5.5)], ["j12 > bn10", BLACK], ["bn6 > pi.GND3", BLACK]], PI),
+  },
+  {
+    name: "Pi traffic light", level: "Beginner", about: "A crossing light in RPi.GPIO, the library many guides use. Press the button to stop the cars.",
+    doc: () => build(`# A crossing light. Press the button to stop the cars.
+# It uses RPi.GPIO, an older library that many guides still teach.
+import RPi.GPIO as GPIO
+import time
+
+RED = 17
+YELLOW = 27
+GREEN = 22
+BUTTON = 25
+
+GPIO.setmode(GPIO.BCM)  # count pins by the number after GPIO
+GPIO.setup([RED, YELLOW, GREEN], GPIO.OUT, initial=GPIO.LOW)
+GPIO.setup(BUTTON, GPIO.IN, pull_up_down=GPIO.PUD_UP)  # HIGH until pressed
+
+# Lights one LED and switches the other two off.
+def show(color):
+    for pin in (RED, YELLOW, GREEN):
+        GPIO.output(pin, pin == color)
+
+try:
+    while True:
+        show(GREEN)
+        GPIO.wait_for_edge(BUTTON, GPIO.FALLING)  # waits for a press
+        show(YELLOW)
+        time.sleep(1)
+        show(RED)
+        time.sleep(3)
+finally:
+    GPIO.cleanup()  # lets go of the pins when you press Stop
+`, [["red", "led", "g5", { color: "red" }], ["yellow", "led", "g9", { color: "yellow" }], ["green", "led", "g13", { color: "green" }], ["r1", "resistor", "i6", { ohms: 220 }, 90], ["r2", "resistor", "i10", { ohms: 220 }, 90], ["r3", "resistor", "i14", { ohms: 220 }, 90], ["button1", "pushbutton", "e18"]],
+    [["j5 > pi.GPIO17", ORANGE, past(4.5)], ["j9 > pi.GPIO27", YELLOW, past(6.5)], ["j13 > pi.GPIO22", GREEN, past(7.5)], ["j18 > pi.GPIO25", BLUE], ["j20 > bn16", BLACK], ["bn3 > pi.GND1", BLACK]], PI),
+  },
+  {
+    name: "Pi parking helper", level: "Intermediate", about: "Beeps faster as something gets closer. Two resistors keep the sensor's 5V away from the Pi.",
+    doc: () => build(`# Beeps faster as something gets closer.
+# Echo puts out 5 V, but a Pi's pins only take 3.3 V. The 1k and 2k
+# resistors share those 5 V, so GPIO24 gets about 3 V.
+from gpiozero import DistanceSensor, TonalBuzzer
+from time import sleep
+
+sensor = DistanceSensor(echo=24, trigger=23, max_distance=4)
+buzzer = TonalBuzzer(12)
+
+while True:
+    cm = sensor.distance * 100  # distance is in metres
+    print(round(cm))
+    if cm > 100:
+        buzzer.stop()  # nothing near
+        sleep(0.1)
+    elif cm < 10:
+        buzzer.play("A5")  # very close: one long note
+        sleep(0.1)
+    else:
+        buzzer.play("A5")
+        sleep(0.05)
+        buzzer.stop()
+        sleep(cm / 100)  # the closer, the shorter the pause
+`, [["sonar1", "hc-sr04", "b8"], ["r1", "resistor", "d10", { ohms: 1000 }, 90], ["r2", "resistor", "h10", { ohms: 2000 }], ["buzzer1", "buzzer-passive", "h17"]],
+    [["bp1 > pi.5V", RED], ["e8 > bp6", RED], ["e9 > pi.GPIO23", GREEN], ["j10 > pi.GPIO24", BLUE], ["e11 > f14", BLACK], ["j14 > bn11", BLACK], ["j17 > pi.GPIO12", ORANGE], ["j20 > bn16", BLACK], ["bn6 > pi.GND3", BLACK]], PI),
+  },
+  {
+    name: "Pi knob dimmer", level: "Advanced", about: "A Raspberry Pi can't measure a knob, so an MCP3008 chip does it. The knob sets an LED's brightness.",
+    doc: () => build(`# A knob sets an LED's brightness.
+# A Raspberry Pi can't measure voltage, so the MCP3008 chip does it and
+# sends the answer over four wires: GPIO8, GPIO9, GPIO10 and GPIO11.
+from gpiozero import MCP3008, PWMLED
+from time import sleep
+
+knob = MCP3008(0)  # the knob's middle leg is on CH0
+led = PWMLED(21)
+
+while True:
+    led.value = knob.value  # both go from 0 to 1
+    print(knob.raw_value)   # the chip's own number, 0 to 1023
+    sleep(0.02)
+`, [["chip1", "mcp3008", "f16", {}, 180], ["knob1", "potentiometer", "b20", { ohms: 10_000, turn: 0.5 }], ["r1", "resistor", "h24", { ohms: 220 }], ["led1", "led", "g28", { color: "green" }]],
+    [["bp1 > pi.3V3", RED, past(-0.5)], ["bn3 > pi.GND1", BLACK], ["j16 > bp13", RED], ["j15 > bp12", RED], ["j14 > bn11", BLACK], ["j9 > bn7", BLACK],
+      ["j13 > pi.GPIO11", YELLOW, past(11.5)], ["j12 > pi.GPIO9", GREEN, past(10.5)], ["j11 > pi.GPIO10", BLUE, past(9.5)], ["j10 > pi.GPIO8", ORANGE, [{ x: 8, y: -2 }, { x: 11, y: -2 }]],
+      ["c21 > a16", BLUE, [on(22, 3.9), on(17, 3.9)]], ["e20 > bn16", BLACK], ["e22 > bp18", RED], ["j24 > pi.GPIO21", GREEN, [{ x: 22, y: -3 }, { x: 19, y: -3 }]], ["j29 > bn24", BLACK]], PI),
   },
 ];

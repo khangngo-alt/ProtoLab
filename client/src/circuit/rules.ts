@@ -5,7 +5,7 @@ import { boardSpec, defOf, isSmall } from "../parts/registry";
 import { isRail, pinLabel, specOf } from "./board";
 import { pinsOf } from "./codePins";
 import { checkPins } from "./espChecks";
-import { checkPi } from "./piChecks";
+import { checkDialect, checkPi } from "./piChecks";
 import { checkParts, isJoined, travel } from "./partChecks";
 import { checkVolts } from "./voltChecks";
 import { buildNetlist, type Netlist } from "./netlist";
@@ -17,7 +17,7 @@ export interface Finding {
     | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming"
     | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-pins" | "i2c-open" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println"
     | "not-output" | "pwm-shared" | "library-file" | "lcd-size" | "pin-overvolt" | "pin-damaged" | "signal-weak"
-    | "callback-none" | "no-echo" | "program-ended" | "mcp-silent" | "mcp-power" | "mcp-wires" | "no-analog" | "pin-numbering";
+    | "callback-none" | "no-echo" | "program-ended" | "mcp-silent" | "mcp-power" | "mcp-wires" | "no-analog" | "pin-numbering" | "wrong-python";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;
@@ -266,7 +266,7 @@ export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net
     });
   }
   for (const f of checkParts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
-  for (const f of checkPi(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
+  for (const f of [...checkDialect(doc), ...checkPi(doc, net)]) all.set(`${f.rule}:${f.parts}`, f);
   for (const f of checkPins(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   if (![...all.values()].some((f) => f.rule === "overvoltage" || f.rule.endsWith("-short") || f.rule === "short-circuit")) for (const f of checkVolts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   return [...all.values()];
