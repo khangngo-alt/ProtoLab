@@ -7,6 +7,7 @@ import { describeGadget, GADGET_NAME, gadgetsOn, partsOf, writeGadget } from "./
 import { isMotion, motionBlocked, PWM_PINS } from "./motion";
 import { lampsOf, type Action, type Plan } from "./plan";
 import { prove, watch } from "./prove";
+import { answerSignal } from "./signals";
 import { understand, type Bench, type Choice } from "./understand";
 import { andList, describePlan, lampName, pinText, span, write, type Sketch } from "./write";
 
@@ -35,6 +36,7 @@ export function respond(text: string, doc: ProjectDoc, memory: ChatMemory): Repl
       const plan = memory.past.at(-1);
       return { say: "", undo: true, memory: { past: memory.past.slice(0, -1), ...(plan && { plan }) } };
     }
+    case "signal": return { say: answerSignal(u.ask, doc, rig), memory: rest };
     case "question": return { say: answer(u.about, doc, rig, bench), memory: rest };
     case "plan": return offer(u.plan, doc, rig, bench, rest);
   }
@@ -121,7 +123,7 @@ function answer(about: string, doc: ProjectDoc, rig: Rig, bench: Bench): string 
   switch (about) {
     case "hello": return "Hi! Tell me what you want your circuit to do, and I'll write the code for it.";
     case "thanks": return "Any time. What should it do next?";
-    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${EXAMPLES.map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple" "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves", "turn on the motor when it's hot", "write hello on the screen", "show the temperature on the LCD", "draw a smiley", "print the tilt" and "find the I2C address".`;
+    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${EXAMPLES.map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple" "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves", "turn on the motor when it's hot", "write hello on the screen", "show the temperature on the LCD", "draw a smiley", "print the tilt" and "find the I2C address". Ask "what is pin 9 doing?" or "is anything on the I2C wires?" and I'll run your sketch and look.`;
     case "pins": {
       const parts = [...bench.lamps.map((l) => ({ name: lampName(bench.lamps, l.id), pin: l.pin })), ...bench.buttons.map((b) => ({ name: "button", pin: b.pin })),
         ...(bench.gadgets ?? []).filter((g) => !["rgb", "digit", "lcd", "oled", "tilt"].includes(g.kind) && !rig.motors.some((m) => m.id === g.id) && !rig.sonars.some((x) => x.id === g.id)).map((g) => ({ name: GADGET_NAME[g.kind], pin: [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.servos, ...rig.climates, ...rig.motions].find((x) => x.id === g.id)?.pin }))];

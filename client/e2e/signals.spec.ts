@@ -90,3 +90,16 @@ test("a narrow window still reaches every tab", async ({ page }) => {
   await page.waitForTimeout(400); await shot(page, "narrow");
   await page.getByRole("tab", { name: /Lab TA/ }).click(); await expect(page.getByTestId("ta-panel")).toBeVisible();
 });
+
+test("the terminal explains a pin, and the tab goes on after a stop", async ({ page }) => {
+  await template(page, "PWM explorer");
+  await page.getByRole("tab", { name: "Terminal" }).click();
+  await page.getByLabel("Message to the TA").fill("what is pin 9 doing?"); await page.keyboard.press("Enter");
+  await expect(page.getByRole("tabpanel")).toContainText("Pin 9 (yellow LED) uses PWM");
+  await shot(page, "terminal");
+  await open(page); await run(page); await expect(panel(page).getByRole("button", { name: /^9/ })).toBeVisible();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(panel(page).getByRole("button", { name: /^9/ })).toBeVisible(); // still there to look at
+  await panel(page).getByRole("button", { name: "Pause" }).click(); await run(page);
+  await expect(panel(page).getByRole("button", { name: "Pause" })).toBeVisible(); // a new run is live again
+});

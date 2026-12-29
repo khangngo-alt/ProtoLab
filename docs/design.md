@@ -29,7 +29,7 @@ client/src/
   circuit/    netlist, solver, rule checks       (pure TypeScript, no React)
   runtime/    C++ and Python front ends, VM, hardware libraries (Web Worker)
   workbench/  SVG canvas, wires, breadboard, multimeter
-  editor/     Monaco, serial monitor, plotter
+  editor/     Monaco, serial monitor, plotter, signals
   ta/         TA panel, knowledge base, browser AI
   labs/  planner/  auth/  dashboard/  storage/
 ```
@@ -88,7 +88,7 @@ Each ends with passing tests, a check in a real browser, and a pushed branch.
 - **3A Basics:** Nano, full breadboard, potentiometer, slide switch, capacitor, LDR, RGB LED, 7-segment and both buzzers. Any-board support, a solver that follows capacitors over time, on-canvas controls, sound and a serial plotter. Knob and switch positions are saved with the project; light level is live only.
 - **3B Motion and sensing:** servo, DC motor + L298N, HC-SR04, DHT11/22 and PIR, with the Servo and DHT libraries, `pulseIn()`, motors that draw realistic current, and a board that restarts when overloaded. Sensors are controlled on the bench, beside each part, and those settings are live only. The TA terminal knows all of them. Templates: parking sensor, knob-controlled servo, motion alarm, temperature fan.
 - **3C Screens and tilt:** 16x2 LCD (I2C and 16-pin), 128x64 OLED and MPU6050 tilt sensor, with the LiquidCrystal, LiquidCrystal_I2C, Adafruit SSD1306/GFX, Adafruit MPU6050 and Wire libraries. I2C parts share A4 and A5 and answer by address. The TA finds swapped SDA/SCL, wrong or shared addresses, contrast, RW, and pins that don't match the code. The terminal writes to screens, reads tilt and finds I2C addresses. Templates: weather screen, distance display, tilt level, reaction game. Every template carries a level (Beginner, Intermediate, Advanced) for how hard it is to wire. On the bench, plug-in screens stand above their pins, so the holes below stay reachable; a real one would cover them.
-- **3D Logic analyzer:** see pin and bus signals over time.
+- **3D Logic analyzer:** a Signals tab with a row for every wired or used pin. Zoom from 1 µs to 0.5 s a square, pause, scroll back, measure a pulse, stop on a chosen change, and read Serial and I2C bytes. The simulator records into `runtime/signals.ts`; PWM and bytes are stored as single entries and drawn out bit by bit, so 20 seconds of history stay small. The terminal answers "what is pin 9 doing?" from a real run. Edges are clean: no bounce or noise.
 
 **M4: Python and 3.3V boards.** ESP32 (Arduino C++ and MicroPython), Pico, Raspberry Pi 4; `machine`, `RPi.GPIO`, `gpiozero`; voltage-mismatch rules.
 

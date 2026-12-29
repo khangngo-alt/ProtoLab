@@ -65,7 +65,7 @@ describe("bytes", () => {
     const W = "#include <Wire.h>\n", pins = go(start(W + loop("Wire.begin(); Wire.beginTransmission(0x68); Wire.write(0x75); Wire.endTransmission(); Wire.requestFrom(0x68, 1); delay(1); Wire.beginTransmission(0x27); Wire.write(9); Wire.endTransmission();"), tilt, bus), 50);
     expect(said(pins, "A4")).toEqual(["to 0x68", "0x75", "from 0x68", "0x68", "to 0x27, nobody answered"]);
     expect(decode(pins, "A4", 0, 1e9).map((x) => !!x.bad)).toEqual([false, false, false, false, true]);
-    expect(bursts(pins.A4, 0, 1e9).map((x) => x.bad)).toEqual([false, false, true]);
+    expect(bursts(pins.A4, 0, 1e9).map((x) => !!x.bad)).toEqual([false, false, true]);
     expect(pulseAt(pins.A5, bursts(pins.A5, 0, 1e9)[0].t + 50, 50_000)!.hz).toBeCloseTo(100_000, -2);
     expect(said(pins, "A5")).toEqual([]);
   });
