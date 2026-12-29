@@ -1,6 +1,7 @@
-import type { Action, Plan, Task } from "./plan";
+import { understandGadget } from "./gadgets";
+import type { Action, GadgetKind, Plan, Task } from "./plan";
 
-export interface Bench { lamps: { id: string; color: string; pin?: number }[]; buttons: { id: string; pin?: number }[] }
+export interface Bench { lamps: { id: string; color: string; pin?: number }[]; buttons: { id: string; pin?: number }[]; /** Knobs, sensors, buzzers, colours and digits. */ gadgets?: { id: string; kind: GadgetKind }[] }
 export type Question = "wrong" | "code" | "help" | "pins" | "hello" | "thanks";
 export type Understood =
   | { kind: "plan"; plan: Plan }
@@ -118,7 +119,10 @@ interface Clause { verb?: string; lamps: string[]; vague: boolean; others?: bool
 const VERBS = ["report", "print", "chase", "traffic", "wave", "fade", "blink", "off", "on"];
 
 export function understand(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood {
-  try { return read(text, bench, last, choice); } catch (e) { if (e instanceof Stop) return e.result; throw e; }
+  const gadget = understandGadget(text, bench, last, choice);
+  if (gadget) return gadget;
+  // LED phrases can't build on a gadget job, so those start afresh.
+  try { return read(text, bench, last?.gadget ? undefined : last, choice); } catch (e) { if (e instanceof Stop) return e.result; throw e; }
 }
 
 function read(text: string, bench: Bench, last: Plan | undefined, choice: Choice): Understood {

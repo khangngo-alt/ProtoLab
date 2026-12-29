@@ -1,6 +1,8 @@
 import type { ProjectDoc } from "@protolab/shared";
 import type { Rig } from "../../circuit/hardware";
 import { Simulation } from "../../runtime/simulation";
+import { DIGITS } from "../../parts/lights";
+import { proveGadget } from "./gadgets";
 import { cycle, lampsOf, runsOnce, type Action, type Plan } from "./plan";
 
 const STEP = 10, LIT = 0.05;
@@ -20,6 +22,7 @@ function wanted(a: Action, lamp: string, t: number): boolean | null {
 
 /** Runs the sketch on the student's own circuit, pressing its buttons, and compares every LED with the plan. Null means it did what was asked. */
 export function prove(doc: ProjectDoc, rig: Rig, plan: Plan, code: string): string | null {
+  if (plan.gadget) return proveGadget(plan.gadget, rig, code, (c) => new Simulation(withCode(doc, c)));
   const sim = new Simulation(withCode(doc, code));
   const broken = () => sim.error && `line ${sim.error.line}: ${sim.error.message}`;
   if (broken()) return broken();
@@ -76,18 +79,38 @@ export function prove(doc: ProjectDoc, rig: Rig, plan: Plan, code: string): stri
   return sim.snapshot().findings.some((f) => f.severity === "danger") ? "it put the circuit in danger" : null;
 }
 
-export interface Seen { error?: { line: number; message: string }; lamps: Map<string, string>; held: Map<string, string>; serial: string[]; seconds: number }
+export interface Seen { error?: { line: number; message: string }; lamps: Map<string, string>; held: Map<string, string>; serial: string[]; /** What buzzers, RGB LEDs and displays did, one sentence each. */ others: string[]; seconds: number }
 /** Watches a sketch run, then again with the buttons held, and puts what each LED did into words. */
 export function watch(doc: ProjectDoc, rig: Rig, span: (ms: number) => string, ms = 6000): Seen {
   const run = (hold: boolean) => {
     const sim = new Simulation(doc), tracks = new Map(rig.lamps.map((l) => [l.id, [] as number[]]));
+    const heard = new Set<string>(), lit = new Set<string>(), digits = new Map<string, number[]>(), showing = new Map<string, number>();
     if (hold) for (const b of rig.buttons) sim.interact(b.id, { pressed: true });
-    for (let t = 0; t < ms && !sim.halted; t += STEP) { sim.advance(STEP); const { leds } = sim.snapshot(); for (const [id, track] of tracks) track.push(leds[id]?.brightness ?? 0); }
-    return { sim, tracks, lamps: new Map([...tracks].map(([id, track]) => [id, inWords(track, span)])) };
+    for (let t = 0; t < ms && !sim.halted; t += STEP) { sim.advance(STEP); 
+      const { leds, sounds } = sim.snapshot();
+      for (const [id, track] of tracks) track.push(leds[id]?.brightness ?? 0);
+      for (const id in sounds) heard.add(id);
+      for (const c of rig.rgbs) if (["red", "green", "blue"].some((n) => leds[`${c.id}.${n}`]?.brightness > LIT)) lit.add(c.id);
+      for (const d of rig.digits) {
+        const n = DIGITS.indexOf([..."abcdefg"].filter((x) => leds[`${d.id}.${x}`]?.brightness > LIT).join("")), seen = digits.get(d.id) ?? [];
+        // Half way through a change the old and new bars overlap, so a digit has to hold for two looks to count.
+        if (n >= 0 && showing.get(d.id) === n && seen.at(-1) !== n) digits.set(d.id, [...seen, n]);
+        showing.set(d.id, n);
+      }
+    }
+    const others = [
+      ...(heard.size ? [`The buzzer sounds${hold ? " while you hold the button" : ""}.`] : []), ...(lit.size ? ["The RGB LED lights up."] : []),
+      ...[...digits.values()].map((n) => `The display shows ${n.length > 1 ? `${n.slice(0, 5).join(", ")}${n.length > 5 ? " and so on" : ""}` : n[0]}.`),
+    ];
+    return { sim, tracks, others, lamps: new Map([...tracks].map(([id, track]) => [id, inWords(track, span)])) };
   };
   const plain = run(false);
-  const out: Seen = { ...(plain.sim.error && { error: plain.sim.error }), lamps: plain.lamps, held: new Map(), serial: [...new Set(plain.sim.takeSerial().split("\n").map((l) => l.trim()).filter(Boolean))], seconds: ms / 1000 };
-  if (!out.error && rig.buttons.length) for (const [id, words] of run(true).lamps) if (words !== out.lamps.get(id)) out.held.set(id, words);
+  const out: Seen = { ...(plain.sim.error && { error: plain.sim.error }), lamps: plain.lamps, held: new Map(), serial: [...new Set(plain.sim.takeSerial().split("\n").map((l) => l.trim()).filter(Boolean))], others: plain.others, seconds: ms / 1000 };
+  if (!out.error && rig.buttons.length) {
+    const held = run(true);
+    for (const [id, words] of held.lamps) if (words !== out.lamps.get(id)) out.held.set(id, words);
+    if (!out.others.length) out.others = held.others;
+  }
   return out;
 }
 function inWords(track: number[], span: (ms: number) => string): string {

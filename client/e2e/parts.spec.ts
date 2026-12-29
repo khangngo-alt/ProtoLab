@@ -104,3 +104,16 @@ test("a Nano on a breadboard mixes a colour and plays a note, which can be muted
   await page.getByRole("button", { name: "Mute" }).click();
   await expect(page.getByRole("button", { name: "Turn sound on" })).toBeVisible();
 });
+
+test("the terminal writes a sketch for the knob, and it runs", async ({ page }) => {
+  await template(page, "Dimmer knob");
+  await page.getByRole("tab", { name: "Terminal" }).click();
+  await page.getByRole("textbox", { name: /TA/ }).fill("print the knob every 50 ms");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/prints the knob's position every 50 ms/).first()).toBeVisible();
+  await shot(page, "knob-terminal");
+  await page.getByRole("button", { name: "Use this code" }).click();
+  await run(page);
+  await page.getByRole("tab", { name: "Plotter" }).click();
+  await expect(page.getByTestId("plotter").locator("[data-series]")).toContainText(/5[01]\d/);
+});

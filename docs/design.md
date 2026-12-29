@@ -84,7 +84,10 @@ Each ends with passing tests, a check in a real browser, and a pushed branch.
 
 **M2: Full dashboard and tools.** Thumbnails, rename/duplicate/delete, templates, `.json`/`.ino`/`.py` import and export, named checkpoints and restore, undo/redo, multimeter, bench supply, 9V battery.
 
-**M3: Remaining Arduino parts.** Nano, full breadboard, potentiometer, slide switch, capacitor, RGB LED, 7-segment, buzzers, servo, DC motor + L298N, LCD (parallel and I2C), OLED, HC-SR04, DHT11/22, LDR, MPU6050, PIR. On-canvas sensor controls, matching libraries, serial plotter, logic analyzer.
+**M3: Remaining Arduino parts.** Built in three stages, each with its own TA safety warnings, wiring advice and terminal phrases.
+- **3A Basics:** Nano, full breadboard, potentiometer, slide switch, capacitor, LDR, RGB LED, 7-segment and both buzzers. Any-board support, a solver that follows capacitors over time, on-canvas controls, sound and a serial plotter. Knob and switch positions are saved with the project; light level is live only.
+- **3B Motion and sensing:** servo, DC motor + L298N, HC-SR04, DHT11/22 and PIR, with matching libraries and a sensor control panel.
+- **3C Screens and buses:** LCD (parallel and I2C), OLED, MPU6050, I2C and a logic analyzer.
 
 **M4: Python and 3.3V boards.** ESP32 (Arduino C++ and MicroPython), Pico, Raspberry Pi 4; `machine`, `RPi.GPIO`, `gpiozero`; voltage-mismatch rules.
 

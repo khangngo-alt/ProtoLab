@@ -16,7 +16,19 @@ export interface Task {
   act: Action;
   otherwise?: Action;
 }
-export interface Plan { tasks: Task[] }
+export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit";
+/** One whole job for a knob, sensor, buzzer, RGB LED or display. `button` may be a pushbutton or a slide switch. */
+export type Gadget =
+  | { do: "dim"; lamps: string[]; dial: string; kind: "knob" | "ldr" }
+  | { do: "readout"; dial: string; kind: "knob" | "ldr"; every: number }
+  | { do: "sense"; lamps: string[]; dial: string; on: "dark" | "bright" }
+  | { do: "follow"; lamps: string[]; button: string }
+  | { do: "beep"; buzzer: string; button?: string; every?: number; times?: number }
+  | { do: "color"; rgb: string; name: string; mix: [number, number, number] }
+  | { do: "count"; digit: string; from: number; to: number; ms: number }
+  | { do: "digit"; digit: string; n: number };
+/** Either ordinary LED and button tasks, or one gadget job. */
+export interface Plan { tasks: Task[]; gadget?: Gadget }
 
 export const lampsOf = (a?: Action): string[] => !a ? [] : a.do === "chase" ? [...new Set(a.steps.flatMap((s) => s.lamps))] : "lamps" in a ? a.lamps : [];
 export const runsOnce = (a: Action) => a.do === "blink" && a.times !== undefined && a.rest === undefined;

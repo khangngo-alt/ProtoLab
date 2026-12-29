@@ -1,8 +1,9 @@
 import type { ProjectDoc } from "@protolab/shared";
-import type { PinState } from "../parts/types";
+import type { Interaction, PinState } from "../parts/types";
 import { boardPart, boardSpec } from "../parts/registry";
 import { buildNetlist, type Netlist } from "./netlist";
-import { ioName, ioNumber, netsInUse, tryPins } from "./rules";
+import { ioName, ioNumber, netsInUse, tryPins, type Trial } from "./rules";
+import { readAt } from "./partChecks";
 import { solveDoc } from "./solveDoc";
 
 /** Current above which an LED visibly lights. */
@@ -12,14 +13,14 @@ export { ioName, ioNumber };
 type InputMode = "input_pullup" | "input";
 export interface Felt { name: string; mode: InputMode; /** What digitalRead gives while the button is held. */ pressed: 0 | 1 }
 /** Board pins whose voltage changes when this button is pressed. */
-export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button: string): Felt[] {
-  const ends = netsInUse(doc, net), io = boardSpec(doc.parts.find((p) => p.id === board)?.type)?.io ?? [];
-  const hold = { [button]: { pressed: true } }, felt: Felt[] = [];
+export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button: string, down: Interaction = { pressed: true }, up: Interaction = {}): Felt[] {
+  const spec = boardSpec(doc.parts.find((p) => p.id === board)?.type), ends = netsInUse(doc, net), io = spec?.io.filter((n) => !spec.analogOnly.includes(n)) ?? [];
+  const hold = { [button]: down }, felt: Felt[] = [];
   for (const name of io) {
     if (!ends.has(net.netOf(board, name))) continue;
     for (const mode of ["input_pullup", "input"] as const) {
       const pins = { [board]: { [name]: { mode, level: 0 } as PinState } };
-      const off = solveDoc(doc, { pins }, net).voltage(board, name), on = solveDoc(doc, { pins, act: hold }, net).voltage(board, name);
+      const off = solveDoc(doc, { pins, act: { [button]: up } }, net).voltage(board, name), on = solveDoc(doc, { pins, act: hold }, net).voltage(board, name);
       if (Math.abs(off - on) > 1.5) { felt.push({ name, mode, pressed: on > off ? 1 : 0 }); break; }
     }
   }
@@ -28,17 +29,23 @@ export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button
 
 export interface Lamp { id: string; color: string; pin: number; /** The level that lights it. */ on: 0 | 1 }
 export interface Button { id: string; pin: number; mode: InputMode; pressed: 0 | 1 }
-export interface Rig { lamps: Lamp[]; buttons: Button[] }
+/** A knob or light sensor on an analog pin. */
+export interface Dial { id: string; kind: "knob" | "ldr"; pin: number; /** The reading goes up as it is turned right, or as light gets brighter. */ rising: boolean; /** The reading between a dim room and a normal one. */ limit: number }
+export interface Buzzer { id: string; pin: number; active: boolean; /** The level that powers it. */ on: 0 | 1 }
+export interface Rgb { id: string; pins: Record<"red" | "green" | "blue", number>; on: 0 | 1 }
+export interface Digit { id: string; pins: Record<string, number>; on: 0 | 1 }
+export interface Rig { lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[] }
 
 /** What a sketch could control on this bench. Parts no pin can switch or sense are left out. */
 export function readRig(doc: ProjectDoc): Rig {
-  const board = boardPart(doc)?.id, rig: Rig = { lamps: [], buttons: [] };
+  const board = boardPart(doc)?.id, rig: Rig = { lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [] };
   if (!board) return rig;
   const net = buildNetlist(doc);
   const lit = new Map<string, Set<0 | 1>>();
-  for (const t of tryPins(doc, {}, net)) t.solution.elements.forEach((e, k) => {
+  const trials = tryPins(doc, {}, net);
+  for (const t of trials) t.solution.elements.forEach((e, k) => {
     if (e.el.kind !== "D" || !t.pin || t.solution.amps[k] <= LIT_A) return;
-    const key = `${e.part}|${t.pin.name}`;
+    const key = `${e.part}${e.el.name ? `.${e.el.name}` : ""}|${t.pin.name}`;
     lit.set(key, (lit.get(key) ?? new Set()).add(t.pin.level));
   });
   for (const p of doc.parts) {
@@ -49,6 +56,47 @@ export function readRig(doc: ProjectDoc): Rig {
     if (p.type === "pushbutton") {
       const [f] = pinsFeeling(doc, net, board, p.id);
       if (f) rig.buttons.push({ id: p.id, pin: ioNumber(f.name), mode: f.mode, pressed: f.pressed });
+    }
+  }
+  // Which single pin lights each part of a multi-light component. Null unless all of them have one, switched the same way.
+  const legs = (id: string, names: readonly string[]) => {
+    const pins: Record<string, number> = {}, levels = new Set<0 | 1>();
+    for (const n of names) {
+      const by = [...lit].filter(([k, l]) => k.startsWith(`${id}.${n}|`) && l.size === 1);
+      if (by.length !== 1) return null;
+      pins[n] = ioNumber(by[0][0].slice(`${id}.${n}|`.length));
+      for (const l of by[0][1]) levels.add(l);
+    }
+    return levels.size === 1 && new Set(Object.values(pins)).size === names.length ? { pins, on: [...levels][0] } : null;
+  };
+  for (const p of doc.parts) switch (p.type) {
+    case "slide-switch": {
+      const [f] = pinsFeeling(doc, net, board, p.id, { side: 1 }, { side: 0 });
+      if (f) rig.switches.push({ id: p.id, pin: ioNumber(f.name), mode: f.mode, pressed: f.pressed });
+      break;
+    }
+    case "potentiometer": case "ldr": {
+      const kind = p.type === "ldr" ? "ldr" : "knob", key = kind === "ldr" ? "light" : "turn";
+      for (const name of boardSpec(boardPart(doc)!.type)!.io.filter((n) => n.startsWith("A"))) {
+        const at = (v: number) => readAt(doc, net, name, { [p.id]: { [key]: v } }) ?? 0, low = at(0), high = at(1);
+        if (Math.abs(high - low) < 0.3) continue;
+        rig.dials.push({ id: p.id, kind, pin: ioNumber(name), rising: high > low, limit: Math.round(((at(0.15) + at(0.5)) / 2) * 1023) });
+        break;
+      }
+      break;
+    }
+    case "rgb-led": { const r = legs(p.id, ["red", "green", "blue"]); if (r) rig.rgbs.push({ id: p.id, pins: r.pins as Rgb["pins"], on: r.on }); break; }
+    case "seven-segment": { const d = legs(p.id, [..."abcdefg"]); if (d) rig.digits.push({ id: p.id, ...d }); break; }
+    case "buzzer-active": case "buzzer-passive": {
+      const active = p.type === "buzzer-active";
+      const volts = (t: Trial) => t.solution.voltage(p.id, "P") - t.solution.voltage(p.id, "N");
+      for (const t of trials) {
+        if (!t.pin || t.pin.level !== 1) continue;
+        const other = trials.find((o) => o.pin?.name === t.pin!.name && o.pin.level === 0)!, swing = volts(t) - volts(other);
+        if (Math.abs(swing) < 2) continue;
+        rig.buzzers.push({ id: p.id, pin: ioNumber(t.pin.name), active, on: swing > 0 ? 1 : 0 });
+        break;
+      }
     }
   }
   return rig;
