@@ -2,7 +2,14 @@ import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { BLACK, RED, SIGNALS } from "../workbench/edit";
 import { BLINK_CODE, newProjectDoc } from "./starter";
 
-export interface Template { name: string; about: string; doc(): ProjectDoc }
+/** How hard a circuit is to wire up and get working by hand, not how long its code is. */
+export type Level = "Beginner" | "Intermediate" | "Advanced";
+export const LEVELS: { level: Level; about: string }[] = [
+  { level: "Beginner", about: "LEDs, resistors and a button. Good first circuits to wire yourself." },
+  { level: "Intermediate", about: "Sensors, sound and movement. More wires, and each part has its own rules." },
+  { level: "Advanced", about: "Many wires, parts that share pins, or a second power supply. One wire in the wrong place and it won't work." },
+];
+export interface Template { name: string; about: string; level: Level; doc(): ProjectDoc }
 const [YELLOW, BLUE, GREEN, ORANGE] = SIGNALS;
 const BB = { x: -3, y: -26 }, ROW: Record<string, number> = { a: 5, b: 6, c: 7, d: 8, e: 9, f: 12, g: 13, h: 14, i: 15, j: 16 };
 type Bends = Wire["bends"];
@@ -26,11 +33,11 @@ function build(code: string, parts: [id: string, type: string, hole: string, pro
 
 export const TEMPLATES: Template[] = [
   {
-    name: "Blink", about: "One LED on pin 13. The best place to start.",
+    name: "Blink", level: "Beginner", about: "One LED on pin 13. The best place to start.",
     doc: () => build(BLINK_CODE, [["r1", "resistor", "a9", { ohms: 220 }], ["led1", "led", "e13", { color: "red" }]], [["uno.D13 > c9", YELLOW], ["b14 > uno.GND3", BLACK]]),
   },
   {
-    name: "Button and LED", about: "Read a button with INPUT_PULLUP and switch an LED.",
+    name: "Button and LED", level: "Beginner", about: "Read a button with INPUT_PULLUP and switch an LED.",
     doc: () => build(`// Hold the button to light the LED.
 const int BUTTON = 2;
 const int LED = 9;
@@ -51,7 +58,7 @@ void loop() {
     [["uno.D9 > c5", GREEN], ["b10 > bn6", BLACK], ["uno.D2 > j22", BLUE], ["j24 > bn19", BLACK], ["bn8 > uno.GND3", BLACK]]),
   },
   {
-    name: "Fading LED", about: "Use analogWrite (PWM) to dim an LED smoothly.",
+    name: "Fading LED", level: "Beginner", about: "Use analogWrite (PWM) to dim an LED smoothly.",
     doc: () => build(`// Fades an LED up and down with PWM.
 const int LED = 9;
 int brightness = 0;
@@ -72,7 +79,7 @@ void loop() {
 `, [["r1", "resistor", "a9", { ohms: 220 }], ["led1", "led", "e13", { color: "blue" }]], [["uno.D9 > c9", BLUE], ["b14 > uno.GND3", BLACK]]),
   },
   {
-    name: "Traffic light", about: "Three LEDs and a repeating sequence of states.",
+    name: "Traffic light", level: "Beginner", about: "Three LEDs and a repeating sequence of states.",
     doc: () => build(`// Green, yellow, red, repeat.
 const int RED = 12;
 const int YELLOW = 11;
@@ -103,7 +110,7 @@ void loop() {
     ], [["uno.D12 > c3", ORANGE], ["uno.D11 > c12", YELLOW], ["uno.D10 > c21", GREEN], ["b8 > bn4", BLACK], ["b17 > bn13", BLACK], ["b26 > bn21", BLACK], ["bn8 > uno.GND3", BLACK]]),
   },
   {
-    name: "Dimmer knob", about: "Turn a potentiometer to set an LED's brightness, and watch it on the plotter.",
+    name: "Dimmer knob", level: "Intermediate", about: "Turn a potentiometer to set an LED's brightness, and watch it on the plotter.",
     doc: () => build(`// The knob sets the brightness. Open the Plotter to see it move.
 const int KNOB = A0;
 const int LED = 9;
@@ -124,7 +131,7 @@ void loop() {
     [["uno.D9 > c5", GREEN], ["b10 > bn6", BLACK], ["d22 > bn18", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)], ["e24 > bp21", RED], ["uno.A0 > e23", BLUE, around(20, 0)]]),
   },
   {
-    name: "Night light", about: "A light sensor switches an LED on when it gets dark.",
+    name: "Night light", level: "Intermediate", about: "A light sensor switches an LED on when it gets dark.",
     doc: () => build(`// Lights the LED when the room gets dark. Drag the slider above the sensor.
 const int SENSOR = A0;
 const int LED = 9;
@@ -149,7 +156,7 @@ void loop() {
     [["uno.D9 > c5", GREEN], ["b10 > bn6", BLACK], ["e26 > bn21", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)], ["e20 > bp17", RED], ["uno.A0 > e22", BLUE, around(20, 0)]]),
   },
   {
-    name: "Digit counter", about: "A 7-segment display counts from 0 to 9.",
+    name: "Digit counter", level: "Advanced", about: "A 7-segment display counts from 0 to 9.",
     doc: () => build(`// Counts 0 to 9 on a common cathode 7-segment display.
 const int PINS[7] = {2, 3, 4, 5, 6, 7, 8};   // segments a, b, c, d, e, f, g
 
@@ -195,7 +202,7 @@ void loop() {
     ]),
   },
   {
-    name: "Parking sensor", about: "Beeps faster as something gets closer. Drag the object in front of the sensor.",
+    name: "Parking sensor", level: "Intermediate", about: "Beeps faster as something gets closer. Drag the object in front of the sensor.",
     doc: () => build(`// Beeps faster as something gets closer.
 const int TRIG = 9;
 const int ECHO = 10;
@@ -242,7 +249,7 @@ void loop() {
     [["uno.D9 > e7", GREEN], ["uno.D10 > e8", BLUE], ["e9 > bn7", BLACK], ["e6 > bp4", RED], ["uno.D8 > e21", ORANGE], ["e24 > bn19", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]),
   },
   {
-    name: "Knob-controlled servo", about: "Turn the knob and the servo arm follows it.",
+    name: "Knob-controlled servo", level: "Intermediate", about: "Turn the knob and the servo arm follows it.",
     doc: () => build(`// The servo arm follows the knob.
 #include <Servo.h>
 
@@ -263,7 +270,7 @@ void loop() {
     [["uno.D9 > servo1.SIG", ORANGE, [{ x: 8, y: -3 }, { x: -9, y: -4 }]], ["servo1.VCC > bp1", RED], ["servo1.GND > bn1", BLACK, [{ x: -9, y: -7.5 }]], ["d22 > bn18", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)], ["e24 > bp21", RED], ["uno.A0 > e23", BLUE, around(20, 0)]]),
   },
   {
-    name: "Motion alarm", about: "A light and a buzzer go off when something moves. Press Wave at it once it has warmed up.",
+    name: "Motion alarm", level: "Intermediate", about: "A light and a buzzer go off when something moves. Press Wave at it once it has warmed up.",
     doc: () => build(`// Sounds the alarm when something moves.
 const int SENSOR = 4;
 const int LED = 9;
@@ -296,7 +303,7 @@ void loop() {
     [["uno.D4 > e5", BLUE], ["e4 > bp2", RED], ["e6 > bn4", BLACK], ["uno.D9 > c12", GREEN], ["b17 > bn14", BLACK], ["uno.D8 > e23", ORANGE], ["e26 > bn21", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]),
   },
   {
-    name: "Temperature fan", about: "A battery-powered fan starts when the room gets hot. Drag the temperature up to 28 °C.",
+    name: "Temperature fan", level: "Advanced", about: "A battery-powered fan starts when the room gets hot. Drag the temperature up to 28 °C.",
     doc: () => build(`// Runs a fan when it gets hot.
 #include <DHT.h>
 
@@ -334,5 +341,201 @@ void loop() {
     [["uno.D2 > e6", GREEN], ["e5 > bp3", RED], ["e8 > bn5", BLACK], ["e10 > bp8", RED], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)],
       ["uno.D9 > driver1.ENA", YELLOW, [{ x: 20, y: -4 }, { x: 50, y: -4 }]], ["uno.D8 > driver1.IN1", BLUE, [{ x: 22, y: -3 }, { x: 52, y: -3 }]], ["uno.D7 > driver1.IN2", ORANGE, [{ x: 24, y: -2 }, { x: 54, y: -2 }]],
       ["driver1.OUT1 > fan1.1", GREEN, [{ x: 40, y: -21 }, { x: 40, y: -9.5 }]], ["driver1.OUT2 > fan1.2", BLUE], ["battery1.+ > driver1.12V", RED], ["battery1.- > driver1.GND", BLACK], ["driver1.GND > bn25", BLACK, [{ x: 42, y: -6 }]]]),
+  },
+  {
+    name: "Weather screen", level: "Intermediate", about: "Shows the temperature and humidity on a small LCD. Drag the sliders above the sensor.",
+    doc: () => build(`// Shows the temperature and humidity on an LCD.
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <DHT.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);  // address, columns, rows
+DHT dht(2, DHT11);
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+  dht.begin();
+}
+
+void loop() {
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+  lcd.clear();
+  if (isnan(temperature)) {
+    lcd.print("Check the sensor");
+  } else {
+    lcd.print("Temp: ");
+    lcd.print(temperature, 1);  // one decimal place
+    lcd.print((char)223);       // the degree sign on this screen
+    lcd.print("C");
+    lcd.setCursor(0, 1);        // column 0, second row
+    lcd.print("Humidity: ");
+    lcd.print(humidity, 0);
+    lcd.print("%");
+  }
+  delay(2000);  // the sensor needs 2 seconds between readings
+}
+`, [["climate1", "dht", "b5", { kind: "DHT11" }], ["r1", "resistor", "c6", { ohms: 10_000 }], ["lcd1", "lcd-i2c", "35,4", { address: "0x27", contrast: 0.6 }]],
+    [["uno.D2 > e6", GREEN], ["e5 > bp3", RED], ["e8 > bn5", BLACK], ["e10 > bp8", RED], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)],
+      ["bn25 > lcd1.GND", BLACK, [{ x: 32.6, y: -7 }, { x: 32.6, y: 4 }]], ["bp25 > lcd1.VCC", RED, [{ x: 31.8, y: -6 }, { x: 31.8, y: 5 }]],
+      ["uno.A4 > lcd1.SDA", BLUE, [{ x: 24, y: 22.3 }, { x: 31, y: 22.3 }, { x: 31, y: 6 }]], ["uno.A5 > lcd1.SCL", YELLOW, [{ x: 25, y: 21.6 }, { x: 30.2, y: 21.6 }, { x: 30.2, y: 7 }]]]),
+  },
+  {
+    name: "Distance display", level: "Intermediate", about: "Shows how far away something is as a big number and a bar. Drag the object in front of the sensor.",
+    doc: () => build(`// Shows a distance as a number and a bar on an OLED screen.
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+const int TRIG = 9;
+const int ECHO = 10;
+
+void setup() {
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.setTextColor(SSD1306_WHITE);
+}
+
+// Sends a ping and turns the echo's time into centimetres.
+long readDistance() {
+  digitalWrite(TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG, LOW);
+  long us = pulseIn(ECHO, HIGH, 30000);  // gives up after 30 ms
+  return us / 58;  // 0 means no echo came back
+}
+
+void loop() {
+  long cm = readDistance();
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  if (cm == 0) {
+    display.setTextSize(2);
+    display.print("Nothing");
+  } else {
+    display.setTextSize(4);
+    display.print(cm);
+    display.setTextSize(2);
+    display.print(" cm");
+    int width = constrain(map(cm, 0, 200, 0, 124), 0, 124);
+    display.drawRect(0, 44, 128, 18, SSD1306_WHITE);
+    display.fillRect(2, 46, width, 14, SSD1306_WHITE);
+  }
+  display.display();  // sends the finished picture to the screen
+  delay(100);
+}
+`, [["sonar1", "hc-sr04", "b6"], ["screen1", "oled", "b21", { address: "0x3C" }]],
+    [["uno.D9 > e7", GREEN], ["uno.D10 > e8", ORANGE], ["e9 > bn7", BLACK], ["e6 > bp4", RED], ["e21 > bn17", BLACK], ["e22 > bp18", RED], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)], ["uno.A4 > e24", BLUE, around(24, 0.7)], ["uno.A5 > e23", YELLOW, around(25, 0)]]),
+  },
+  {
+    name: "Tilt level", level: "Advanced", about: "A spirit level with a moving bubble. The sensor and the screen share the same two wires. Drag the pad to tilt it.",
+    doc: () => build(`// A spirit level. The bubble floats to the high side.
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+
+// Both parts are on the same two wires. Their addresses keep them apart.
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+Adafruit_MPU6050 mpu;
+
+void setup() {
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.setTextColor(SSD1306_WHITE);
+  mpu.begin();  // 0x68
+}
+
+void loop() {
+  sensors_event_t a, g, temp;
+  mpu.getEvent(&a, &g, &temp);
+
+  // Flat, x and y are 0. On its side, one of them reaches 9.8.
+  float right = a.acceleration.x;
+  float back = a.acceleration.y;
+  int x = 64 - right * 5;
+  int y = 32 + back * 2.5;
+
+  display.clearDisplay();
+  display.drawRoundRect(0, 0, 128, 64, 8, SSD1306_WHITE);
+  display.drawCircle(64, 32, 11, SSD1306_WHITE);
+  display.fillCircle(x, y, 6, SSD1306_WHITE);
+  if (abs(right) < 0.5 && abs(back) < 0.5) {
+    display.setCursor(49, 52);
+    display.print("Level");
+  }
+  display.display();
+  delay(50);
+}
+`, [["sensor1", "mpu6050", "b4"], ["screen1", "oled", "b21", { address: "0x3C" }]],
+    [["e4 > bp2", RED], ["e5 > bn3", BLACK], ["e21 > bn17", BLACK], ["e22 > bp18", RED], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)], ["uno.A4 > e24", BLUE, around(24, 0.7)], ["uno.A5 > e23", YELLOW, around(25, 0)], ["c24 > c7", BLUE], ["d23 > d6", YELLOW]]),
+  },
+  {
+    name: "Reaction game", level: "Advanced", about: "Press the button as soon as the screen says NOW, and see your time. The knob sets the screen's contrast.",
+    doc: () => build(`// How fast can you press the button?
+#include <LiquidCrystal.h>
+
+LiquidCrystal lcd(12, 11, 5, 4, 3, 2);  // RS, E, D4, D5, D6, D7
+const int BUTTON = 7;
+
+void setup() {
+  pinMode(BUTTON, INPUT_PULLUP);  // reads LOW while pressed
+  lcd.begin(16, 2);               // columns, rows
+}
+
+// Clears the screen and writes one line.
+void say(const char* text) {
+  lcd.clear();
+  lcd.print(text);
+}
+
+void waitForRelease() {
+  while (digitalRead(BUTTON) == LOW) {
+    delay(1);
+  }
+  delay(20);  // a button bounces for a moment
+}
+
+void loop() {
+  say("Press to start");
+  while (digitalRead(BUTTON) == HIGH) {
+    delay(1);
+  }
+  randomSeed(millis());  // you never press at exactly the same moment
+  waitForRelease();
+
+  say("Wait for it...");
+  long pause = random(1500, 4000);
+  unsigned long start = millis();
+  while (millis() - start < pause) {
+    if (digitalRead(BUTTON) == LOW) {
+      say("Too soon!");
+      waitForRelease();
+      delay(1500);
+      return;  // back to the start of loop()
+    }
+  }
+
+  say("NOW!");
+  start = millis();
+  while (digitalRead(BUTTON) == HIGH) {
+  }
+  unsigned long time = millis() - start;
+
+  say("Your time:");
+  lcd.setCursor(0, 1);  // column 0, second row
+  lcd.print(time);
+  lcd.print(" ms");
+  waitForRelease();
+  delay(2500);
+}
+`, [["lcd1", "lcd-1602", "b10"], ["knob1", "potentiometer", "c3", { ohms: 10_000, turn: 0.12 }], ["r1", "resistor", "c24", { ohms: 220 }], ["button1", "pushbutton", "e27"]],
+    [["uno.D12 > e13", ORANGE], ["uno.D11 > e15", YELLOW], ["uno.D5 > e20", GREEN], ["uno.D4 > e21", BLUE], ["uno.D3 > e22", ORANGE], ["uno.D2 > e23", YELLOW], ["uno.D7 > j27", GREEN],
+      ["e10 > bn7", BLACK], ["e14 > bn11", BLACK], ["e11 > bp9", RED], ["e25 > bn21", BLACK], ["d28 > bp25", RED, [{ x: 28.3, y: -17.6 }, { x: 28.3, y: -8 }]], ["j29 > bn24", BLACK], ["e3 > bn1", BLACK], ["e5 > bp3", RED], ["d4 > d12", BLUE], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]),
   },
 ];

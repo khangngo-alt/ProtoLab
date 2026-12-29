@@ -5,7 +5,7 @@ import { OLED_H, OLED_W, type OledView } from "../../runtime/oled";
 
 const Tag = ({ x, y, children, size = 4.6, fill = "#e8f0f8", mid = true }: { x: number; y: number; children: string; size?: number; fill?: string; mid?: boolean }) => <text x={x} y={y} fontSize={size} fill={fill} fontFamily="var(--font-mono)" textAnchor={mid ? "middle" : "start"}>{children}</text>;
 const Holes = ({ at }: { at: [number, number][] }) => <>{at.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="2.6" fill="#c9b45a" stroke="#8c7a34" strokeWidth=".6" />)}</>;
-const Screws = ({ x0, y0, x1, y1 }: { x0: number; y0: number; x1: number; y1: number }) => <>{[[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => <circle key={`${x} ${y}`} cx={x} cy={y} r="3.6" fill="#1b2128" stroke="#c9b45a" strokeWidth="1.2" />)}</>;
+const Screws = ({ at }: { at: [number, number][] }) => <>{at.map(([x, y]) => <circle key={`${x} ${y}`} cx={x} cy={y} r="3.6" fill="#1b2128" stroke="#c9b45a" strokeWidth="1.2" />)}</>;
 
 // ---- the 16x2 screen ----
 const DOT = 2.75, CELL_W = 16, CELL_H = 26, PAD = 8;
@@ -44,7 +44,7 @@ function Glass({ view, x, y }: { view?: LcdView; x: number; y: number }) {
 
 export const LcdI2c = ({ view, contrast }: { view?: LcdView; contrast: number }) => (
   <g>
-    <rect x="-6" y="-50" width="330" height="140" rx="4" fill="#1f7a4d" stroke="#145436" /><Screws x0={2} y0={-42} x1={316} y1={82} />
+    <rect x="-6" y="-50" width="330" height="140" rx="4" fill="#1f7a4d" stroke="#145436" /><Screws at={[[2, -42], [316, -42], [2, 82], [316, 82]]} />
     <Holes at={[[0, 0], [0, 10], [0, 20], [0, 30]]} />
     {["GND", "VCC", "SDA", "SCL"].map((n, i) => <Tag key={n} x={5} y={i * 10 + 1.8} size={5} mid={false}>{n}</Tag>)}
     <Glass view={view} x={34} y={-14} />
@@ -56,7 +56,7 @@ const LEGS = ["VSS", "VDD", "V0", "RS", "RW", "E", "D0", "D1", "D2", "D3", "D4",
 export const Lcd1602 = ({ view }: { view?: LcdView }) => (
   <g>
     {LEGS.map((_, i) => <path key={i} d={`M${i * 10} 0V-6`} stroke="#c9b45a" strokeWidth="2" strokeLinecap="round" />)}
-    <rect x="-10" y="-130" width="320" height="126" rx="4" fill="#1f7a4d" stroke="#145436" /><Screws x0={-2} y0={-122} x1={302} y1={-12} />
+    <rect x="-10" y="-130" width="320" height="126" rx="4" fill="#1f7a4d" stroke="#145436" /><Screws at={[[-2, -122], [302, -122], [302, -12]]} />
     <Holes at={LEGS.map((_, i) => [i * 10, -9])} />
     {LEGS.map((n, i) => <text key={n} x={i * 10} y={-14} fontSize="5" fill="#e8f0f8" fontFamily="var(--font-mono)" transform={`rotate(-90 ${i * 10} -14)`} dy="1.7">{n}</text>)}
     <Glass view={view} x={14} y={-112} />
@@ -80,7 +80,7 @@ const Picture = memo(function Picture({ bits }: { bits: Uint8Array }) {
 export const Oled = ({ view }: { view?: OledView }) => (
   <g>
     {[0, 10, 20, 30].map((x) => <path key={x} d={`M${x} 0V-6`} stroke="#c9b45a" strokeWidth="2" strokeLinecap="round" />)}
-    <rect x="-42" y="-114" width="114" height="110" rx="4" fill="#1d3f78" stroke="#122a52" /><Screws x0={-34} y0={-106} x1={64} y1={-12} />
+    <rect x="-42" y="-114" width="114" height="110" rx="4" fill="#1d3f78" stroke="#122a52" /><Screws at={[[-34, -106], [64, -106], [-34, -12], [64, -12]]} />
     <Holes at={[[0, -9], [10, -9], [20, -9], [30, -9]]} />
     {["GND", "VCC", "SCL", "SDA"].map((n, i) => <Tag key={n} x={i * 10} y={-15} size={4.4}>{n}</Tag>)}
     <rect x="-40" y="-98" width="110" height="70" rx="2" fill="#0a0d10" stroke="#2b333b" />
@@ -97,7 +97,7 @@ export const Tilt = ({ x, y }: { x: number; y: number }) => {
     <g data-tilt={`${x},${y}`}>
       {Array.from({ length: 8 }, (_, i) => <path key={i} d={`M${i * 10} 0V-8`} stroke="#c9b45a" strokeWidth="2" strokeLinecap="round" />)}
       <g transform={lean}>
-        <rect x="-8" y="-66" width="86" height="62" rx="3" fill="#2a4d9c" stroke="#18306a" /><Screws x0={1} y0={-57} x1={69} y1={-57} />
+        <rect x="-8" y="-66" width="86" height="62" rx="3" fill="#2a4d9c" stroke="#18306a" /><Screws at={[[1, -57], [69, -57]]} />
         <Holes at={Array.from({ length: 8 }, (_, i) => [i * 10, -9])} />
         {["VCC", "GND", "SCL", "SDA", "XDA", "XCL", "AD0", "INT"].map((n, i) => <Tag key={n} x={i * 10} y={-15} size={4.2}>{n}</Tag>)}
         <rect x="26" y="-48" width="18" height="18" rx="1" fill="#15191d" stroke="#3a444e" /><circle cx="29.5" cy="-44.5" r="1.2" fill="#8b97a2" />

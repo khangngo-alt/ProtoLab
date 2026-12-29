@@ -7,7 +7,7 @@ import { AccountMenu } from "../lib/AccountMenu";
 import { parseProject, pickFile } from "../lib/files";
 import { Logo, messageOf } from "../lib/Logo";
 import { newProjectDoc } from "../lib/starter";
-import { TEMPLATES } from "../lib/templates";
+import { LEVELS, TEMPLATES } from "../lib/templates";
 import { findDef } from "../parts/registry";
 import { Preview } from "./Preview";
 
@@ -83,20 +83,31 @@ export function Dashboard() {
       </ul>
       <section className="mt-14 border-t border-line pt-8 pb-12">
         <h2 className="text-lg font-semibold">Start from a template</h2>
-        <ul className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {templates.map((t) => (
-            <li key={t.name}>
-              <button className="block w-full rounded-lg text-left hover:bg-panel" disabled={busy} onClick={() => create(t.name, t.doc())}>
-                <span className="dot-grid block h-36 overflow-hidden rounded-lg border border-line p-2"><Preview layout={t.layout} /></span>
-                <span className="mt-2 block px-1 font-medium">{t.name}</span><span className="mt-0.5 block px-1 pb-1 text-sm text-mute">{t.about}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <p className="mt-1 max-w-prose text-sm text-mute">Each one is finished and works. The level says how hard it is to wire by yourself, so to test what you know, start with an empty bench and build one from memory.</p>
+        {LEVELS.map(({ level, about }, i) => (
+          <section key={level} aria-label={`${level} templates`} className="mt-8">
+            <h3 className="flex items-center gap-2 font-semibold"><Bars n={i + 1} />{level}</h3>
+            <p className="mt-0.5 text-sm text-mute">{about}</p>
+            <ul className="mt-3 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {templates.filter((t) => t.level === level).map((t) => (
+                <li key={t.name}>
+                  <button className="block w-full rounded-lg text-left hover:bg-panel" disabled={busy} onClick={() => create(t.name, t.doc())}>
+                    <span className="dot-grid block h-36 overflow-hidden rounded-lg border border-line p-2"><Preview layout={t.layout} /></span>
+                    <span className="mt-2 block px-1 font-medium">{t.name}</span><span className="mt-0.5 block px-1 text-sm text-mute">{t.about}</span>
+                    <span className="mt-1.5 flex items-center gap-1.5 px-1 pb-1.5 text-xs text-mute" data-level={level}><Bars n={i + 1} />{level}, {t.layout.wires.length} wires</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
       </section>
     </div>
   );
 }
+
+/** One to three bars, so the level doesn't depend on colour. */
+const Bars = ({ n }: { n: number }) => <svg aria-hidden width="14" height="12" viewBox="0 0 14 12">{[4, 8, 12].map((h, i) => <rect key={h} x={i * 5} y={12 - h} width="3.5" height={h} rx="1" className={i < n ? "fill-amber" : "fill-line"} />)}</svg>;
 
 interface TileProps { p: ProjectSummary; busy: boolean; rename(p: ProjectSummary, name: string): void; duplicate(p: ProjectSummary): void; remove(p: ProjectSummary): void }
 function Tile({ p, busy, rename, duplicate, remove }: TileProps) {
