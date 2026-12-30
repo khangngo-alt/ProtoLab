@@ -1,7 +1,7 @@
-import { MAX_CHECKPOINTS, ProjectDocSchema, boardOf, type Checkpoint, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
+import { LabProgressSchema, MAX_CHECKPOINTS, ProjectDocSchema, boardOf, type Checkpoint, type LabProgress, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
 import { ConflictError, type ProjectChange, type ProjectStore } from "./types";
 
-const PREFIX = "protolab:project:", CHECKPOINTS = "protolab:checkpoints:";
+const PREFIX = "protolab:project:", CHECKPOINTS = "protolab:checkpoints:", LABS = "protolab:labs";
 type Kept = Checkpoint & { doc: ProjectDoc };
 const FULL = "This browser's storage is full. Create an account to keep saving.";
 
@@ -42,6 +42,19 @@ export class GuestStore implements ProjectStore {
     return this.summary(next);
   }
   async remove(id: string) { this.storage.removeItem(PREFIX + id); this.storage.removeItem(CHECKPOINTS + id); }
+
+  async labs(): Promise<Record<string, LabProgress>> {
+    try {
+      const all = JSON.parse(this.storage.getItem(LABS) ?? "{}") as Record<string, unknown>;
+      return Object.fromEntries(Object.entries(all).flatMap(([lab, p]) => { const r = LabProgressSchema.safeParse(p); return r.success ? [[lab, r.data]] : []; }));
+    } catch { return {}; }
+  }
+  async saveLab(lab: string, progress: LabProgress) {
+    const all = await this.labs();
+    try { this.storage.setItem(LABS, JSON.stringify({ ...all, [lab]: { ...progress, finished: progress.finished || !!all[lab]?.finished } })); } catch { throw new Error(FULL); }
+  }
+  /** Used once the progress has moved to an account. */
+  forgetLabs() { this.storage.removeItem(LABS); }
 
   private kept(id: string): Kept[] { try { return JSON.parse(this.storage.getItem(CHECKPOINTS + id) ?? "[]") as Kept[]; } catch { return []; } }
   private keep(id: string, all: Kept[]) { try { this.storage.setItem(CHECKPOINTS + id, JSON.stringify(all)); } catch { throw new Error(FULL); } }

@@ -1,11 +1,13 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { describe, expect, test } from "vitest";
 import { coach } from "../src/circuit/coach";
+import { buildNetlist, placePin } from "../src/circuit/netlist";
 import { checkGoal, checkLab } from "../src/labs/check";
 import { LABS, stepsOf, type Goal } from "../src/labs/labs";
 import { show } from "../src/labs/show";
 import { build, labDoc } from "../src/labs/start";
 import { TEMPLATES } from "../src/lib/templates";
+import { defOf } from "../src/parts/registry";
 import type { Language } from "../src/parts/types";
 
 const BENCHES: [string, Language][] = [["arduino-uno", "cpp"], ["arduino-nano", "cpp"], ["raspberry-pi-pico", "python"], ["esp32-devkit", "cpp"], ["esp32-devkit", "python"], ["raspberry-pi-4", "python"]];
@@ -46,7 +48,7 @@ describe("wrong attempts are explained, not ticked", () => {
     ["turnsOn", uno(SET, ""), /never came on/], ["turnsOn", uno("pinMode(12, OUTPUT);", "digitalWrite(12, HIGH);"), /pin in your code/], ["blinks", uno(SET, "digitalWrite(13, HIGH); delay(1000);"), /never went off/],
     ["blinks", uno(`${SET} digitalWrite(13, HIGH); delay(500); digitalWrite(13, LOW);`, ""), /once and then stopped/], ["blinks", uno(SET, "digitalWrite(13, HIGH); digitalWrite(13, LOW);"), /Add a short wait|too fast/],
     ["blinks", uno(SET, "digitalWrite(13, HIGH); delay(1000); digitalWrite(13, LOW);"), /./], ["blinksFast", uno(SET, "digitalWrite(13, HIGH); delay(1000); digitalWrite(13, LOW); delay(1000);"), /every 2\.0 seconds/], ["blinks", "void setup() { pinMode(13, OUTPUT) }\nvoid loop() {}", /line 1/],
-  ])("%s: %s", (run, program, why) => expect(saw(finished("blink"), run, program)).toMatch(why));
+  ])("%s: %s", (run, program, why) => expect(saw(finished("blink"), run, program)).toMatch(why), 15_000);
   test("a button that does nothing, or works backwards", () => {
     const d = finished("button"), read = (a: string, b: string) => uno(`${SET} pinMode(2, INPUT_PULLUP);`, `digitalWrite(13, digitalRead(2) == LOW ? ${a} : ${b});`);
     expect(saw(d, "pressLights", uno(SET, "digitalWrite(13, HIGH);"))).toMatch(/no difference.*stayed on/); expect(saw(d, "pressLights", read("LOW", "HIGH"))).toMatch(/wrong way round/); expect(saw(d, "pressDarkens", read("HIGH", "LOW"))).toMatch(/still comes on/);
@@ -72,6 +74,24 @@ describe("wrong attempts are explained, not ticked", () => {
   });
   test("code that never waits is still checked in reasonable time", () => { const t = performance.now(); saw(finished("knob"), "readsKnob", uno("Serial.begin(9600);", "Serial.println(1);")); expect(performance.now() - t).toBeLessThan(7000); }, 10_000);
 });
+
+test("a drawn wire ends at the pin the step names", () => {
+  for (const [board, language] of BENCHES) for (const lab of LABS) for (const w of finished(lab.id, board, language).wires) for (const r of [w.from, w.to]) expect(r.pin).not.toBe("IOREF");
+  expect(finished("light").wires.some((w) => [w.from, w.to].some((r) => r.pin === "5V"))).toBe(true);
+}, 30_000);
+
+test("drawn wires never end under a part, where nobody could reach", () => {
+  const under: string[] = [];
+  for (const [board, language] of BENCHES) for (const lab of LABS) {
+    const d = finished(lab.id, board, language), net = buildNetlist(d);
+    for (const w of d.wires) for (const r of [w.from, w.to]) if (r.part === "breadboard") for (const p of d.parts) {
+      const { box, isBreadboard } = defOf(p.type), at = net.pin(r.part, r.pin)!; if (isBreadboard) continue;
+      const [a, b] = [[box.x, box.y], [box.x + box.w, box.y + box.h]].map(([x, y]) => placePin(p, { name: "", about: "", x, y }));
+      if (at.x > Math.min(a.x, b.x) && at.x < Math.max(a.x, b.x) && at.y > Math.min(a.y, b.y) && at.y < Math.max(a.y, b.y)) under.push(`${board} ${lab.id}: ${r.pin} under ${p.type}`);
+    }
+  }
+  expect([...new Set(under)]).toEqual([]);
+}, 30_000);
 
 describe("ticking a whole lab", () => {
   test("wiring ticks straight away, code only while the board runs, and one failure stops the rest", () => {

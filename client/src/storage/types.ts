@@ -1,4 +1,4 @@
-import type { Checkpoint, Project, ProjectDoc, ProjectSummary } from "@protolab/shared";
+import type { Checkpoint, LabProgress, Project, ProjectDoc, ProjectSummary } from "@protolab/shared";
 
 export interface ProjectChange { revision: number; name?: string; doc?: ProjectDoc }
 /** Where projects live. Guests, the local server and (later) Supabase all look the same to the app. */
@@ -13,6 +13,10 @@ export interface ProjectStore {
   addCheckpoint(id: string, name: string, doc: ProjectDoc): Promise<Checkpoint>;
   getCheckpoint(id: string, checkpoint: string): Promise<ProjectDoc>;
   removeCheckpoint(id: string, checkpoint: string): Promise<void>;
+  /** Progress in the Guided Labs, by lab. */
+  labs(): Promise<Record<string, LabProgress>>;
+  /** Saves progress in one lab. A lab that was finished once stays finished. */
+  saveLab(lab: string, progress: LabProgress): Promise<void>;
 }
 export class ConflictError extends Error {
   constructor(readonly revision: number) { super("This project was changed in another tab."); }

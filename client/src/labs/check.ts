@@ -11,7 +11,7 @@ export interface Result { ok: boolean; saw?: string }
 const yes: Result = { ok: true }, no = (saw?: string): Result => ({ ok: false, ...(saw && { saw }) });
 const LIT = 0.02, STEP = 10;
 /** Real time a check may take. Code can be written that gives the simulator endless work. */
-const PATIENCE_MS = 5000;
+const PATIENCE_MS = 4000;
 class TooSlow extends Error {}
 class Broken extends Error {}
 

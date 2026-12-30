@@ -1,4 +1,4 @@
-import type { ProjectDoc, ProjectSummary } from "@protolab/shared";
+import type { LabProgress, ProjectDoc, ProjectSummary } from "@protolab/shared";
 import { Copy, FileUp, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -9,6 +9,8 @@ import { Logo, messageOf } from "../lib/Logo";
 import { newProjectDoc } from "../lib/starter";
 import { LEVELS, TEMPLATES } from "../lib/templates";
 import { findDef } from "../parts/registry";
+import { startLab } from "../labs/open";
+import { Labs } from "./Labs";
 import { NewProject } from "./NewProject";
 import { Preview } from "./Preview";
 
@@ -23,16 +25,28 @@ export function Dashboard() {
   const go = useNavigate();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [guest, setGuest] = useState<ProjectSummary[]>([]);
+  const [labs, setLabs] = useState<Record<string, LabProgress>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const templates = useMemo(() => TEMPLATES.map((t) => ({ ...t, layout: t.doc() })), []);
 
+  /** Moves progress made as a guest into the account. `moved` says what each project is called there. */
+  const moveLabs = useCallback(async (moved: Map<string, string>) => {
+    const mine = await store.labs();
+    for (const [lab, p] of Object.entries(await guestStore.labs())) {
+      const was = mine[lab], better = !was || (!was.finished && p.done > was.done);
+      if (better || p.finished) await store.saveLab(lab, better ? { ...p, project: moved.get(p.project) ?? p.project } : { ...was, finished: true });
+    }
+    guestStore.forgetLabs();
+  }, [store]);
   const load = useCallback(async () => {
     try {
-      setProjects(await store.list());
-      setGuest(store.kind === "account" ? await guestStore.list() : []);
+      const left = store.kind === "account" ? await guestStore.list() : [];
+      if (store.kind === "account" && !left.length && Object.keys(await guestStore.labs()).length) await moveLabs(new Map());
+      setProjects(await store.list()); setLabs(await store.labs());
+      setGuest(left);
     } catch (e) { setError(messageOf(e)); }
-  }, [store]);
+  }, [store, moveLabs]);
   useEffect(() => { void load(); }, [load]);
 
   const act = async (job: () => Promise<unknown>) => {
@@ -49,11 +63,14 @@ export function Dashboard() {
   });
   const importGuest = () => act(async () => {
     // Each local copy is removed only once its upload has succeeded.
+    const moved = new Map<string, string>();
     for (const { id } of guest) {
       const p = await guestStore.get(id), made = await store.create(p.name, p.doc);
       for (const c of (await guestStore.listCheckpoints(id)).reverse()) await store.addCheckpoint(made.id, c.name, await guestStore.getCheckpoint(id, c.id));
+      moved.set(id, made.id);
       await guestStore.remove(id);
     }
+    await moveLabs(moved);
     await load();
   });
   const rename = (p: ProjectSummary, name: string) => act(async () => { await store.update(p.id, { revision: p.revision, name }); await load(); });
@@ -78,10 +95,11 @@ export function Dashboard() {
           <button className="btn btn-main" onClick={importGuest} disabled={busy}>Move to my account</button>
         </div>
       )}
-      {projects?.length === 0 && <p className="mt-6 text-mute">Nothing here yet. Start with an empty bench, or pick a finished circuit below and change it.</p>}
+      {projects?.length === 0 && <p className="mt-6 text-mute">Nothing here yet. Try the first Guided Lab, start with an empty bench, or pick a finished circuit below and change it.</p>}
       <ul className="mt-6 grid gap-x-5 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
         {projects?.map((p) => <Tile key={p.id} p={p} busy={busy} rename={rename} duplicate={duplicate} remove={remove} />)}
       </ul>
+      <Labs progress={labs} projects={projects ?? []} busy={busy} start={(lab, board) => void act(async () => { go(`/project/${await startLab(store, lab, board)}`); })} resume={(p) => go(`/project/${p}`)} />
       <section className="mt-14 border-t border-line pt-8 pb-12">
         <h2 className="text-lg font-semibold">Start from a template</h2>
         <p className="mt-1 max-w-prose text-sm text-mute">Each one is finished and works. The level says how hard it is to wire by yourself, so to test what you know, start with an empty bench and build one from memory.</p>

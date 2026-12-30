@@ -6,7 +6,7 @@ import { formatOhms } from "../parts/resistor";
 import { codePins, pinsOf } from "./codePins";
 import { addWire, colorName, editWire, hitTest, removeItems, setProp } from "../workbench/edit";
 import { bridgeResistor, insertResistor, protectLegs } from "./fixes";
-import { starter } from "../lib/starter";
+import { firstFile } from "../lib/starter";
 import { POSITION } from "../parts/pi4";
 import { mcpWanted, MCP_LEGS, mixedUp } from "./piChecks";
 import { analogOn, analogSpots, isJoined, pinBehind, pinOn } from "./partChecks";
@@ -420,7 +420,7 @@ function forFinding(s: State, f: Finding): Advice {
       const near = s.doc.parts.filter((p) => p.type === "resistor" && f.wires.length), pairs = near.flatMap((a) => near.filter((b) => b !== a && Number(a.props.ohms) > Number(b.props.ohms)).map((b) => setProp(setProp(s.doc, a.id, "ohms", Number(b.props.ohms)), b.id, "ohms", Number(a.props.ohms))));
       return { ...base, topic: "levels", praise: "A voltage divider is the right idea.", moves: pairs.map((d) => cure("Swap the two resistors", d)).find((m) => m.length) ?? [] };
     }
-    case "wrong-python": return { ...base, topic: "python", moves: cure("Replace it with a first program", { ...s.doc, files: [starter(spec, "python"), ...s.doc.files.slice(1)] }) };
+    case "wrong-python": return { ...base, topic: "python", moves: cure("Replace it with a first program", { ...s.doc, files: [firstFile(s.doc, spec, "python"), ...s.doc.files.slice(1)] }) };
     case "no-analog": return { ...base, topic: "adc" };
     case "pin-numbering": {
       const file = s.doc.files[0], swap = (content: string | null): Move[] => (content === null || content === file.content ? [] : cure(f.title.startsWith("The code") ? "Add GPIO.setmode(GPIO.BCM)" : f.title.startsWith("Position") ? "Count by GPIO number" : "Change the numbers in the code", { ...s.doc, files: [{ ...file, content }, ...s.doc.files.slice(1)] }));

@@ -25,13 +25,18 @@ function holes(doc: ProjectDoc, net: Netlist) {
   return { all, open: (p: PlacedPin) => !full.has(cell(p.x, p.y)) };
 }
 
+type Spot = { x: number; y: number };
+/** Points along a wire, about a hole apart. */
+const along = (a: Spot, b: Spot): Spot[] => { const n = Math.max(1, Math.round(Math.hypot(a.x - b.x, a.y - b.y))); return Array.from({ length: n + 1 }, (_, i) => ({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n })); };
+const wirePoints = (doc: ProjectDoc, net: Netlist): Spot[] => doc.wires.flatMap((w) => { const all = [net.pin(w.from.part, w.from.pin), ...w.bends, net.pin(w.to.part, w.to.pin)].filter((p) => p !== undefined && p !== null); return all.slice(1).flatMap((p, i) => along(all[i], p)); });
+
 /** Finds rows for a part where its legs touch only what they should. */
 function put(doc: ProjectDoc, n: Extract<Need, { place: string }>): ProjectDoc | null {
   const rest = n.move ? { ...doc, parts: doc.parts.filter((p) => p.id !== n.move) } : doc, net = buildNetlist(rest), def = defOf(n.place), { all, open } = holes(rest, net);
   const old = doc.parts.find((p) => p.id === n.move), id = n.move ?? freshId(n.place);
   const busy = new Set(net.pins.filter((p) => !isBreadboard(rest, p.ref.part)).map((p) => p.strip));
   for (const w of rest.wires) for (const r of [w.from, w.to]) { const p = net.pin(r.part, r.pin); if (p) busy.add(p.strip); }
-  const others = rest.parts.filter((p) => !findDef(p.type)?.isBreadboard).map(boxOf), wires = rest.wires.flatMap((w) => [w.from, w.to]).map((r) => net.pin(r.part, r.pin)!).filter(Boolean);
+  const others = rest.parts.filter((p) => !findDef(p.type)?.isBreadboard).map(boxOf), wires = wirePoints(rest, net);
   const target = n.at && net.pins.filter((p) => p.net === n.at!.net), high = def.type === "hc-sr04" || def.type === "potentiometer";
   let best: { part: Part; cost: number } | null = null;
   for (const rotation of def.pins.length === 2 && n.at ? [0, 90, 180, 270] as const : [0] as const) for (const h of all.values()) {
@@ -47,7 +52,7 @@ function put(doc: ProjectDoc, n: Extract<Need, { place: string }>): ProjectDoc |
     const near = target ? Math.min(...legs.map(({ hole }) => Math.min(...target.map((t) => Math.hypot(t.x - hole!.x, t.y - hole!.y))))) : 0;
     // New circuits read best from left to right with a little air between parts. Sensors and knobs go at the top, where their bodies have room.
     const upper = /^[a-e]/.test(h.ref.pin), row = h.ref.pin[0], wide = { ...box, left: box.left - 1, right: box.right + 1 };
-    const cost = others.reduce((s, o) => s + overlap(box, o) * 40 + overlap(wide, o) * 4, 0) + covers * 60 + near * 3 + (high === upper ? 0 : 25) + (row === (high ? "b" : "g") ? 0 : 2) + (rotation === 0 ? 0 : 6) + Math.abs(h.x - 8) * 0.15;
+    const cost = others.reduce((s, o) => s + overlap(box, o) * 40 + overlap(wide, o) * 4, 0) + covers * 20 + near * 3 + (high === upper ? 0 : 25) + (row === (high ? "b" : "g") ? 0 : 2) + (rotation === 0 ? 0 : 6) + Math.abs(h.x - 8) * 0.15;
     if (!best || cost < best.cost) best = { part, cost };
   }
   if (!best) return null;
@@ -60,21 +65,24 @@ function link(doc: ProjectDoc, [a, b]: [PinRef, PinRef], instead?: string): Proj
   const net = buildNetlist(doc), { open } = holes(doc, net), bodies = doc.parts.filter((p) => !findDef(p.type)?.isBreadboard).map(boxOf), board = boardPart(doc)?.id;
   /** Where a wire can touch this connection: an empty hole, or a header pin on a board that isn't pushed in. */
   const spots = (r: PinRef) => {
-    const at = net.pin(r.part, r.pin)!;
-    const free = net.pinsOnNet(at.net).filter((p) => (isBreadboard(doc, p.ref.part) ? open(p) : p.ref.part === board ? !findDef(doc.parts.find((x) => x.id === board)!.type)?.pluggable : false));
+    const at = net.pin(r.part, r.pin)!, type = doc.parts.find((x) => x.id === r.part)!.type;
+    const printed = (pin: string) => { const d = findDef(type)?.pins.find((x) => x.name === pin); return d?.label ?? pin; };
+    const free = net.pinsOnNet(at.net).filter((p) => (isBreadboard(doc, p.ref.part) ? open(p) : p.ref.part === board ? /* The Uno's IOREF is 5V too, but the step says 5V. */ (r.part !== board || printed(p.ref.pin) === printed(r.pin)) && !findDef(doc.parts.find((x) => x.id === board)!.type)?.pluggable : false));
     return free.length ? free : [at];
   };
-  const hidden = (p: PlacedPin) => (isBreadboard(doc, p.ref.part) && bodies.some((o) => p.x > o.left && p.x < o.right && p.y > o.top && p.y < o.bottom) ? 12 : 0);
-  const from = spots(a), to = spots(b);
+  const hidden = (p: PlacedPin) => (isBreadboard(doc, p.ref.part) && bodies.some((o) => p.x > o.left && p.x < o.right && p.y > o.top && p.y < o.bottom) ? 100 : 0);
+  const from = spots(a), to = spots(b), laid = wirePoints(instead ? { ...doc, wires: doc.wires.filter((w) => w.id !== instead) } : doc, net);
+  /** How much of a wire here would lie on top of another. Crossing one is fine. */
+  const hides = (x: Spot, y: Spot) => Math.max(0, along(x, y).filter((p) => laid.some((q) => Math.abs(p.x - q.x) < 0.6 && Math.abs(p.y - q.y) < 0.6)).length - 1) * 1.5;
   const old = instead ? doc.wires.find((w) => w.id === instead) : undefined;
   if (old) {
     // Only the end on the wrong pin moves. That is the one that isn't on the part's side.
     const mine = net.pin(a.part, a.pin)!.strip, stays = net.pin(old.from.part, old.from.pin)!.strip === mine ? "from" : "to", fixed = net.pin(old[stays].part, old[stays].pin)!;
-    const end = to.map((p) => ({ p, d: Math.hypot(p.x - fixed.x, p.y - fixed.y) + hidden(p) })).sort((x, y) => x.d - y.d)[0].p;
+    const end = to.map((p) => ({ p, d: Math.hypot(p.x - fixed.x, p.y - fixed.y) + hidden(p) + hides(fixed, p) })).sort((x, y) => x.d - y.d)[0].p;
     return editWire(doc, old.id, { [stays === "from" ? "to" : "from"]: end.ref, bends: [], color: "#f5b83d" });
   }
   let best: { x: PlacedPin; y: PlacedPin; d: number } | null = null;
-  for (const x of from) for (const y of to) { const d = Math.hypot(x.x - y.x, x.y - y.y) + hidden(x) + hidden(y); if (!best || d < best.d) best = { x, y, d }; }
+  for (const x of from) for (const y of to) { const d = Math.hypot(x.x - y.x, x.y - y.y) + hidden(x) + hidden(y) + hides(x, y); if (!best || d < best.d) best = { x, y, d }; }
   return best && addWire(doc, best.x.ref, best.y.ref, []);
 }
 
