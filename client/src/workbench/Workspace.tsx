@@ -35,7 +35,13 @@ import { ShoppingList } from "./ShoppingList";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Language } from "../parts/types";
 import { matchCode, speak } from "../lib/starter";
-import { addPart, freeSpot, swapBoard } from "./edit";
+import { addPart, addShape, freeSpot, swapBoard } from "./edit";
+import { MAX_SHAPES, type Shape } from "@protolab/shared";
+import { makeShape, MM, type OwnKind } from "../bench3d/shapes/kinds";
+import { boundsOf } from "../bench3d/shapes/panels";
+import { ImportWindow, MODEL_FILES } from "../bench3d/shapes/ImportWindow";
+import { makeModel, noRoom } from "../bench3d/shapes/model";
+import { bounds } from "./Scene";
 import { useTitle } from "../lib/useTitle";
 import { hasUnsaved, saveNow, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
@@ -83,6 +89,7 @@ export default function Workspace() {
   /** The Gemini window, and whether a question is out there waiting for its answer. */
   const [gemini, setGemini] = useState<Opening | null>(null), [awaiting, setAwaiting] = useState(false);
   useEffect(() => { setGemini(null); setAwaiting(false); }, [id]);
+  const [modelFile, setModelFile] = useState<File | null>(null);
   const [planning, setPlanning] = useState<Asked | null>(null);
   /** The pin picked in the Signals tab, ringed on the bench. */
   const [marked, setMarked] = useState<string | null>(null);
@@ -189,6 +196,16 @@ export default function Workspace() {
     edit((d) => { const at = freeSpot(d, type), r = addPart(schematic ? keepPlaces(d, diagram(d, net)) : d, type, at.x, at.y); made = r.id; return r.doc; });
     select(made);
   };
+  /** Shapes are made in the 3D view, so adding one opens it. */
+  const full = () => { const over = (doc.shapes?.length ?? 0) >= MAX_SHAPES; if (over) setNote(`A project can have ${MAX_SHAPES} shapes. Delete one to add another.`); return over; };
+  const putShape = (s: Shape) => { if (seen !== "3d") look("3d"); edit((d) => addShape(d, s)); select(s.id); };
+  /** Beside everything that's there, level with its middle. */
+  const beside = (w: number) => {
+    const b = bounds(doc), all = (doc.shapes ?? []).map(boundsOf); if (!doc.parts.length && !all.length) return { x: 0, z: 0 };
+    return { x: Math.ceil(Math.max(...(doc.parts.length ? [(b.x + b.w) * MM] : []), ...all.map((a) => a.max[0])) + 12 + w / 2), z: Math.round(doc.parts.length ? (b.y + b.h / 2) * MM : (all[0].min[2] + all[0].max[2]) / 2) };
+  };
+  const makeOne = (kind: OwnKind) => { if (full()) return; const s = makeShape(kind, 0, 0); putShape({ ...s, ...beside(s.w) }); };
+  const importModel = (f: File | null | undefined) => { if (f && !full()) setModelFile(f); };
   const nextLab = async (next: string) => {
     try { await close(); go(`/project/${await startLab(store, next, boardOf(doc) ?? "arduino-uno", doc.files[0].language)}`); } catch (e) { setNote(messageOf(e)); }
   };
@@ -261,12 +278,12 @@ export default function Workspace() {
       <main className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
       <h1 className="sr-only">{name.trim() || "Untitled project"}</h1>
       <Group orientation="horizontal" className="h-full min-w-[740px]">
-        <Panel defaultSize={230} minSize={200} maxSize={360}><Drawer add={add} explain={explain} board={boardOf(doc)} /></Panel>
+        <Panel defaultSize={230} minSize={200} maxSize={360}><Drawer shapes={canShow3d() ? { first: seen === "3d", add: makeOne, importModel: () => void pickFile(MODEL_FILES).then(importModel) } : null} add={add} explain={explain} board={boardOf(doc)} /></Panel>
         <Handle />
         <Panel minSize={250}>
           <div className="relative h-full">
             {schematic ? <SchematicView key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} />
-              : seen === "3d" ? <Suspense fallback={<p role="status" className="grid h-full place-items-center text-mute">Opening the 3D view…</p>}><View3D key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} fail={flat} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Suspense>
+              : seen === "3d" ? <Suspense fallback={<p role="status" className="grid h-full place-items-center text-mute">Opening the 3D view…</p>}><View3D key={id} importModel={importModel} full={full} explain={explain} swap={swap} net={net} fault={fault} hint={hint} fail={flat} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Suspense>
               : <Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} />}
             <div role="radiogroup" aria-label="View" className="absolute top-3 right-3 z-10 flex rounded-md border border-line bg-panel p-0.5 text-sm">
               {([["bench", "Breadboard"], ["schematic", "Schematic"], ["3d", "3D"]] as const).map(([k, label]) => <button key={k} role="radio" aria-checked={seen === k} onClick={() => look(k)} className={`h-7 rounded px-2.5 ${seen === k ? "bg-raised text-ink" : "text-mute hover:text-ink"}`}>{label}</button>)}
@@ -322,6 +339,7 @@ export default function Workspace() {
       </Group>
       </main>
       {gemini && <GeminiWindow start={gemini} doc={doc} error={sim.error} advice={advice} onCopied={() => setAwaiting(true)} use={useCode} run={() => sim.start(useProject.getState().doc!)} close={() => setGemini(null)} />}
+      {modelFile && <ImportWindow file={modelFile} close={() => setModelFile(null)} add={(p, scale, called) => { const s = makeModel(p, scale, called, 0, 0), next = { ...s, ...beside(s.w) }, why = noRoom(doc, next); if (!why) putShape(next); return why; }} />}
       {planning && <PlanPage asked={planning} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} leaving open={(idea, how) => void openPlanned(idea, how)} tryIt={(type) => { setPlanning(null); void tryIt(type); }} close={() => setPlanning(null)} />}
     </div>
   );

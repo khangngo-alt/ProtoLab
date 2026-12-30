@@ -12,8 +12,8 @@ import { useSim } from "../runtime/useSim";
 import { turnOf } from "../parts/potentiometer";
 import { sideOf } from "../parts/slideSwitch";
 import { useSound } from "../runtime/sound";
-import { carry } from "../workbench/carry";
-import { addPart, addWire, editWire, movePart, moveWireEnd, removeItems, rotatePart, setProp, type WireEnd } from "../workbench/edit";
+import { carry, SHAPE_MIME } from "../workbench/carry";
+import { addPart, addShape, addWire, editShape, editWire, movePart, moveWireEnd, removeItems, rotatePart, setProp, type WireEnd } from "../workbench/edit";
 import { Inspector, PressField, RangeField, RemoteKeys } from "../workbench/Inspector";
 import { Meter, PROBE_COLOR, type Probe, type Probes } from "../workbench/Meter";
 import { differences, type Marks } from "../workbench/Scene";
@@ -29,6 +29,10 @@ import { landing, onPlane, pinOnRay, tipsOf, turnFrom } from "./pick";
 import { LAMPS, lamps, yaw } from "./live";
 import { BOARD_TOP, extent, footing, modelOf, tipOf, wireLine, type V3 } from "./models";
 import { Moving, TILTS } from "./Moving";
+import { misfits } from "./shapes/fit";
+import { isOwnKind, makeShape, MM } from "./shapes/kinds";
+import { Clashes, Outline3D, Shape3D } from "./shapes/Shape3D";
+import { ShapePanel } from "./shapes/ShapePanel";
 import { Body } from "./Shapes";
 import { choppy, ENOUGH } from "./pace";
 import { reducedMotion } from "./support";
@@ -136,6 +140,7 @@ class Guard extends Component<{ fail(): void; children: ReactNode }, { broke: bo
 type Drag = { sx: number; sy: number; moved: boolean; under: Under; aim: PlacedPin | null } & (
   | { kind: "click" | "press" }
   | { kind: "part"; id: string; /** The height it is held at, and where on it. */ y: number; from: V3; x0: number; y0: number }
+  | { kind: "shape"; id: string; y: number; from: V3; x0: number; z0: number }
   | { kind: "turn"; id: string; turn: number }
   | { kind: "bend"; wire: string; index: number; fresh: boolean; y: number }
   | { kind: "end"; at: WireEnd });
@@ -161,7 +166,7 @@ function Suggestion({ doc, next }: { doc: ProjectDoc; next: ProjectDoc }) {
 const nothing = () => {};
 
 /** The project in 3D. It shows and changes the same project as the bench, and runs it the same way. */
-export default function View3D({ net, fault, hint, fail, swap, explain, ghost: shown, marked }: { /** The project as a suggestion would leave it. */ ghost: ProjectDoc | null; /** The pin picked in the Signals tab. */ marked: string | null; net: Netlist; fault: Marks; hint: Marks; fail(): void; /** Puts another board in place of the one on the bench. */ swap(type: string): void; explain(type: string): void }) {
+export default function View3D({ importModel, full, net, fault, hint, fail, swap, explain, ghost: shown, marked }: { /** The project as a suggestion would leave it. */ ghost: ProjectDoc | null; /** The pin picked in the Signals tab. */ marked: string | null; /** Reads a model that was dropped here. */ importModel(file: File): void; /** Whether another shape would be too many. It says so. */ full(): boolean; net: Netlist; fault: Marks; hint: Marks; fail(): void; /** Puts another board in place of the one on the bench. */ swap(type: string): void; explain(type: string): void }) {
   const { doc: maybe, selected, select, edit, checkpoint, undo, redo, past, future } = useProject(), doc = maybe!;
   const { status, snapshot, act, interact } = useSim(), running = status === "running", { muted, toggle: toggleMute } = useSound();
   const box = useRef<HTMLDivElement>(null), eye = useRef<Eye | null>(null), look = useRef<Look | null>(null), drag = useRef<Drag | null>(null);
@@ -179,7 +184,8 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
     const spots = doc.parts.filter((p) => PRESSED.has(p.type)).map((p) => ({ id: p.id, p: p.type === "pushbutton" ? point(p, foot.get(p.id)!, 1, 1.9, 1.5) : point(p, foot.get(p.id)!, 0, 0.6, -2.6) }));
     const chips = doc.parts.filter((p) => defOf(p.type).fields.some((f) => f.live && LIVE.has(f.kind))).map((p) => ({ id: p.id, p: above(p, foot.get(p.id)!) }));
     return { foot, fresh: room(doc), lines, spots, chips, tips: tipsOf(doc, net, foot) };
-  }, [doc.parts, doc.wires, net]);
+  }, [doc.parts, doc.wires, doc.shapes, net]);
+  const shapes = doc.shapes ?? [], wrong = useMemo(() => misfits(doc), [doc.parts, doc.shapes]); // eslint-disable-line react-hooks/exhaustive-deps
   // The table and the light keep still while something is being moved.
   const lastSpace = useRef(fresh); if (!busy) lastSpace.current = fresh; const space = lastSpace.current;
   const board = boardPart(doc), liveNets = new Set<number>();
@@ -187,8 +193,8 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
   const { smoke, sparks } = troubles(doc, snapshot);
 
   // A part added from the list can land outside a view that was moved by hand.
-  const known = useRef(new Set(doc.parts.map((p) => p.id))), dropped = useRef(false);
-  useEffect(() => { const made = doc.parts.some((p) => !known.current.has(p.id) && p.id === selected); known.current = new Set(doc.parts.map((p) => p.id)); if (made && !dropped.current) eye.current?.show(); dropped.current = false; }, [doc.parts, selected]);
+  const known = useRef(new Set([...doc.parts, ...(doc.shapes ?? [])].map((p) => p.id))), dropped = useRef(false);
+  useEffect(() => { const all = [...doc.parts, ...(doc.shapes ?? [])], made = all.some((p) => !known.current.has(p.id) && p.id === selected); known.current = new Set(all.map((p) => p.id)); if (made && !dropped.current) eye.current?.show(); dropped.current = false; }, [doc.parts, doc.shapes, selected]);
 
   const press = useCallback((id: string) => { eye.current?.hold(true); setHeld(id); interact(id, { pressed: true }); }, [interact]);
   const heldNow = useRef(held); heldNow.current = held;
@@ -197,12 +203,20 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
 
   const wire = doc.wires.find((w) => w.id === selected);
   const typeOf = (id: string) => doc.parts.find((p) => p.id === id)?.type ?? "";
+  /** What the pointer is on, with only the nearest of a part, a wire and a shape. While wiring, it looks through shapes. */
+  const see = (x: number, y: number): Under | undefined => {
+    const u = look.current?.(x, y); if (!u?.shape) return u;
+    if (from || loose || placing || drag.current?.kind === "end") return { ...u, shape: null };
+    const near = u.shape.far; if ((u.part && u.part.far <= near) || (u.wire && u.wire.far <= near)) return { ...u, shape: null };
+    return { ...u, part: null, wire: null };
+  };
   /** The pin a click here would mean. A plug hides its pin, so it stands for it. */
   const aimAt = (u: Under): PlacedPin | null => {
     if (u.wire?.end && !(u.part && u.part.far < u.wire.far)) { const w = doc.wires.find((x) => x.id === u.wire!.id); if (w) return net.pin(w[u.wire.end].part, w[u.wire.end].pin) ?? null; }
     // A wire in front of a hole is what was meant, unless another wire is being placed.
     if (u.wire?.on && !from && !loose && !placing && !(u.part && u.part.far < u.wire.far)) return null;
     const part = u.part && doc.parts.find((p) => p.id === u.part!.id);
+    if (u.shape) return null;
     return pinOnRay(tips, u.ray, u.part && { far: u.part.far, part: u.part.id, own: !!part && !isBig(part) && (!!from || !!loose || !!placing || selected === part.id) });
   };
   const tipOfPin = (p: PlacedPin): V3 => tipOf(doc, foot, p);
@@ -210,13 +224,15 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
   const down = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !look.current) return;
     (document.activeElement as HTMLElement | null)?.blur(); e.currentTarget.focus({ preventScroll: true });
-    const under = look.current(e.clientX, e.clientY), aim = aimAt(under), base = { sx: e.clientX, sy: e.clientY, moved: false, under, aim }, take = (d: Drag) => { drag.current = d; eye.current?.hold(true); e.currentTarget.setPointerCapture(e.pointerId); };
+    const under = see(e.clientX, e.clientY)!, aim = aimAt(under), base = { sx: e.clientX, sy: e.clientY, moved: false, under, aim }, take = (d: Drag) => { drag.current = d; eye.current?.hold(true); e.currentTarget.setPointerCapture(e.pointerId); };
     drag.current = { ...base, kind: "click" };
     if (from || placing) return;
     if (under.bend && wire) { take({ ...base, kind: "bend", wire: wire.id, index: under.bend.index, fresh: under.bend.fresh, y: under.bend.at[1] }); return; }
     // A wire lying across a button mustn't stop it being pressed.
     if (running && under.part?.piece === "press") { take({ ...base, kind: "press" }); press(under.part.id); return; }
     if (under.wire?.end && !(under.part && under.part.far < under.wire.far)) { take({ ...base, kind: "end", at: { wire: under.wire.id, end: under.wire.end } }); return; }
+    const held = under.shape && shapes.find((s) => s.id === under.shape!.id);
+    if (held && !under.bend) { if (selected === held.id) take({ ...base, kind: "shape", id: held.id, y: under.shape!.at[1], from: under.shape!.at, x0: held.x, z0: held.z }); return; }
     if (aim || !under.part || (under.wire && under.wire.far < under.part.far)) return;
     const part = doc.parts.find((p) => p.id === under.part!.id)!;
     if (isBig(part) && selected !== part.id) return;
@@ -228,29 +244,31 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
   const waiting = useRef(0); useEffect(() => () => cancelAnimationFrame(waiting.current), []);
   const move = (e: RPointerEvent<HTMLDivElement>) => {
     const { clientX: x, clientY: y } = e, d = drag.current;
-    if (d && !d.moved) { if (Math.hypot(x - d.sx, y - d.sy) < SLOP) return; d.moved = true; if (d.kind === "part" || d.kind === "turn" || d.kind === "bend") { checkpoint(); eye.current?.stay(); setBusy(true); } if (d.kind === "end") setLoose(d.at); setHover((h) => ({ ...h, pin: null })); }
+    if (d && !d.moved) { if (Math.hypot(x - d.sx, y - d.sy) < SLOP) return; d.moved = true; if (d.kind === "part" || d.kind === "shape" || d.kind === "turn" || d.kind === "bend") { checkpoint(); eye.current?.stay(); setBusy(true); } if (d.kind === "end") setLoose(d.at); setHover((h) => ({ ...h, pin: null })); }
     if (d && (d.kind === "click" || d.kind === "press")) return;
     if (d?.kind === "turn") { edit((now) => setProp(now, d.id, "turn", Math.round(turnFrom(d.turn, x - d.sx, y - d.sy) * 1000) / 1000), false); return; }
     cancelAnimationFrame(waiting.current); waiting.current = requestAnimationFrame(() => {
-      const u = look.current?.(x, y); if (!u || drag.current !== d) return;
+      const u = see(x, y); if (!u || drag.current !== d) return;
+      if (d?.kind === "shape") { const p = onPlane(u.ray, d.y); if (p) edit((now) => editShape(now, d.id, { x: Math.round(d.x0 + (p[0] - d.from[0]) * MM), z: Math.round(d.z0 + (p[2] - d.from[2]) * MM) }), false); return; }
       if (d?.kind === "part") { const p = onPlane(u.ray, d.y); if (p) edit((now) => movePart(now, d.id, d.x0 + p[0] - d.from[0], d.y0 + p[2] - d.from[2]), false); return; }
       if (d?.kind === "bend") { const p = onPlane(u.ray, d.y), { index, fresh } = d; if (p) { edit((now) => editWire(now, d.wire, { bends: withBend(now.wires.find((w) => w.id === d.wire)!.bends, index, fresh, { x: p[0], y: p[2] }) }), false); d.fresh = false; } return; }
       const pin = u.bend && !from && !placing ? null : aimAt(u), r = box.current!.getBoundingClientRect();
       if (d || from) setTip(pin ? tipOfPin(pin) : onPlane(u.ray, BOARD_TOP));
-      const nearWire = u.wire && !(u.part && u.part.far < u.wire.far), part = u.part && doc.parts.find((p) => p.id === u.part!.id), on = u.bend && !from && !placing ? "grab" : running && u.part?.piece === "press" ? "pointer" : nearWire && !from && !placing ? (u.wire!.end ? "grab" : "pointer") : pin ? null : u.part?.piece === "dial" ? "turn" : u.part?.piece === "slide" ? "pointer" : part && (!isBig(part) || selected === part.id) ? "grab" : null;
+      const nearWire = u.wire && !(u.part && u.part.far < u.wire.far), part = u.part && doc.parts.find((p) => p.id === u.part!.id), on = u.bend && !from && !placing ? "grab" : u.shape ? (selected === u.shape.id ? "grab" : "pointer") : running && u.part?.piece === "press" ? "pointer" : nearWire && !from && !placing ? (u.wire!.end ? "grab" : "pointer") : pin ? null : u.part?.piece === "dial" ? "turn" : u.part?.piece === "slide" ? "pointer" : part && (!isBig(part) || selected === part.id) ? "grab" : null;
       setHover((h) => (h.pin?.index === pin?.index && h.on === on && (!pin || h.pin) ? h : { pin, on, x: x - r.left, y: y - r.top }));
     });
   };
   const up = (e: RPointerEvent<HTMLDivElement>) => {
     const d = drag.current; if (!d || e.button !== 0) return;
     cancelAnimationFrame(waiting.current);
-    if (d.kind === "end" && d.moved) { const u = look.current?.(e.clientX, e.clientY), to = u && aimAt(u); if (to) edit((now) => moveWireEnd(now, net, d.at.wire, d.at.end, to.ref)); }
+    if (d.kind === "end" && d.moved) { const u = see(e.clientX, e.clientY), to = u && aimAt(u); if (to) edit((now) => moveWireEnd(now, net, d.at.wire, d.at.end, to.ref)); }
     else if (!d.moved && d.kind !== "press" && d.kind !== "bend") {
       const { part, wire } = d.under;
       if (placing) { if (d.aim) { setProbes({ ...probes, [placing]: d.aim.ref }); setPlacing(placing === "red" && !probes.black ? "black" : null); } }
       else if (d.aim) { if (from) { const start = from; edit((now) => addWire(now, start, d.aim!.ref, [])); setFrom(null); } else { setFrom(d.aim.ref); setTip(null); select(null); } }
       else if (from) { /* It waits for a pin. Escape gives up. */ }
       else if (wire && !(part && part.far < wire.far)) select(wire.id);
+      else if (d.under.shape) select(d.under.shape.id);
       else { select(part?.id ?? null); if (part?.piece === "slide") edit((now) => setProp(now, part.id, "side", 1 - sideOf(now.parts.find((p) => p.id === part.id)!))); }
     }
     end();
@@ -261,11 +279,17 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable], .monaco-editor")) return;
-      const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey, id = useProject.getState().selected, part = useProject.getState().doc?.parts.find((p) => p.id === id);
+      const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey, id = useProject.getState().selected, at = useProject.getState().doc, part = at?.parts.find((p) => p.id === id), shape = at?.shapes?.find((s) => s.id === id);
       if (mod) { if (k === "z" || k === "y") { e.preventDefault(); setFrom(null); if (k === "y" || e.shiftKey) redo(); else undo(); } return; }
       if (k === "escape") { if (now.current.placing) setPlacing(null); else if (now.current.from) setFrom(null); else if (drag.current?.kind === "end") now.current.end(); else select(null); return; }
       if (!id) return;
       if (k === "delete" || k === "backspace") { e.preventDefault(); edit((d) => removeItems(d, [id])); select(null); return; }
+      if (shape) {
+        if (k === "r") edit((d) => editShape(d, id, { spin: ((shape.spin + 90) % 360) as typeof shape.spin }));
+        const by = e.shiftKey ? 10 : 1, go = { arrowleft: [-by, 0], arrowright: [by, 0], arrowup: [0, -by], arrowdown: [0, by] }[k];
+        if (go) { e.preventDefault(); eye.current?.stay(); edit((d) => editShape(d, id, { x: shape.x + go[0], z: shape.z + go[1] })); }
+        return;
+      }
       if (!part) return;
       if (k === "r") edit((d) => rotatePart(d, id));
       const step = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
@@ -280,11 +304,18 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
     if (go && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); go(); }
   };
   const over = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(SHAPE_MIME)) { e.preventDefault(); return; }
     if (!e.dataTransfer.types.includes(PART_MIME)) return;
     e.preventDefault(); const u = look.current?.(e.clientX, e.clientY), at = u && carry.type ? landing(doc, carry.type, u.ray) : null;
     setGhost((g) => (at && carry.type ? (g && g.x === at.x && g.y === at.y ? g : { type: carry.type, ...at }) : null));
   };
   const drop = (e: React.DragEvent) => {
+    const file = e.dataTransfer.files[0], kind = e.dataTransfer.getData(SHAPE_MIME);
+    if (file) { e.preventDefault(); importModel(file); return; }
+    if (isOwnKind(kind)) {
+      e.preventDefault(); const u = look.current?.(e.clientX, e.clientY), p = u && onPlane(u.ray, 0); if (!p || full()) return;
+      const s = makeShape(kind, Math.round(p[0] * MM), Math.round(p[2] * MM)); dropped.current = true; eye.current?.stay(); edit((d) => addShape(d, s)); select(s.id); return;
+    }
     const type = e.dataTransfer.getData(PART_MIME); setGhost(null); if (!type) return;
     e.preventDefault(); if (defOf(type).board && boardPart(doc)) { swap(type); return; }
     const u = look.current?.(e.clientX, e.clientY), at = u && landing(doc, type, u.ray); if (!at) return;
@@ -307,16 +338,17 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
   const note = from ? "Click another pin to connect. Esc cancels." : loose ? "Let go on a pin or hole to plug it in. Esc cancels." : null;
   const flip = !!box.current && hover.x > box.current.clientWidth - 270, low = hover.y < 150;
   return (
-    <div ref={box} data-testid="bench3d" className="@container relative h-full overflow-hidden bg-bench" data-ready={doc.parts.every((p) => ready.has(p.id)) ? "yes" : "no"}
+    <div ref={box} data-testid="bench3d" data-misfits={wrong.length || undefined} className="@container relative h-full overflow-hidden bg-bench" data-ready={doc.parts.every((p) => ready.has(p.id)) ? "yes" : "no"}
       data-lit={lamps(doc, snapshot).map((l) => l.id).join(" ")} data-smoke={smoke.join(" ")} data-sparks={sparks.join(" ")} data-plain={plain || undefined} data-shown={change ? `${change.parts.length} ${change.wires.length} ${change.gone.length}` : undefined}
       onDragOver={over} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGhost(null); }} onDrop={drop}>
-      <div role="application" tabIndex={0} aria-label={`The bench in 3D: ${kinds.map((t) => defOf(t).name).join(", ") || "empty"}. Arrow keys turn it, plus and minus zoom. To build without a mouse, open the parts and wires list.`} className="size-full touch-none focus-visible:-outline-offset-2" style={{ cursor: busy || loose ? "grabbing" : from || placing ? "crosshair" : hover.on === "turn" ? "ew-resize" : hover.on ?? (hover.pin ? "crosshair" : "default") }}
+      <div role="application" tabIndex={0} aria-label={`The bench in 3D: ${kinds.map((t) => defOf(t).name).join(", ") || "empty"}${shapes.length ? `, and ${shapes.length} ${shapes.length === 1 ? "shape" : "shapes"}` : ""}. Arrow keys turn it, plus and minus zoom. To build without a mouse, open the parts and wires list.`} className="size-full touch-none focus-visible:-outline-offset-2" style={{ cursor: busy || loose ? "grabbing" : from || placing ? "crosshair" : hover.on === "turn" ? "ew-resize" : hover.on ?? (hover.pin ? "crosshair" : "default") }}
         onKeyDown={steer} onPointerDownCapture={down} onPointerMove={move} onPointerUp={up} onPointerCancel={end} onDoubleClick={unbend} onPointerLeave={() => { if (!drag.current) { cancelAnimationFrame(waiting.current); setHover((h) => ({ ...h, pin: null, on: null })); } }}>
         <Guard fail={fail}>
           <Canvas flat shadows frameloop="demand" dpr={plain ? 1 : [1, 2]} camera={{ fov: FOV, near: 1, far: 3000 }} gl={{ antialias: true }} onCreated={({ gl, camera }) => { (camera as PerspectiveCamera).updateProjectionMatrix(); gl.domElement.addEventListener("webglcontextlost", (e) => { if (gl.domElement.isConnected) { e.preventDefault(); fail(); } }); }}>
             <color attach="background" args={["#171c22"]} />
             <Rig space={space} eye={eye} say={say} slow={slow} /><Hands look={look} /><Sun space={space} shadows={!plain} /><Mat space={space} /><Lamps doc={doc} foot={foot} snap={snapshot} /><Track at={track} tell={tell} />
             {doc.parts.map((p) => <Part3D key={p.id} part={p} foot={foot.get(p.id)!} snap={snapshot} running={running} act={act[p.id]} pressed={held === p.id} ready={isReady} />)}
+            {shapes.map((s) => <Shape3D key={s.id} shape={s} />)}{shapes.filter((s) => s.id === selected).map((s) => <Outline3D key={s.id} shape={s} />)}<Clashes all={wrong} />
             {doc.parts.map((p) => { const bad = fault.parts.has(p.id); return bad || hint.parts.has(p.id) || selected === p.id ? <Frame key={p.id} part={p} foot={foot.get(p.id)!} color={bad ? "#ff6b6b" : "#f5b83d"} /> : null; })}
             {lines.map(({ wire, net: n, line }) => (wire.id === loose?.wire ? null : <Cable key={wire.id} id={wire.id} line={line} color={wire.color} live={liveNets.has(n)} mark={fault.wires.has(wire.id) || sparks.includes(wire.id) ? "fault" : hint.wires.has(wire.id) || selected === wire.id ? "hint" : null} />))}
             {start && tip && <Cable line={wireLine(tipOfPin(start), tip, [])} color="#f5b83d" live={false} mark="hint" />}
@@ -326,7 +358,7 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
             {shown && <Suggestion doc={doc} next={shown} />}
             {chip && <Ring at={tipOfPin(chip)} color="#3987e5" />}
             {meter && (["black", "red"] as const).map((c) => { const p = probes[c] && net.pin(probes[c].part, probes[c].pin); return p && <ProbeTip key={c} at={tipOfPin(p)} color={PROBE_COLOR[c]} side={c === "red" ? 1 : -1} />; })}
-            {ghost && <Frame part={{ id: "ghost", rotation: 0, props: defOf(ghost.type).defaults, ...ghost }} foot={footing({ parts: [...doc.parts, { id: "ghost", rotation: 0, props: {}, ...ghost }] }).get("ghost")!} color="#3dd68c" />}
+            {ghost && <Frame part={{ id: "ghost", rotation: 0, props: defOf(ghost.type).defaults, ...ghost }} foot={footing({ shapes: doc.shapes, parts: [...doc.parts, { id: "ghost", rotation: 0, props: {}, ...ghost }] }).get("ghost")!} color="#3dd68c" />}
             {smoke.map((id) => { const p = doc.parts.find((x) => x.id === id)!; return <Smoke key={id} at={above(p, foot.get(id)!)} />; })}
             {lines.filter((l) => sparks.includes(l.wire.id)).flatMap((l) => [l.line[0], l.line.at(-1)!].map((p, i) => <Sparks key={`${l.wire.id}${i}`} at={p} />))}
           </Canvas>
@@ -334,7 +366,7 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
       </div>
       {list ? <WireList explain={explain} doc={doc} net={net} close={() => { setList(false); requestAnimationFrame(() => listButton.current?.focus()); }} />
         : <button ref={listButton} className="btn absolute top-3 left-3 z-10 border border-line bg-panel px-2 text-mute hover:bg-raised hover:text-ink" title="Parts and wires as a list, for working without a mouse" aria-label="Parts and wires list" onClick={() => setList(true)}><List className="size-4" /></button>}
-      {!doc.parts.length && <p className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-mute">Add a part from the list on the left, and it shows up here.</p>}
+      {!doc.parts.length && !shapes.length && <p className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-mute">Add a part from the list on the left, and it shows up here.</p>}
       {hover.pin && !drag.current && (
         <div role="tooltip" className="pointer-events-none absolute z-20 w-60 rounded-md border border-line bg-panel px-3 py-2 text-xs shadow-xl" style={{ left: hover.x + (flip ? -16 : 16), top: hover.y + (low ? 18 : -18), transform: `translate(${flip ? "-100%" : "0"}, ${low ? "0" : "-100%"})` }}>
           <p className="font-mono text-sm font-medium text-amber">{hover.pin.def.label ?? hover.pin.def.name}</p>{hover.pin.def.rating && <p className="font-mono text-ink">{hover.pin.def.rating}</p>}<p className="mt-0.5 text-mute">{hover.pin.def.about}</p>
@@ -349,7 +381,14 @@ export default function View3D({ net, fault, hint, fail, swap, explain, ghost: s
       ))}
       {sliders.map(({ id }) => <div key={id} ref={keep(id)} data-chip="1" role="group" aria-label={defOf(typeOf(id)).name} className="absolute top-0 left-0 grid w-56 grid-cols-[minmax(0,1fr)] gap-1 rounded-md border border-line bg-panel/90 px-2.5 py-1.5 shadow-lg">{defOf(typeOf(id)).fields.filter((f) => f.live && LIVE.has(f.kind)).map((f) => (f.kind === "range" ? <RangeField key={f.key} f={f} id={id} /> : <PressField key={f.key} f={f} id={id} />))}</div>)}
       {meter && <Meter doc={doc} net={net} probes={probes} placing={placing} pressed={held} place={(p) => { setFrom(null); setPlacing(p); }} close={toggleMeter} />}
-      {!list && <Inspector explain={explain} />}
+      {!list && <><Inspector explain={explain} /><ShapePanel key={selected} /></>}
+      {wrong.length > 0 && !busy && (
+        <section aria-label="What doesn't fit" className="absolute top-14 right-3 z-10 grid max-h-[45%] w-64 max-w-[calc(100%-1.5rem)] gap-2 overflow-y-auto rounded-lg border border-danger bg-panel p-3 text-sm shadow-xl">
+          <h2 className="font-semibold text-danger">Doesn't fit</h2>
+          {wrong.slice(0, 4).map((m) => <div key={m.key}><p>{m.text}</p>{m.fixed ? <button className="btn btn-quiet mt-1 h-7 px-2" onClick={() => edit((d) => editShape(d, m.shape, { holes: m.fixed!.holes }))}>Cut a hole for it</button> : <p className="text-xs text-mute">Move it, or change the size or height of the shape.</p>}</div>)}
+          {wrong.length > 4 && <p className="text-xs text-mute">And {wrong.length - 4} more.</p>}
+        </section>
+      )}
       {remotes.length > 0 && <div className="absolute right-3 bottom-[6.5rem] z-10 grid w-64 max-w-[calc(100%-1.5rem)] gap-2 rounded-lg border border-line bg-panel p-3 shadow-xl"><p className="text-sm font-medium">Remote</p>{remotes.map((p) => <RemoteKeys key={p.id} id={p.id} />)}</div>}
       <div className="absolute right-3 bottom-14 flex rounded-md border border-line bg-panel p-0.5" role="group" aria-label="Look from">
         {(["top", "front", "side"] as const).map((v) => <button key={v} className="btn btn-bare h-8 px-2.5" onClick={() => eye.current?.look(v)}>{v[0].toUpperCase() + v.slice(1)}</button>)}

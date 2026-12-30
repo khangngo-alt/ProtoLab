@@ -27,6 +27,28 @@ export const WireSchema = z.object({
 export const PlaceSchema = z.object({ x: coord, y: coord, turn: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]) });
 export type Place = z.infer<typeof PlaceSchema>;
 
+const mm = z.number().finite().min(-50_000).max(50_000), long = z.number().finite().positive().max(2000);
+export const SHAPE_KINDS = ["plate", "block", "cylinder", "wheel", "arm", "box", "model"] as const;
+export type ShapeKind = (typeof SHAPE_KINDS)[number];
+export const SIDES = ["bottom", "top", "front", "back", "left", "right"] as const;
+export type Side = (typeof SIDES)[number];
+/** A hole straight through one side. `x` and `y` are its middle, from the middle of that side. In the walls of a box, `y` is the height above the box's bottom. */
+export const HoleSchema = z.object({ id, on: z.enum(SIDES), round: z.boolean(), x: mm, y: mm, w: long, h: long });
+export type Hole = z.infer<typeof HoleSchema>;
+/** Something that isn't electronics, such as a plate or a project box. Everything here is in millimetres. `x` and `z` are its middle on the table. */
+export const ShapeSchema = z.object({
+  id, kind: z.enum(SHAPE_KINDS), name: z.string().max(60).optional(), x: mm, z: mm, /** How far above the table. */ up: z.number().finite().min(0).max(2000),
+  spin: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]), /** The side it lies on. */ down: z.enum(SIDES),
+  w: long, d: long, h: long, /** How thick the walls of a box are. */ wall: long.optional(), color: z.string().regex(/^#[0-9a-f]{6}$/i), holes: z.array(HoleSchema).max(60),
+  lid: z.enum(["on", "hidden", "none"]).optional(),
+  /** Whether parts above it stand on it. An imported model says how high above its lowest point. */
+  holds: z.boolean().optional(), holdAt: z.number().finite().min(0).max(2000).optional(),
+  /** An imported model: its corners as 16-bit steps across its size, and its triangles, both in base64. */
+  mesh: z.object({ points: z.string().max(400_000), faces: z.string().max(400_000) }).optional(),
+});
+export type Shape = z.infer<typeof ShapeSchema>;
+export const MAX_SHAPES = 100;
+
 export const CodeFileSchema = z.object({
   name: z.string().min(1).max(80),
   language: z.enum(["cpp", "python"]),
@@ -40,6 +62,8 @@ export const ProjectDocSchema = z.object({
   files: z.array(CodeFileSchema).min(1).max(20),
   /** Symbols of the schematic that have a place, by part. Without any, the diagram arranges itself. */
   schematic: z.record(id, PlaceSchema).optional(),
+  /** Plates, boxes and other things around the circuit. Only the 3D view changes them. */
+  shapes: z.array(ShapeSchema).max(MAX_SHAPES).optional(),
   /** Set when the project is a Guided Lab: which one, the steps that hold now, and whether it was ever finished. */
   lab: z.object({ id: z.string().min(1).max(40), done: z.array(z.string().max(40)).max(40), finished: z.boolean().optional() }).optional(),
 });

@@ -8,6 +8,8 @@ import { defOf, findDef } from "../parts/registry";
 import { sideOf } from "../parts/slideSwitch";
 import { useSim } from "../runtime/useSim";
 import { addWire, colorName, movePart, removeItems, setProp } from "./edit";
+import { shapeNames } from "../bench3d/shapes/kinds";
+import { ShapePanel } from "../bench3d/shapes/ShapePanel";
 import { Inspector } from "./Inspector";
 import { useProject } from "./useProject";
 
@@ -90,6 +92,16 @@ export function WireList({ doc, net, explain, close }: { explain(type: string): 
             </li>
           ))}</ul>
         </div>
+        {!!doc.shapes?.length && (
+          <div>
+            <h3 className="font-medium">Shapes</h3>
+            <ul className="mt-1 grid gap-0.5">{[...shapeNames(doc.shapes)].map(([id, n]) => (
+              <li key={id}><button aria-pressed={id === selected} className={`w-full rounded-md px-2 py-1 text-left ${id === selected ? "bg-raised text-amber" : "hover:bg-raised"}`} onClick={() => select(id === selected ? null : id)}>{n}</button>
+                {id === selected && <><p className="px-2 pt-1.5 pb-2 text-mute">In 3D, arrow keys move it by 1 mm, or 10 mm with Shift. R turns it, and Delete removes it.</p><ShapePanel key={id} inline /></>}
+              </li>
+            ))}</ul>
+          </div>
+        )}
         <div>
           <h3 className="font-medium">Wires</h3>
           {!doc.wires.length && <p className="mt-1 text-mute">No wires yet.</p>}

@@ -4,6 +4,7 @@ import type { ProjectStore } from "../storage/types";
 import { useProject } from "../workbench/useProject";
 import type { FromLab } from "./labs.worker";
 import { labOf, stepsOf, type Lab, type Step } from "./labs";
+import { bare } from "../bench3d/shapes/kinds";
 import { loads } from "../lib/update";
 
 const THINK_MS = 250;
@@ -48,7 +49,7 @@ export function useLab(doc: ProjectDoc | null, id: string | null, running: boole
     // An answer to the bench as it was a moment ago is worth nothing.
     const n = ++asked.current; setSaw(undefined); setChecking(live);
     const wait = live ? Math.max(THINK_MS, WATCH_MS - (performance.now() - startedAt.current)) : THINK_MS;
-    const t = setTimeout(() => worker.current?.postMessage({ n, doc, running: live }), wait);
+    const t = setTimeout(() => worker.current?.postMessage({ n, doc: bare(doc), running: live }), wait);
     return () => clearTimeout(t);
   }, [doc, on, live]);
 

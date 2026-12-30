@@ -1,5 +1,7 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { placePin } from "../circuit/netlist";
+import { MM } from "./shapes/kinds";
+import { boundsOf } from "./shapes/panels";
 import { extent, footing, modelOf, type V3 } from "./models";
 
 /** How wide the camera sees, in degrees from top to bottom. */
@@ -9,13 +11,14 @@ export const VIEWS = { corner: [0.17, 0.8, 0.72], top: [0, 1, 0.0005], front: [0
 export interface Room { min: V3; max: V3 }
 
 /** The space that everything on the bench takes up. */
-export function room(doc: Pick<ProjectDoc, "parts">): Room {
+export function room(doc: Pick<ProjectDoc, "parts" | "shapes">): Room {
   const min: V3 = [Infinity, 0, Infinity], max: V3 = [-Infinity, 6, -Infinity], foot = footing(doc);
   for (const p of doc.parts) {
     const e = extent(modelOf(p)); if (!Number.isFinite(e.min[0])) continue;
     for (const x of [e.min[0], e.max[0]]) for (const y of [e.min[2], e.max[2]]) { const q = placePin(p, { name: "", about: "", x, y }); min[0] = Math.min(min[0], q.x); max[0] = Math.max(max[0], q.x); min[2] = Math.min(min[2], q.y); max[2] = Math.max(max[2], q.y); }
     max[1] = Math.max(max[1], foot.get(p.id)! + e.max[1]);
   }
+  for (const s of doc.shapes ?? []) { const b = boundsOf(s); for (const i of [0, 1, 2]) { min[i] = Math.min(min[i], b.min[i] / MM); max[i] = Math.max(max[i], b.max[i] / MM); } }
   return Number.isFinite(min[0]) ? { min, max } : { min: [0, 0, 0], max: [60, 6, 30] };
 }
 

@@ -1,4 +1,4 @@
-import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
+import type { Part, PinRef, ProjectDoc, Shape, Wire } from "@protolab/shared";
 import { freshId } from "../circuit/ids";
 import { buildNetlist, rotate, type Netlist, type PlacedPin } from "../circuit/netlist";
 import { boardPart, defOf, findDef } from "../parts/registry";
@@ -54,7 +54,7 @@ export function freeSpot(doc: ProjectDoc, type: string): { x: number; y: number 
 }
 export function removeItems(doc: ProjectDoc, ids: string[]): ProjectDoc {
   const gone = new Set(ids);
-  return { ...doc, ...(doc.schematic && { schematic: Object.fromEntries(Object.entries(doc.schematic).filter(([id]) => !gone.has(id))) }), parts: doc.parts.filter((p) => !gone.has(p.id)), wires: doc.wires.filter((w) => !gone.has(w.id) && !gone.has(w.from.part) && !gone.has(w.to.part)) };
+  return { ...doc, ...(doc.schematic && { schematic: Object.fromEntries(Object.entries(doc.schematic).filter(([id]) => !gone.has(id))) }), ...(doc.shapes && { shapes: doc.shapes.filter((s) => !gone.has(s.id)) }), parts: doc.parts.filter((p) => !gone.has(p.id)), wires: doc.wires.filter((w) => !gone.has(w.id) && !gone.has(w.from.part) && !gone.has(w.to.part)) };
 }
 /** Parts with at least one lead in this breadboard. */
 function pluggedInto(doc: ProjectDoc, boardId: string): Set<string> {
@@ -80,6 +80,8 @@ export const rotatePart = (doc: ProjectDoc, id: string): ProjectDoc =>
   ({ ...doc, parts: doc.parts.map((p) => (p.id === id ? { ...p, rotation: ((p.rotation + 90) % 360) as Part["rotation"] } : p)) });
 export const setProp = (doc: ProjectDoc, id: string, key: string, value: string | number): ProjectDoc =>
   ({ ...doc, parts: doc.parts.map((p) => (p.id === id ? { ...p, props: { ...p.props, [key]: value } } : p)) });
+export const addShape = (doc: ProjectDoc, s: Shape): ProjectDoc => ({ ...doc, shapes: [...(doc.shapes ?? []), s] });
+export const editShape = (doc: ProjectDoc, id: string, change: Partial<Shape>): ProjectDoc => ({ ...doc, shapes: doc.shapes?.map((s) => (s.id === id ? { ...s, ...change } : s)) });
 export const editWire = (doc: ProjectDoc, id: string, change: Partial<Wire>): ProjectDoc =>
   ({ ...doc, wires: doc.wires.map((w) => (w.id === id ? { ...w, ...change } : w)) });
 

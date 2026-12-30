@@ -6,6 +6,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { makeShape } from "../src/bench3d/shapes/kinds";
 import { TEMPLATES } from "../src/lib/templates";
 import { ApiStore } from "../src/storage/api";
 import { GuestStore } from "../src/storage/guest";
@@ -40,6 +41,10 @@ describe.each(["guest", "server", "supabase"])("projects kept by: %s", (kind) =>
     const u = await s.update(p.id, { revision: 0, name: "B2", doc: blinkDoc(1000) }); expect(u).toMatchObject({ id: p.id, name: "B2", revision: 1 }); expect(u).not.toHaveProperty("doc");
     const g = await s.get(p.id); expect(g).toMatchObject({ name: "B2", doc: blinkDoc(1000), revision: 1 }); expect(Date.parse(g.updatedAt)).toBeGreaterThan(Date.now() - 60_000); expect(g.updatedAt).toMatch(/Z$/);
     const [only] = await s.list(); expect(only).toEqual(u); await s.remove(p.id); expect(await s.list()).toEqual([]); await expect(s.get(p.id)).rejects.toThrow();
+  });
+  test("shapes and imported models are kept exactly", async () => {
+    const model = { ...makeShape("plate", 1.5, -2), kind: "model" as const, mesh: { points: "AAAA", faces: "AAAA" }, holdAt: 2 }, doc = { ...blinkDoc(), shapes: [makeShape("box", 10, 20), makeShape("arm", 0, 0), model] }, s = await open(), p = await s.create("Case", doc);
+    expect((await s.get(p.id)).doc).toEqual(doc); await s.update(p.id, { revision: 0, doc: { ...doc, shapes: [] } }); expect((await s.get(p.id)).doc.shapes).toEqual([]); await s.remove(p.id);
   });
   test("a save from a tab that is behind is refused, with the newer revision", async () => {
     const s = await open(), p = await s.create("P", blinkDoc()); await s.update(p.id, { revision: 0, name: "A" });

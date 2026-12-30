@@ -2,6 +2,7 @@ import type { ProjectDoc } from "@protolab/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Advice, Move } from "../circuit/coach";
 import { CoachMemory, type CoachView } from "./memory";
+import { bare, dress } from "../bench3d/shapes/kinds";
 import { loads } from "../lib/update";
 
 const THINK_MS = 200;
@@ -24,14 +25,14 @@ export function useCoach(doc: ProjectDoc | null, running: boolean): CoachState {
 
   useEffect(() => {
     const w = loads(new Worker(new URL("../circuit/coach.worker.ts", import.meta.url), { type: "module" }));
-    w.onmessage = ({ data }: MessageEvent<{ n: number; advice: Advice[] }>) => { if (data.n === asked.current.n && asked.current.doc) setResult({ doc: asked.current.doc, advice: data.advice }); };
+    w.onmessage = ({ data }: MessageEvent<{ n: number; advice: Advice[] }>) => { if (data.n !== asked.current.n || !asked.current.doc) return; const { doc } = asked.current; setResult({ doc, advice: doc.shapes ? data.advice.map((a) => ({ ...a, moves: a.moves.map((m) => ({ ...m, doc: dress(m.doc, doc) })) })) : data.advice }); };
     worker.current = w;
     return () => { w.terminate(); worker.current = null; };
   }, []);
   useEffect(() => {
     if (!doc) return;
     memory.next();
-    const think = setTimeout(() => { asked.current = { n: asked.current.n + 1, doc }; worker.current?.postMessage({ n: asked.current.n, doc }); }, THINK_MS);
+    const think = setTimeout(() => { asked.current = { n: asked.current.n + 1, doc }; worker.current?.postMessage({ n: asked.current.n, doc: bare(doc) }); }, THINK_MS);
     const pause = setTimeout(() => setSettledDoc(doc), PAUSE_MS);
     return () => { clearTimeout(think); clearTimeout(pause); };
   }, [doc, memory]);
