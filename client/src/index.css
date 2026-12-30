@@ -29,6 +29,7 @@
   .field { @apply rounded-md border border-line bg-bench px-2.5 text-sm text-ink placeholder:text-mute/70; }
 }
 
+.schematic { --sch-ink: #dfe6ec; --sch-wire: #7cc4ff; --sch-faint: #9dabb9; --sch-fill: #202932; --sch-paper: #171c22; --sch-gnd: #dfe6ec; --sch-power: #ff8b7a; }
 .dot-grid { background-color: var(--color-bench); }
 .wire-live { stroke-dasharray: 5 7; animation: flow 0.7s linear infinite; }
 .ping { animation: ping 1.3s ease-out infinite; transform-box: fill-box; transform-origin: center; }

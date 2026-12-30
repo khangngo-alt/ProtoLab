@@ -43,8 +43,8 @@ export function parseBackup(text: string): (Backup & { damaged: number }) | null
 }
 export const fileName = (name: string, ext: string) => `${name.replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/\s+/g, " ").trim() || "project"}.${ext}`;
 
-export function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
+export function download(name: string, content: string | Blob) {
+  const url = URL.createObjectURL(typeof content === "string" ? new Blob([content], { type: "application/octet-stream" }) : content);
   const a = document.createElement("a");
   a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);

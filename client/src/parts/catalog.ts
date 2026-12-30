@@ -23,7 +23,7 @@ interface Item extends Price {
 }
 /** When these prices were last looked up. */
 export const CHECKED = "December 2026";
-const positive = (v: unknown, or: number) => { const n = Number(v); return n > 0 && Number.isFinite(n) ? n : or; };
+export const positive = (v: unknown, or: number) => { const n = Number(v); return n > 0 && Number.isFinite(n) ? n : or; };
 const oneOf = (v: unknown, all: string[]) => (all.includes(String(v)) ? String(v) : all[0]);
 const common = (p: Props) => `common ${oneOf(p.common, ["cathode", "anode"])}`;
 

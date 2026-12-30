@@ -23,6 +23,10 @@ export const WireSchema = z.object({
   bends: z.array(z.object({ x: coord, y: coord })).max(50),
 });
 
+/** Where a part's symbol stands in the schematic, in units of its grid. */
+export const PlaceSchema = z.object({ x: coord, y: coord, turn: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]) });
+export type Place = z.infer<typeof PlaceSchema>;
+
 export const CodeFileSchema = z.object({
   name: z.string().min(1).max(80),
   language: z.enum(["cpp", "python"]),
@@ -34,6 +38,8 @@ export const ProjectDocSchema = z.object({
   parts: z.array(PartSchema).max(500),
   wires: z.array(WireSchema).max(2000),
   files: z.array(CodeFileSchema).min(1).max(20),
+  /** Symbols of the schematic that have a place, by part. Without any, the diagram arranges itself. */
+  schematic: z.record(id, PlaceSchema).optional(),
   /** Set when the project is a Guided Lab: which one, the steps that hold now, and whether it was ever finished. */
   lab: z.object({ id: z.string().min(1).max(40), done: z.array(z.string().max(40)).max(40), finished: z.boolean().optional() }).optional(),
 });

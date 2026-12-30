@@ -36,7 +36,8 @@ export function swapBoard(doc: ProjectDoc, type: string): { doc: ProjectDoc; id:
     const a = move(w.from), b = move(w.to);
     return a && b ? [{ ...w, from: a, to: b, bends: [] }] : [];
   });
-  return { doc: { ...made.doc, wires }, id: made.id, lost: doc.wires.length - wires.length };
+  const { [old.id]: place, ...places } = doc.schematic ?? {};
+  return { doc: { ...made.doc, wires, ...(doc.schematic && { schematic: { ...places, ...(place && { [made.id]: place }) } }) }, id: made.id, lost: doc.wires.length - wires.length };
 }
 /** The first clear space below the boards, row by row, so a new part never covers another or plugs in by accident. */
 export function freeSpot(doc: ProjectDoc, type: string): { x: number; y: number } {
@@ -53,7 +54,7 @@ export function freeSpot(doc: ProjectDoc, type: string): { x: number; y: number 
 }
 export function removeItems(doc: ProjectDoc, ids: string[]): ProjectDoc {
   const gone = new Set(ids);
-  return { ...doc, parts: doc.parts.filter((p) => !gone.has(p.id)), wires: doc.wires.filter((w) => !gone.has(w.id) && !gone.has(w.from.part) && !gone.has(w.to.part)) };
+  return { ...doc, ...(doc.schematic && { schematic: Object.fromEntries(Object.entries(doc.schematic).filter(([id]) => !gone.has(id))) }), parts: doc.parts.filter((p) => !gone.has(p.id)), wires: doc.wires.filter((w) => !gone.has(w.id) && !gone.has(w.from.part) && !gone.has(w.to.part)) };
 }
 /** Parts with at least one lead in this breadboard. */
 function pluggedInto(doc: ProjectDoc, boardId: string): Set<string> {
