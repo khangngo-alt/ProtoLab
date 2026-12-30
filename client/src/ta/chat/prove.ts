@@ -1,4 +1,5 @@
 import type { ProjectDoc } from "@protolab/shared";
+import type { Finding } from "../../circuit/rules";
 import type { Rig } from "../../circuit/hardware";
 import { Simulation } from "../../runtime/simulation";
 import { lcdText } from "../../runtime/lcd";
@@ -81,7 +82,7 @@ export function prove(doc: ProjectDoc, rig: Rig, plan: Plan, code: string): stri
   return sim.snapshot().findings.some((f) => f.severity === "danger") ? "it put the circuit in danger" : null;
 }
 
-export interface Seen { error?: { line: number; message: string }; lamps: Map<string, string>; held: Map<string, string>; serial: string[]; /** What buzzers, RGB LEDs and displays did, one sentence each. */ others: string[]; seconds: number }
+export interface Seen { error?: { line: number; message: string }; lamps: Map<string, string>; held: Map<string, string>; serial: string[]; /** What buzzers, RGB LEDs and displays did, one sentence each. */ others: string[]; seconds: number; /** What the board noticed while it ran. */ findings: Finding[] }
 /** Watches a sketch run, then again with the buttons held, and puts what each LED did into words. */
 export function watch(doc: ProjectDoc, rig: Rig, span: (ms: number) => string, ms = 6000): Seen {
   const run = (hold: boolean) => {
@@ -115,7 +116,7 @@ export function watch(doc: ProjectDoc, rig: Rig, span: (ms: number) => string, m
     return { sim, tracks, others, lamps: new Map([...tracks].map(([id, track]) => [id, inWords(track, span)])) };
   };
   const plain = run(false);
-  const out: Seen = { ...(plain.sim.error && { error: plain.sim.error }), lamps: plain.lamps, held: new Map(), serial: [...new Set(plain.sim.takeSerial().split("\n").map((l) => l.trim()).filter(Boolean))], others: plain.others, seconds: ms / 1000 };
+  const out: Seen = { ...(plain.sim.error && { error: plain.sim.error }), lamps: plain.lamps, held: new Map(), serial: [...new Set(plain.sim.takeSerial().split("\n").map((l) => l.trim()).filter(Boolean))], others: plain.others, seconds: ms / 1000, findings: plain.sim.snapshot().findings };
   if (!out.error && rig.buttons.length) {
     const held = run(true);
     for (const [id, words] of held.lamps) if (words !== out.lamps.get(id)) out.held.set(id, words);

@@ -11,17 +11,20 @@ import { describeGadget, GADGET_NAME, gadgetsOn, partsOf, writeGadget } from "./
 import type { Board } from "../../parts/types";
 import { isMotion, motionBlocked } from "./motion";
 import { lampsOf, type Action, type Plan } from "./plan";
-import { prove, watch } from "./prove";
+import { prove, watch, type Seen } from "./prove";
 import { answerSignal } from "./signals";
 import { understand, type Bench, type Choice } from "./understand";
 import { howToAdd, howToWire } from "./wiring";
 import { andList, describePlan, lampName, pinText, span, write, type Sketch } from "./write";
 
 export interface ChatMemory { plan?: Plan; /** Earlier plans, for undo. */ past: Plan[]; asking?: { text: string; what: "lamp" | "button"; choice: Choice } }
-export interface Reply { say: string; sketch?: Sketch; memory: ChatMemory; /** Put back the code that was there before the last "Use this code". */ undo?: boolean; /** The part whose page answers this in full. */ page?: string; /** A project to plan, as far as the goal gave it away. */ plan?: Partial<Idea> }
+export interface Reply { say: string; sketch?: Sketch; memory: ChatMemory; /** Put back the code that was there before the last "Use this code". */ undo?: boolean; /** The part whose page answers this in full. */ page?: string; /** A project to plan, as far as the goal gave it away. */ plan?: Partial<Idea>; /** It was a real request, and nothing here can do it. */ stuck?: boolean }
 
 export const EXAMPLES = ["blink the red LED twice, then wait a second", "fade the LED slowly", "turn on the LED when I press the button", "make the LEDs take turns", "what's wrong?"];
 const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
+
+/** Answers that only need another word or two from the student. */
+const ASKS = /^(?:What should|Which |Type what|Tell me|Try |Those are the same|I can only read plain|I didn't catch|I don't have a sketch)/;
 
 /** Python people say "program", not "sketch". What the student put in quotes stays as it is. */
 const inWordsOf = (board: Board, say: string) => (board.language === "python" ? say.replace(/"[^"]*"|\bsketch\b/g, (m) => (m === "sketch" ? "program" : m)) : say);
@@ -50,7 +53,7 @@ function reply(text: string, doc: ProjectDoc, memory: ChatMemory): Reply {
       const names = u.options.map((id) => (u.kind === "ask" && u.what === "lamp" ? `the ${lampName(bench.lamps, id)}` : `the one on pin ${pinText(bench.buttons.find((b) => b.id === id)!.pin ?? 0, rig.board)}`));
       return { say: `Which ${u.what === "lamp" ? "LED" : "button"} do you mean: ${names.slice(0, -1).join(", ")} or ${names.at(-1)}?`, memory: { ...rest, asking: { text: ask, what: u.what, choice } } };
     }
-    case "unknown": case "missing": return { say: u.kind === "missing" ? (u.lacks ? `I don't see ${howToAdd(u.lacks, rig.board)}. Then ask me again.` : u.why) : `${u.why} Type "help" to see what I can do.`, memory: rest };
+    case "unknown": case "missing": return { say: u.kind === "missing" ? (u.lacks ? `I don't see ${howToAdd(u.lacks, rig.board)}. Then ask me again.` : u.why) : `${u.why} Type "help" to see what I can do.`, memory: rest, ...(u.kind === "unknown" && !ASKS.test(u.why) && { stuck: true }) };
     case "undo": {
       const plan = memory.past.at(-1);
       return { say: "", undo: true, memory: { past: memory.past.slice(0, -1), ...(plan && { plan }) } };
@@ -162,10 +165,15 @@ function answer(about: string, doc: ProjectDoc, rig: Rig, bench: Bench): string 
     default: {
       const seen = watch(doc, rig, span);
       if (seen.error) return `It doesn't run yet. Line ${seen.error.line}: ${seen.error.message}`;
-      const lines = rig.lamps.map((l) => `The ${lampName(rig.lamps, l.id)} ${seen.lamps.get(l.id)}.${seen.held.has(l.id) ? ` While you hold the button, it ${seen.held.get(l.id)}.` : ""}`);
-      lines.push(...seen.others);
-      if (seen.serial.length) lines.push(`It prints ${andList(seen.serial.slice(0, 3).map((t) => `"${t}"`))}${seen.serial.length > 3 ? " and more" : ""} to the Serial monitor.`);
+      const lines = sayings(seen, rig);
       return lines.length ? `I ran it on your circuit for ${seen.seconds} seconds. ${lines.join(" ")}` : `I ran it for ${seen.seconds} seconds and nothing on your bench reacted. Wire up an LED and ask me again.`;
     }
   }
+}
+/** What a program did while it was watched, one sentence for each thing that reacted. */
+export function sayings(seen: Seen, rig: Rig): string[] {
+  const lines = rig.lamps.map((l) => `The ${lampName(rig.lamps, l.id)} ${seen.lamps.get(l.id)}.${seen.held.has(l.id) ? ` While you hold the button, it ${seen.held.get(l.id)}.` : ""}`);
+  lines.push(...seen.others);
+  if (seen.serial.length) lines.push(`It prints ${andList(seen.serial.slice(0, 3).map((t) => `"${t}"`))}${seen.serial.length > 3 ? " and more" : ""} to the Serial monitor.`);
+  return lines;
 }
