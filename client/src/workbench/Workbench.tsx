@@ -1,5 +1,5 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
-import { Gauge, Maximize, Minus, Plus, Redo2, Undo2, Volume2, VolumeX } from "lucide-react";
+import { Gauge, List, Maximize, Minus, Plus, Redo2, Undo2, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { rotate, type Netlist, type PlacedPin } from "../circuit/netlist";
 import { boardPart, defOf } from "../parts/registry";
@@ -11,6 +11,7 @@ import { DIAL, SWEEP } from "./art/inputs";
 import { setControl } from "./art/controls";
 import { addPart, addWire, editWire, hitTest, movePart, moveWireEnd, pinAt, removeItems, rotatePart, setProp, wireEndAt, wirePath, type WireEnd } from "./edit";
 import { Inspector } from "./Inspector";
+import { WireList } from "./WireList";
 import { Meter, PROBE_COLOR, type Probe, type Probes } from "./Meter";
 import { bounds, Ghost, Scene, U, type Marks } from "./Scene";
 import { useProject } from "./useProject";
@@ -50,6 +51,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
   const [cursor, setCursor] = useState<Pt>({ x: 0, y: 0 });
   const [pressed, setPressed] = useState<string | null>(null);
   const [meter, setMeter] = useState(false);
+  const [list, setList] = useState(false), listButton = useRef<HTMLButtonElement>(null);
   const [probes, setProbes] = useState<Probes>({ red: null, black: null });
   const [placing, setPlacing] = useState<Probe | null>(null);
   const toggleMeter = () => { setMeter(!meter); setDraft(null); setPlacing(meter ? null : probes.red ? null : "red"); };
@@ -59,19 +61,27 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
     const r = box.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left - view.x) / view.k / U, y: (e.clientY - r.top - view.y) / view.k / U };
   }, [view]);
+  const auto = useRef(true);
   const fit = useCallback(() => {
     const el = box.current, d = useProject.getState().doc;
     if (!el || !d) return;
     const b = bounds(d, true), pad = 48;
     const k = Math.min(2.5, Math.max(0.2, Math.min((el.clientWidth - pad * 2) / (b.w * U), (el.clientHeight - pad * 2) / (b.h * U))));
+    auto.current = true;
     setView({ k, x: (el.clientWidth - b.w * U * k) / 2 - b.x * U * k, y: (el.clientHeight - b.h * U * k) / 2 - b.y * U * k });
   }, []);
   const zoom = useCallback((factor: number, at?: Pt) => setView((v) => {
+    auto.current = false;
     const el = box.current!, c = at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 };
     const k = Math.min(6, Math.max(0.2, v.k * factor));
     return { k, x: c.x - ((c.x - v.x) * k) / v.k, y: c.y - ((c.y - v.y) * k) / v.k };
   }), []);
-  useLayoutEffect(fit, [fit]);
+  // Until the view is moved by hand, the circuit stays centred while the bench changes size.
+  useLayoutEffect(() => {
+    fit();
+    const seen = new ResizeObserver(() => { if (auto.current) fit(); });
+    seen.observe(box.current!); return () => seen.disconnect();
+  }, [fit]);
 
   // React's wheel listener is passive, so zooming the page can't be prevented from there.
   useEffect(() => {
@@ -80,7 +90,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
       e.preventDefault();
       const r = el.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), { x: e.clientX - r.left, y: e.clientY - r.top });
-      else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+      else auto.current = false, setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -182,7 +192,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
       edit((d) => setProp(d, g.id, "turn", Math.round(g.turn * 1000) / 1000), false);
       return;
     }
-    if (g.kind === "pan") setView((v) => ({ ...v, x: g.vx + e.clientX - g.sx, y: g.vy + e.clientY - g.sy }));
+    if (g.kind === "pan") auto.current = false, setView((v) => ({ ...v, x: g.vx + e.clientX - g.sx, y: g.vy + e.clientY - g.sy }));
     else if (g.kind === "part") {
       const to = movePart(doc, g.id, p.x - g.grab.x, p.y - g.grab.y);
       if (to === doc) return;
@@ -233,12 +243,14 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
 
   return (
     <div
-      ref={box} className="dot-grid relative h-full overflow-hidden" data-testid="workbench"
+      ref={box} className="dot-grid @container relative h-full overflow-hidden" data-testid="workbench"
       style={{ backgroundImage: "radial-gradient(#313b46 1px, transparent 1.2px)", backgroundSize: `${U * 2 * view.k}px ${U * 2 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes(PART_MIME)) e.preventDefault(); }}
       onDrop={(e) => { const t = e.dataTransfer.getData(PART_MIME); if (t) { e.preventDefault(); drop(t, toGrid(e)); } }}
     >
-      <svg className="size-full touch-none select-none" style={{ cursor: moving ? "grabbing" : overEnd && !draft && !placing ? "grab" : hover || draft || placing ? "crosshair" : overPart ? "grab" : "default" }}
+      {list ? <WireList explain={explain} doc={doc} net={net} close={() => { setList(false); requestAnimationFrame(() => listButton.current?.focus()); }} />
+        : <button ref={listButton} className="btn absolute top-3 left-3 z-10 border border-line bg-panel px-2 text-mute hover:bg-raised hover:text-ink" title="Parts and wires as a list, for working without a mouse" aria-label="Parts and wires list" onClick={() => setList(true)}><List className="size-4" /></button>}
+      <svg role="group" aria-label="The bench. To work on it without a mouse, open the parts and wires list." className="size-full touch-none select-none" style={{ cursor: moving ? "grabbing" : overEnd && !draft && !placing ? "grab" : hover || draft || placing ? "crosshair" : overPart ? "grab" : "default" }}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { if (drag.current?.kind === "draw") setDraft(null); release(); }} onPointerLeave={() => setHover(null)}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           <Scene doc={still} net={net} snap={snapshot} running={running} pressed={pressed} act={act} selected={selected} fault={fault} hint={hint} />
@@ -271,10 +283,10 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
       )}
       {draft && <p className="absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-amber px-3 py-1.5 text-sm font-medium text-bench">Click another pin to connect. Click empty space to bend the wire. Esc cancels.</p>}
       {moving && <p className="absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-amber px-3 py-1.5 text-sm font-medium text-bench">Let go on a pin or hole to plug it in. Esc cancels.</p>}
-      <Inspector explain={explain} />
+      {!list && <Inspector explain={explain} />}
       {meter && <Meter doc={doc} net={net} probes={probes} placing={placing} pressed={pressed} place={setPlacing} close={toggleMeter} />}
       <div className="absolute right-3 bottom-3 flex rounded-md border border-line bg-panel p-0.5">
-        <button className={`btn px-2 ${meter ? "bg-raised text-amber" : "btn-bare"}`} aria-pressed={meter} onClick={toggleMeter}><Gauge className="size-4" />Multimeter</button>
+        <button className={`btn px-2 ${meter ? "bg-raised text-amber" : "btn-bare"}`} aria-pressed={meter} onClick={toggleMeter}><Gauge className="size-4" /><span className="@max-[330px]:sr-only">Multimeter</span></button>
         {doc.parts.some((p) => p.type.startsWith("buzzer-")) && <button className="btn btn-bare px-2" title={muted ? "Turn sound on" : "Mute"} aria-label={muted ? "Turn sound on" : "Mute"} aria-pressed={muted} onClick={toggleMute}>{muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}</button>}
         {([[Undo2, "Undo", undo, !past.length], [Redo2, "Redo", redo, !future.length], [Minus, "Zoom out", () => zoom(0.8)], [Plus, "Zoom in", () => zoom(1.25)], [Maximize, "Fit to screen", fit]] as const).map(([Icon, label, run, off]) => (
           <button key={label} className="btn btn-bare px-2" title={label} aria-label={label} disabled={off} onClick={() => run()}><Icon className="size-4" /></button>

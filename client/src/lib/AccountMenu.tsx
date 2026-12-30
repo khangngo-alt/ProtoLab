@@ -15,14 +15,14 @@ export function AccountMenu({ beforeLeave, prepare }: Props) {
     const out = !user || lost;
     return (
       <>
-        {out ? <button className="btn btn-quiet" onClick={() => setOpen("in")}>{lost ? "Sign in again" : "Sign in to save everywhere"}</button>
+        {out ? <button className="btn btn-quiet" onClick={() => setOpen("in")}>{lost ? "Sign in again" : <>Sign in<span className="max-lg:sr-only"> to save everywhere</span></>}</button>
           : <button className="btn btn-bare px-2" title={user.email} aria-label="Your account" onClick={() => setOpen("account")}><CircleUser className="size-4.5" /></button>}
         {open === "in" && out && <SignIn prepare={prepare} close={closeIt} />}
         {open === "account" && !out && <Account prepare={prepare} close={closeIt} />}
       </>
     );
   }
-  if (!user) return <button className="btn btn-quiet" onClick={async () => { await beforeLeave?.(); go("/login"); }}>Sign in to save everywhere</button>;
+  if (!user) return <button className="btn btn-quiet" onClick={async () => { await beforeLeave?.(); go("/login"); }}>Sign in<span className="max-lg:sr-only"> to save everywhere</span></button>;
   return (
     <div className="flex items-center gap-1 text-sm text-mute">
       <span className="hidden max-w-48 truncate xl:inline" title={user.email}>{user.email}</span>

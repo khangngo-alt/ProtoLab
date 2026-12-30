@@ -21,6 +21,7 @@ import { PartsLibrary } from "./PartsLibrary";
 import { mergeLabs, pack, packAll, restore, unpack } from "../storage/move";
 import { Preview } from "./Preview";
 import { Welcome } from "./Welcome";
+import { useTitle } from "../lib/useTitle";
 
 function ago(iso: string) {
   const min = Math.round((Date.now() - Date.parse(iso)) / 60_000);
@@ -31,12 +32,16 @@ function ago(iso: string) {
 export function Dashboard() {
   const { store, status, trouble, lost } = useAuth();
   const go = useNavigate();
+  useTitle();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [guest, setGuest] = useState<ProjectSummary[]>([]);
   const [labs, setLabs] = useState<Record<string, LabProgress>>({});
   const [error, setError] = useState(""), [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const templates = useMemo(() => TEMPLATES.map((t) => ({ ...t, layout: t.doc() })), []);
+
+  /** Drawing every circuit further down takes a while on a slow phone, so the top of the page shows first. */
+  const [below, setBelow] = useState(false), ready = projects !== null || !!error;
+  useEffect(() => { if (!ready) return; const t = setTimeout(() => setBelow(true), 50); return () => clearTimeout(t); }, [ready]);
 
   const load = useCallback(async () => {
     try {
@@ -91,6 +96,7 @@ export function Dashboard() {
   return (
     <div className="mx-auto max-w-6xl px-6 py-6">
       <header className="flex items-center justify-between"><Logo /><AccountMenu /></header>
+      <main>
       {trouble && !lost && (
         <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-raised px-4 py-3 text-sm">
           <p>{trouble.text}</p>{trouble.again === "retry" && <button className="btn btn-main" onClick={() => location.reload()}>Try again</button>}
@@ -119,31 +125,42 @@ export function Dashboard() {
       <ul className="mt-6 grid gap-x-5 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
         {projects?.map((p) => <Tile key={p.id} p={p} busy={busy} rename={rename} duplicate={duplicate} save={save} remove={remove} />)}
       </ul>
+      {below && <>
       <Labs progress={labs} projects={projects ?? []} busy={busy} start={(lab, board) => void act(async () => { go(`/project/${await startLab(store, lab, board)}`); })} resume={(p) => go(`/project/${p}`)} />
       <PartsLibrary busy={busy} tryIt={tryIt} />
-      <section className="mt-14 border-t border-line pt-8 pb-12">
-        <h2 className="text-lg font-semibold">Start from a template</h2>
-        <p className="mt-1 max-w-prose text-sm text-mute">Each one is finished and works. The level says how hard it is to wire by yourself, so to test what you know, start with an empty bench and build one from memory.</p>
-        {LEVELS.map(({ level, about }, i) => (
-          <section key={level} aria-label={`${level} templates`} className="mt-8">
-            <h3 className="flex items-center gap-2 font-semibold"><Bars n={i + 1} />{level}</h3>
-            <p className="mt-0.5 text-sm text-mute">{about}</p>
-            <ul className="mt-3 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {templates.filter((t) => t.level === level).map((t) => (
-                <li key={t.name}>
-                  <button className="block w-full rounded-lg text-left hover:bg-panel" disabled={busy} onClick={() => create(t.name, t.doc())}>
-                    <span className="dot-grid block h-36 overflow-hidden rounded-lg border border-line p-2"><Preview layout={t.layout} /></span>
-                    <span className="mt-2 block px-1 font-medium">{t.name}</span><span className="mt-0.5 block px-1 text-sm text-mute">{t.about}</span>
-                    <span className="mt-1.5 flex items-center gap-1.5 px-1 pb-1.5 text-xs text-mute" data-level={level}><Bars n={i + 1} />{level}, {t.layout.wires.length} wires</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-      </section>
+        <Templates busy={busy} create={create} />
+      </>}
+      </main>
       {ACCOUNTS !== "local" && <footer className="border-t border-line py-6 text-sm text-mute"><Link className="hover:text-ink hover:underline" to="/privacy">Privacy</Link></footer>}
     </div>
+  );
+}
+
+/** Finished circuits to start from. */
+function Templates({ busy, create }: { busy: boolean; create(name: string, doc: ProjectDoc): void }) {
+  const templates = useMemo(() => TEMPLATES.map((t) => ({ ...t, layout: t.doc() })), []);
+  return (
+    <section className="mt-14 border-t border-line pt-8 pb-12">
+      <h2 className="text-lg font-semibold">Start from a template</h2>
+      <p className="mt-1 max-w-prose text-sm text-mute">Each one is finished and works. The level says how hard it is to wire by yourself, so to test what you know, start with an empty bench and build one from memory.</p>
+      {LEVELS.map(({ level, about }, i) => (
+        <section key={level} aria-label={`${level} templates`} className="mt-8">
+          <h3 className="flex items-center gap-2 font-semibold"><Bars n={i + 1} />{level}</h3>
+          <p className="mt-0.5 text-sm text-mute">{about}</p>
+          <ul className="mt-3 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {templates.filter((t) => t.level === level).map((t) => (
+              <li key={t.name}>
+                <button className="block w-full rounded-lg text-left hover:bg-panel" disabled={busy} onClick={() => create(t.name, t.doc())}>
+                  <span className="dot-grid block h-36 overflow-hidden rounded-lg border border-line p-2"><Preview layout={t.layout} /></span>
+                  <span className="mt-2 block px-1 font-medium">{t.name}</span><span className="mt-0.5 block px-1 text-sm text-mute">{t.about}</span>
+                  <span className="mt-1.5 flex items-center gap-1.5 px-1 pb-1.5 text-xs text-mute" data-level={level}><Bars n={i + 1} />{level}, {t.layout.wires.length} wires</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </section>
   );
 }
 

@@ -9,6 +9,6 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 monaco.editor.defineTheme("protolab", {
   base: "vs-dark", inherit: true,
   rules: [{ token: "comment", foreground: "7f8f9f" }, { token: "keyword", foreground: "f5b83d" }, { token: "number", foreground: "7cc4ff" }, { token: "string", foreground: "7be0ad" }],
-  colors: { "editor.background": "#1b2128", "editorLineNumber.foreground": "#5b6875", "editorGutter.background": "#1b2128" },
+  colors: { "editor.background": "#1b2128", "editorLineNumber.foreground": "#8593a1", "editorGutter.background": "#1b2128" },
 });
 export { monaco };

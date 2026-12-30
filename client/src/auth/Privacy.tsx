@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Logo } from "../lib/Logo";
+import { useTitle } from "../lib/useTitle";
 import { ACCOUNTS } from "./accounts";
 
 const Part = ({ title, children }: { title: string; children: ReactNode }) => <section className="mt-7"><h2 className="text-lg font-semibold">{title}</h2><div className="mt-1.5 grid gap-2">{children}</div></section>;
@@ -8,6 +9,7 @@ const Part = ({ title, children }: { title: string; children: ReactNode }) => <s
 export function Privacy() {
   // The link to it is at the foot of a long page.
   useEffect(() => { window.scrollTo(0, 0); }, []);
+  useTitle("Privacy");
   return (
     <main className="mx-auto max-w-2xl px-6 py-6 leading-relaxed">
       <Link to="/" aria-label="ProtoLab, back to the dashboard"><Logo /></Link>
@@ -28,7 +30,7 @@ export function Privacy() {
         <p>Cloudflare delivers the site{ACCOUNTS === "supabase" ? ", and Supabase stores accounts and online projects" : ""}. Like any web host, they see technical details such as your IP address.</p>
         <p>Ask Gemini only copies text for you. Nothing goes to Google unless you paste it there yourself.</p>
       </Part>
-      <Part title="Questions"><p>Ask on <a className="text-amber hover:underline" href="https://github.com/khangngo-alt/ProtoLab/issues" target="_blank" rel="noreferrer">ProtoLab's GitHub page</a>. Questions there are public, so leave out anything private.</p></Part>
+      <Part title="Questions"><p>Ask on <a className="text-amber underline" href="https://github.com/khangngo-alt/ProtoLab/issues" target="_blank" rel="noreferrer">ProtoLab's GitHub page</a>. Questions there are public, so leave out anything private.</p></Part>
       <p className="mt-10 pb-10"><Link className="text-amber hover:underline" to="/">Back to ProtoLab</Link></p>
     </main>
   );

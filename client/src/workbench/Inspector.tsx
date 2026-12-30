@@ -9,26 +9,27 @@ import { ROOM_LIGHT } from "../parts/ldr";
 import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
 
-export function Inspector({ explain }: { explain(type: string): void }) {
+/** The settings of whatever is selected. Floats over the bench, or sits `inline` in the parts and wires list. */
+export function Inspector({ explain, inline }: { explain(type: string): void; inline?: boolean }) {
   const { doc, selected, edit, select } = useProject();
   const part = doc?.parts.find((p) => p.id === selected), wire = doc?.wires.find((w) => w.id === selected);
   if (!part && !wire) return null;
   const id = selected!;
   const remove = <button className="btn btn-bare px-2" title="Delete" aria-label="Delete" onClick={() => { edit((d) => removeItems(d, [id])); select(null); }}><Trash2 className="size-4" /></button>;
   if (wire) return (
-    <Shell title="Wire" actions={remove}>
+    <Shell inline={inline} title="Wire" actions={remove}>
       <div className="flex gap-1.5" role="group" aria-label="Wire colour">
         {WIRE_COLORS.map((c, i) => (
           <button key={c} aria-label={COLOR_NAMES[i]} aria-pressed={wire.color === c} onClick={() => edit((d) => editWire(d, id, { color: c }))}
             className={`size-6 rounded-full border border-line ${wire.color === c ? "ring-2 ring-amber ring-offset-2 ring-offset-panel" : ""}`} style={{ background: c }} />
         ))}
       </div>
-      <p className="text-xs text-mute">Drag an end to move it. Drag a dashed circle to bend it.</p>
+      {!inline && <p className="text-xs text-mute">Drag an end to move it. Drag a dashed circle to bend it.</p>}
     </Shell>
   );
   const def = defOf(part!.type);
   return (
-    <Shell title={def.name} actions={<><button className="btn btn-bare px-2" title="Rotate (R)" aria-label="Rotate" onClick={() => edit((d) => rotatePart(d, id))}><RotateCw className="size-4" /></button>{remove}</>}>
+    <Shell inline={inline} title={def.name} actions={<><button className="btn btn-bare px-2" title="Rotate (R)" aria-label="Rotate" onClick={() => edit((d) => rotatePart(d, id))}><RotateCw className="size-4" /></button>{remove}</>}>
       <p className="text-xs text-mute">{def.summary}</p>
       <button className="btn btn-quiet h-8 justify-center" onClick={() => explain(def.type)}><Info className="size-4" />Explain this</button>
       {def.fields.map((f) => f.kind === "ohms"
@@ -47,8 +48,8 @@ export function Inspector({ explain }: { explain(type: string): void }) {
     </Shell>
   );
 }
-const Shell = ({ title, actions, children }: { title: string; actions: React.ReactNode; children: React.ReactNode }) => (
-  <section aria-label="Selected item" className="absolute bottom-3 left-3 grid w-64 grid-cols-[minmax(0,1fr)] gap-2 rounded-lg border border-line bg-panel p-3 shadow-xl">
+const Shell = ({ inline, title, actions, children }: { inline?: boolean; title: string; actions: React.ReactNode; children: React.ReactNode }) => (
+  <section aria-label="Selected item" className={`grid grid-cols-[minmax(0,1fr)] gap-2 ${inline ? "px-2 pb-2" : "absolute bottom-3 left-3 w-64 rounded-lg border border-line bg-panel p-3 shadow-xl"}`}>
     <header className="flex items-center justify-between"><h2 className="text-sm font-semibold">{title}</h2><div className="-mr-1 flex">{actions}</div></header>
     {children}
   </section>

@@ -9,7 +9,7 @@ export function Drawer({ add, explain, board }: { add(type: string): void; expla
   const [query, setQuery] = useState("");
   const found = findParts(query);
   return (
-    <div className="flex h-full flex-col bg-panel">
+    <div className="@container flex h-full flex-col bg-panel">
       <div className="relative p-3">
         <Search className="pointer-events-none absolute top-5.5 left-5.5 size-4 text-mute" />
         <input className="field h-9 w-full pl-8" type="search" placeholder="Search parts" aria-label="Search parts" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -29,10 +29,10 @@ export function Drawer({ add, explain, board }: { add(type: string): void; expla
 function Item({ def, add, explain, swap, blocked }: { def: PartDefinition; add(type: string): void; explain(type: string): void; swap: boolean; blocked: boolean }) {
   return (
     <div className="flex items-center rounded-md hover:bg-raised">
-      <button aria-label={def.name} draggable={!blocked} disabled={blocked} title={blocked ? "This board is already on the bench. A project uses one at a time." : swap ? `Swap your board for this one. ${def.summary}` : def.summary} onClick={() => add(def.type)}
+      <button draggable={!blocked} disabled={blocked} title={blocked ? "This board is already on the bench. A project uses one at a time." : swap ? `Swap your board for this one. ${def.summary}` : def.summary} onClick={() => add(def.type)}
         onDragStart={(e) => { e.dataTransfer.setData(PART_MIME, def.type); e.dataTransfer.effectAllowed = "copy"; }}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left text-sm">
-        <PartPicture type={def.type} className="h-9 w-12 shrink-0" />
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left @max-[215px]:gap-2 @max-[215px]:px-1 text-sm">
+        <PartPicture type={def.type} className="h-9 w-12 shrink-0 @max-[215px]:w-9" />
         <span>{def.name}{swap && <span aria-hidden className="block text-xs text-mute">Swap to this</span>}</span>
       </button>
       <button className="grid size-8 shrink-0 place-items-center rounded-md text-mute hover:text-ink" title="What is this, and how do I wire it?" aria-label={`Explain ${def.name}`} onClick={() => explain(def.type)}><Info className="size-4" /></button>

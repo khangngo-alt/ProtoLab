@@ -1,9 +1,9 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { findDef } from "../parts/registry";
+import { freshId } from "./ids";
 import { buildNetlist } from "./netlist";
 import { checkCircuit } from "./rules";
 
-export const freshId = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 
 /**
  * Splices a resistor into one of the wires feeding an LED. Every candidate is re-checked,
