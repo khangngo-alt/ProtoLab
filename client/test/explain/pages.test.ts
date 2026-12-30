@@ -34,6 +34,8 @@ const lcdCode = (pins: string) => `#include <LiquidCrystal.h>\nLiquidCrystal lcd
 const PINS = "12, 11, 5, 4, 3, 2";
 const askI2c = (lib: string, code: string) => `#include <${lib}>\n${code}`;
 
+const COILS = "d.OUT1 s.1, d.OUT2 s.2, d.OUT3 s.3, d.OUT4 s.4, d.COM s.5", INS = "b.D8 d.IN1, b.D9 d.IN2, b.D10 d.IN3, b.D11 d.IN4";
+const steps = (pins: string, rpm: number) => bench(UNO, [["d", "uln2003"], ["s", "stepper"]], `${COILS}, ${INS}, d.+ b.5V, d.- b.GND1`, `#include <Stepper.h>\nStepper motor(2048, ${pins});\nvoid setup(){ motor.setSpeed(${rpm}); } void loop(){ motor.step(200); }`);
 /** Every mistake a page says the TA can spot, really made. */
 const MADE: Record<string, () => ProjectDoc> = {
   "arduino-uno:overvoltage": () => nine()(UNO), "arduino-nano:overvoltage": () => nine()("arduino-nano"), "battery-9v:overvoltage": () => nine()(UNO),
@@ -77,10 +79,22 @@ const MADE: Record<string, () => ProjectDoc> = {
   "buzzer-active:buzzer-reversed": () => sensor("buzzer-active", "s.N b.D8, s.P b.GND1", UNO, blink(8)),
   "l298n:ground-apart": () => bench(UNO, [["s", "l298n"], ["v", "battery-9v"]], "s.12V v.+, s.GND v.-, s.IN1 b.D9"), "l298n:motor-on-board": () => sensor("l298n", "s.12V b.5V, s.GND b.GND1, s.IN1 b.D9"),
   "l298n:jumper-on": () => bench(UNO, [["s", "l298n"], ["v", "battery-9v"]], "s.12V v.+, s.GND v.-, s.GND b.GND1, s.ENA b.D5", "void setup(){ pinMode(5, OUTPUT); } void loop(){ analogWrite(5, 100); delay(20); }"),
+  "battery-aa:vin-low": () => bench(UNO, [["v", "battery-aa", { cells: "4" }]], "v.+ b.VIN, v.- b.GND1"), "battery-aa:ground-apart": () => bench(UNO, [["s", "servo"], ["v", "battery-aa", { cells: "4" }]], "s.VCC v.+, s.GND v.-, s.SIG b.D9"),
+  "buck:part-overvolt": () => bench(UNO, [["s", "servo"], ["c", "buck", { volts: 9 }], ["v", "bench-supply", { volts: 12, amps: 1 }]], "v.+ c.IN+, v.- c.IN-, s.VCC c.OUT+, s.GND c.OUT-, s.SIG b.D9, c.OUT- b.GND1"),
+  "buck:buck-low": () => bench(UNO, [["s", "servo"], ["c", "buck", { volts: 5 }], ["v", "battery-aa", { cells: "3" }]], "v.+ c.IN+, v.- c.IN-, s.VCC c.OUT+, s.GND c.OUT-, s.SIG b.D9, c.OUT- b.GND1"),
+  "buck:buck-ends": () => bench(UNO, [["s", "servo"], ["c", "buck", { volts: 5 }], ["v", "battery-9v"]], "v.+ c.OUT+, v.- c.OUT-, s.VCC c.IN+, s.GND c.IN-, s.SIG b.D9, c.OUT- b.GND1"),
+  "npn:base-no-resistor": () => bench(UNO, [["q", "npn"]], "b.D9 q.B, q.E b.GND1, q.C b.D7", blink(9)),
+  "npn:npn-legs": () => bench(UNO, [["q", "npn"], ["r", "resistor", { ohms: 1000 }], ["m", "dc-motor"], ["v", "battery-aa", { cells: "4" }]], "b.D9 r.1, r.2 q.B, q.C b.GND1, m.1 v.+, m.2 q.E, v.- b.GND1", blink(9)),
+  "npn:base-weak": () => bench(UNO, [["q", "npn"], ["r", "resistor", { ohms: 100000 }], ["m", "dc-motor"], ["v", "battery-aa", { cells: "4" }]], "b.D9 r.1, r.2 q.B, q.E b.GND1, m.1 v.+, m.2 q.C, v.- b.GND1", blink(9)),
+  "uln2003:part-unpowered": () => bench(UNO, [["d", "uln2003"], ["s", "stepper"]], `${COILS}, ${INS}`), "uln2003:ground-apart": () => bench(UNO, [["d", "uln2003"], ["s", "stepper"], ["v", "battery-aa", { cells: "4" }]], `${COILS}, ${INS}, v.+ d.+, v.- d.-`),
+  "uln2003:part-backwards": () => bench(UNO, [["d", "uln2003"], ["s", "stepper"]], `${COILS}, ${INS}, d.+ b.GND1, d.- b.5V`),
+  "stepper:stepper-order": () => steps("8, 9, 10, 11", 12), "stepper:stepper-fast": () => steps("8, 10, 9, 11", 60),
+  "stepper:motor-on-pin": () => bench(UNO, [["s", "stepper"]], "b.D8 s.1, b.D9 s.2, b.D10 s.3, b.D11 s.4, b.5V s.5"),
+  "ir-receiver:part-unpowered": () => sensor("ir-receiver", "s.OUT b.D2"), "ir-receiver:part-backwards": () => sensor("ir-receiver", "s.VCC b.GND1, s.GND b.5V, s.OUT b.D2"), "ir-receiver:pin-overvolt": () => sensor("ir-receiver", "s.VCC b.VBUS, s.GND b.GND1, s.OUT b.GP16", PICO),
   "lcd-1602:lcd-rw": () => sensor("lcd-1602", `${LCD}, s.V0 b.GND1`, UNO, lcdCode(PINS)), "lcd-1602:lcd-contrast": () => sensor("lcd-1602", `${LCD}, s.RW b.GND1`, UNO, lcdCode(PINS)), "lcd-1602:lcd-pins": () => sensor("lcd-1602", `${LCD}, s.RW b.GND1, s.V0 b.GND1`, UNO, lcdCode("12, 11, 2, 3, 4, 5")),
 };
 /** What the TA says about a bench, standing still and running. */
-const told = (d: ProjectDoc): string[] => { const rules = coach(d).map((a) => a.rule as string); const sim = new Simulation(d); sim.advance(300); return [...rules, ...sim.snapshot().findings.map((f) => f.rule)]; };
+const told = (d: ProjectDoc): string[] => { const rules = coach(d).map((a) => a.rule as string); const sim = new Simulation(d); sim.advance(1500); return [...rules, ...sim.snapshot().findings.map((f) => f.rule)]; };
 
 describe("every part has a page", () => {
   test.each(PARTS.map((p) => [p.type]))("%s", (type) => {

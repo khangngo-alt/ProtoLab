@@ -1,4 +1,5 @@
 import { understandGadget } from "./gadgets";
+import { understandExtra } from "./extras";
 import { understandMotion } from "./motion";
 import { understandScreen } from "./screens";
 import { understandSignal, type SignalAsk } from "./signals";
@@ -127,7 +128,7 @@ const VERBS = ["report", "print", "chase", "traffic", "wave", "fade", "blink", "
 export function understand(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood {
   const signal = understandSignal(text, bench.board);
   if (signal) return { kind: "signal", ask: signal };
-  const gadget = understandScreen(text, bench, last, choice) ?? understandMotion(text, bench, last, choice) ?? understandGadget(text, bench, last, choice);
+  const gadget = understandExtra(text, bench, last, choice) ?? understandScreen(text, bench, last, choice) ?? understandMotion(text, bench, last, choice) ?? understandGadget(text, bench, last, choice);
   if (gadget) return gadget;
   // LED phrases can't build on a gadget job, so those start afresh.
   try { return read(text, bench, last?.gadget ? undefined : last, choice); } catch (e) { if (e instanceof Stop) return e.result; throw e; }

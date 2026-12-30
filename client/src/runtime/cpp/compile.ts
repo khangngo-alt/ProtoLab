@@ -1,6 +1,6 @@
 import { CodeError } from "../errors";
 import type { Native } from "../natives";
-import { HEADERS, LIBRARY, libraryOf, READING, type LibraryType } from "../libraries";
+import { HEADERS, IR_DATA, LIBRARY, libraryOf, READING, type LibraryType } from "../libraries";
 import { arith, sizeOf, wrap } from "../ops";
 import type { Compiled, CompiledFn, Instr } from "../vm";
 import { AVR, type Target } from "./target";
@@ -217,6 +217,12 @@ export function compile(src: string, target: Target = AVR): Compiled {
           let path = e.name, root = e.obj;
           while (root.k === "member") { path = `${root.name}.${path}`; root = root.obj; }
           const t = this.expr(root);
+          if (t === "IrReceiver") {
+            const key = path.replace(/^decodedIRData\./, ""), item = path !== key && Object.hasOwn(IR_DATA, key) ? IR_DATA[key] : undefined;
+            if (!item) throw new CodeError(path.startsWith("decodedIRData") ? `A message from the remote has ${Object.keys(IR_DATA).map((x) => `.${x}`).join(", ")}, but not .${key}` : `.${e.name} needs () after it to run`, line);
+            this.emit(line, { op: "native", fn: { args: [], ret: item.t, us: 1, run: (h) => item.of(h.irData()) }, argc: 1 });
+            return item.t;
+          }
           if (t !== "sensors_event_t") throw new CodeError(libraryOf(t) || t === "String" ? `.${e.name} needs () after it to run` : `.${e.name} doesn't work on ${typeName(t)}`, line);
           if (!Object.hasOwn(READING, path)) throw new CodeError(`A sensor reading has ${Object.keys(READING).map((x) => `.${x}`).join(", ")}, but not .${path}`, line);
           this.emit(line, { op: "const", v: READING[path] }); this.emit(line, { op: "index" });
@@ -308,7 +314,7 @@ export function compile(src: string, target: Target = AVR): Compiled {
     /** Remembers the pins and I2C address a library call names. */
     noteDevice(type: LibraryType, name: string, args: Expr[], line: number) {
       const { pin, address } = LIBRARY[type];
-      if (pin?.in === name) { const all = pin.all ? args : args.slice(0, 1); for (const a of all) this.usesPin(a, pin.out); if (pin.all) devices.push({ type, line, pins: all.map((a) => this.steady(a)) }); }
+      if (pin?.in === name) { const all = pin.all ? args.slice(pin.after ?? 0) : args.slice(0, 1); for (const a of all) this.usesPin(a, pin.out); if (pin.all) devices.push({ type, line, pins: all.map((a) => this.steady(a)) }); }
       if (address?.in === name) { const a = args[address.arg]; devices.push({ type, line, address: a ? this.steady(a) : () => address.or }); }
     }
     /** Turns a print() call's arguments into text on the stack. */
@@ -592,6 +598,7 @@ export function compile(src: string, target: Target = AVR): Compiled {
   };
   for (const h of new Set(prog.headers)) for (const [name, v] of Object.entries(HEADERS[h]?.constants ?? {})) fixedValue(name, v, 1);
   const i2c = prog.headers.some((h) => HEADERS[h]?.i2c);
+  if (prog.headers.some((h) => HEADERS[h]?.types.includes("IrReceiver"))) globals.set("IrReceiver", { global: true, slot: newGlobal(), type: "IrReceiver", isConst: true });
   if (i2c) globals.set("Wire", { global: true, slot: newGlobal(), type: "TwoWire", isConst: true });
   let nextEnum = 0;
   for (const o of prog.order) {

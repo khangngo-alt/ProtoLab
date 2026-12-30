@@ -3,6 +3,7 @@ import { coach } from "../src/circuit/coach";
 import { specOf } from "../src/circuit/board";
 import { isStarter, speak } from "../src/lib/starter";
 import { LEVELS, TEMPLATES } from "../src/lib/templates";
+import { KEYS } from "../src/parts/remote";
 import { DIGITS } from "../src/parts/lights";
 import { lcdText } from "../src/runtime/lcd";
 import type { OledView } from "../src/runtime/oled";
@@ -76,6 +77,20 @@ test("the reaction game times a press, and catches one that comes too soon", () 
   press(); expect(screen(s, "lcd1")).toBe("Wait for it...\n"); press(); expect(screen(s, "lcd1")).toBe("Too soon!\n"); s.advance(1700); expect(screen(s, "lcd1")).toBe("Press to start\n");
   press(); for (let t = 0; t < 5000 && !screen(s, "lcd1").startsWith("NOW!"); t += 10) s.advance(10);
   s.advance(250); press(); const ms = Number(/^Your time:\n(\d+) ms$/.exec(screen(s, "lcd1"))?.[1]); expect(ms).toBeGreaterThan(245); expect(ms).toBeLessThan(290);
+});
+test("the transistor fan starts and stops by itself, on battery power", () => {
+  const s = start("Transistor fan"), seen: number[] = []; for (let t = 0; t < 9000; t += 100) { s.advance(100); seen.push(s.snapshot().live.fan1.speed); }
+  expect(Math.max(...seen)).toBeGreaterThan(0.5); expect(seen.slice(20).some((v) => v < 0.02)).toBe(true); expect(s.snapshot().restarts).toBe(0);
+});
+const key = (s: Simulation, name: string, id = "remote1") => { s.interact(id, { key: KEYS.find((k) => k.name === name)!.code }); s.advance(80); s.interact(id, { key: -1 }); s.advance(300); };
+test.each(["cpp", "python"] as const)("the remote switches and dims the light in %s", (l) => {
+  const s = start("Remote-controlled light", l), glow = () => s.snapshot().leds.led1.brightness; s.advance(300); expect(glow()).toBeLessThan(0.02);
+  key(s, "power"); const half = glow(); expect(half).toBeGreaterThan(0.1); key(s, "volume up"); const more = glow(); expect(more).toBeGreaterThan(half + 0.03); key(s, "volume down"); key(s, "volume down"); expect(glow()).toBeLessThan(half - 0.03);
+  key(s, "5"); key(s, "power"); expect(glow()).toBeLessThan(0.02);
+});
+test("the stepper dial points at the number you press, and comes back", () => {
+  const s = start("Stepper dial"), at = (n: string) => { key(s, n); s.advance(5500); return s.snapshot().live.dial1.angle; }; s.advance(300);
+  expect(at("5")).toBeCloseTo(180, 0); expect(at("2")).toBeCloseTo(72, 0); expect(at("0")).toBeCloseTo(0, 0); expect(s.snapshot().restarts).toBe(0);
 });
 test("every template has a level that matches how much there is to wire", () => {
   const wires = (l: string) => TEMPLATES.filter((t) => t.level === l).map((t) => t.doc().wires.length), mean = (n: number[]) => n.reduce((a, b) => a + b, 0) / n.length;

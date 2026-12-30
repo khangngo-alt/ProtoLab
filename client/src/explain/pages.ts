@@ -87,6 +87,20 @@ export const PAGES: Record<string, Page> = {
     real: ["Never join + and − directly. The battery gets hot.", "A small 9V battery is weak. It tires quickly with motors, where a pack of AA batteries lasts far longer.", "Don't carry a loose one with keys or coins."],
     example: { see: "A battery, a resistor and an LED. That's a whole circuit, with no board. 9 V pushes harder than 5 V, so it needs 470 Ω.", boards: [], noCode: true },
   },
+  "battery-aa": {
+    use: "Power you can carry, strong enough for motors. Each battery adds 1.5 V, so four of them make 6 V.",
+    mistakes: [{ what: "It feeds VIN with only a few batteries", see: "The board starts badly, or not at all.", fix: "VIN needs 7 V or more. Use 6 batteries, or run only the motor from the pack.", rule: "vin-low" }, { what: "Its − isn't joined to the board's GND", see: "The motor or servo ignores the code.", fix: "Run a wire from the pack's − to any GND on the board.", rule: "ground-apart" }, { what: "One battery is in backwards", see: "The pack gives much less than it should.", fix: "Look at the + and − marks inside the holder. They change from slot to slot." }],
+    inside: ["The holder joins the batteries in a row, so their voltages add up.", "AA batteries hold several times more energy than a 9V one, and can push out far more current."],
+    real: ["Rechargeable AAs give about 1.2 V each, so four of them make 4.8 V.", "Take a battery out when you're done. Many holders have no switch.", "Don't mix old and new batteries."],
+    example: { see: "Four batteries, a resistor and an LED. Click the pack and choose another number of batteries to see the brightness change.", boards: [], noCode: true },
+  },
+  buck: {
+    use: "It turns a higher voltage into a lower one, such as 9 V into 5 V for a servo, and wastes very little on the way.",
+    mistakes: [{ what: "The output is set too high", see: "The Lab TA stops you. The part it feeds would burn out.", fix: "Set the output before you connect anything to it.", rule: "part-overvolt" }, { what: "In and out are swapped", see: "Nothing gets power.", fix: "The battery goes to IN+ and IN−, and your parts to OUT+ and OUT−.", rule: "buck-ends" }, { what: "The input is too low", see: "The output sags below what you set.", fix: "It can only step down. Give it at least 1.5 V more than the output.", rule: "buck-low" }],
+    inside: ["A switch turns on and off about 150,000 times a second. A coil and a capacitor smooth that into a steady voltage.", "Little is wasted, so when the voltage goes down, the current it can give goes up."],
+    real: ["Turn the small screw while a meter is on the output. New ones can come set to anything, and it may take many turns.", "Above 2 A it gets hot.", "Cheap ones without a display look the same. Always measure first."],
+    example: { see: "The battery gives 9 V, and the LED's side gets 5 V. Click the converter and change its output to see the LED change.", boards: [], noCode: true },
+  },
   "bench-supply": {
     use: "Power you can set. Choose the voltage your parts need, and a limit on the current to protect them.",
     mistakes: [{ what: "The voltage is set too high for the part", see: "The Lab TA stops you before a sensor or a servo burns out.", fix: "Look up the part's voltage first, and set the supply before you connect it.", rule: "part-overvolt" }, { what: "Its − isn't joined to the board's GND", see: "Signals between the board and the supply's side don't get through.", fix: "Run a wire from − to any GND on the board.", rule: "ground-apart" }, { what: "The wires are swapped", see: "The Lab TA stops you. Backwards power ruins many parts at once.", fix: "Red goes to +, and black to −.", rule: "part-backwards" }],
@@ -144,6 +158,13 @@ export const PAGES: Record<string, Page> = {
     inside: ["It's a resistor that light changes. In the dark it is around 200 kΩ, and in bright sun around 500 Ω.", "The board can only measure voltage. The partner resistor shares the voltage with it, and the share shifts with the light."],
     real: ["Point it away from the lamp it controls, or the two will make each other flicker.", "It takes a moment to settle when the light changes."],
     example: { see: "Click the light sensor and slide Light down. The LED comes on when it gets dark." },
+  },
+  "ir-receiver": {
+    use: "It hears a remote control. Each button sends its own number, so your code can tell them apart.",
+    mistakes: [unpowered("No button does anything."), backwards, { what: "It runs from 5V on a 3.3V board", see: "The Lab TA stops you. Its signal would be 5V too.", fix: "Wire VCC to 3.3V. It works just as well.", rule: "pin-overvolt" }, { what: "The code forgets resume()", see: "Only the first press works.", fix: "Call IrReceiver.resume() after each message, so there is room for the next." }],
+    inside: ["The remote flashes a light you can't see, 38,000 times a second. The receiver ignores everything slower, such as sunlight.", "Long and short gaps between the flashes spell out a number. This way of sending is called NEC."],
+    real: ["Point your phone's camera at the remote and press a button. You can often see it flash.", "Another remote sends other numbers. Print them first, then change your code.", "Pull the plastic strip out of a new remote, or its battery isn't connected.", "On a Raspberry Pi it can miss a press now and then, because the Pi is busy with other things too."],
+    example: { see: "Press the power button on the remote. The LED turns on, and the next press turns it off." },
   },
   soil: {
     use: "It tells how wet the soil is. Use it for a light that says when a plant needs water.",
@@ -235,6 +256,27 @@ export const PAGES: Record<string, Page> = {
     inside: ["Current through a coil makes it a magnet, which pushes against the magnets around it.", "More voltage makes it faster. Swapping the two wires makes it turn the other way."],
     real: ["It takes the most current when it starts, or when something holds it still.", "It makes electrical noise that can restart a board. A capacitor across its two wires helps.", "Keep hair and fingers away from a spinning fan."],
     example: spins,
+  },
+  npn: {
+    use: "A switch with no moving parts. A tiny current from a pin turns a much larger one on, such as a fan's.",
+    mistakes: [{ what: "The base has no resistor", see: "The Lab TA stops you. Too much current flows out of the pin.", fix: "Put 1 kΩ between the pin and the base, or 470 Ω on a 3.3V board.", rule: "base-no-resistor" }, { what: "The outer legs are swapped", see: "The motor barely turns, or doesn't turn at all.", fix: "With the flat side facing you, the legs are E, B and C. E goes to GND.", rule: "npn-legs" }, { what: "The base resistor is too large", see: "The motor is weak, and the transistor gets warm.", fix: "Use a smaller one. 1 kΩ suits most small motors.", rule: "base-weak" }],
+    inside: ["Current into the base opens the way from C to E. About 100 times as much can flow there.", "It works in one direction only, so a motor behind it can't be reversed. An L298N can do that."],
+    real: ["A motor kicks back when it stops. Put a diode across its two wires, stripe towards +, or the transistor may die.", "Not every type has its legs in the same order. Look yours up by the number printed on it.", "Up to about half an amp is fine. Bigger motors need a driver."],
+    example: { see: "The motor spins from the batteries. The pin gives only a few thousandths of an amp." },
+  },
+  stepper: {
+    use: "A motor that moves in exact small steps, so you always know how far it has turned. Use it for a dial or a clock.",
+    mistakes: [{ what: "The code names the pins in plain order", see: "The motor hums and shakes but doesn't turn.", fix: "The Stepper library wants IN1, IN3, IN2, IN4, with the middle two swapped.", rule: "stepper-order" }, { what: "It's asked to turn too fast", see: "It loses steps, or only hums.", fix: "Stay at 15 turns a minute or less.", rule: "stepper-fast" }, { what: "It's wired straight to the pins", see: "The Lab TA stops you. Each coil takes more than a pin can give.", fix: "Put a ULN2003 driver in between.", rule: "motor-on-pin" }],
+    inside: ["Four coils sit around a magnet. Switching them on one after another pulls the magnet around.", "Gears inside slow it down 64 times. That takes 2048 steps for one turn, and makes it strong."],
+    real: ["It doesn't know where it is when it gets power. Move it to a known place first.", "It gets warm even when it stands still, because its coils stay on. That's normal.", "The plug only fits the driver one way."],
+    example: { see: "The motor keeps turning, a small step at a time. Watch the four lights on the driver run along." },
+  },
+  uln2003: {
+    use: "It sits between the board and a stepper motor. Four small signals go in, and four strong switches come out.",
+    mistakes: [{ what: "Only the signal wires are connected", see: "The motor doesn't move.", fix: "Wire + to 5V and − to GND. The four signals only say when to switch.", rule: "part-unpowered" }, { what: "The battery's − isn't joined to the board", see: "The driver ignores the code.", fix: "The battery's −, the driver's − and the board's GND all have to meet.", rule: "ground-apart" }, backwards],
+    inside: ["Each switch is two transistors in a row, so a very small current is enough to control it.", "A switch only joins its coil to GND. The motor's red wire brings the power."],
+    real: ["The four lights show which coils are on. If they run in order and the motor still hums, check its plug.", "For longer use, give it its own 5 V or 4 AA batteries, not the board's 5V."],
+    example: { see: "The four lights run along, and the motor turns with them." },
   },
   l298n: {
     use: "It sits between the board and a motor. Small signals go in, and the battery's power comes out. It can run two motors.",

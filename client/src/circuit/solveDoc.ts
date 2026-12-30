@@ -48,7 +48,7 @@ export class Solution {
 }
 
 /** Chips feed their outputs back into the circuit, so solving repeats until they agree. This many rounds covers a chain of them. */
-const ROUNDS = 6;
+const ROUNDS = 10;
 
 export function solveDoc(doc: ProjectDoc, state: CircuitState = {}, net: Netlist = buildNetlist(doc)): Solution {
   const chips = doc.parts.filter((p) => findDef(p.type)?.logic);
@@ -57,6 +57,7 @@ export function solveDoc(doc: ProjectDoc, state: CircuitState = {}, net: Netlist
     const next = Object.fromEntries(chips.map((p) => [p.id, findDef(p.type)!.logic!(p, state.act?.[p.id] ?? {}, {
       volts: (pin) => s.voltage(p.id, pin),
       drivenWith: (pin, ref) => !s.isFloating(p.id, pin) && s.island(net.netOf(p.id, ref)).has(net.netOf(p.id, pin)),
+      amps: (pin) => { const i = s.elements.findIndex((e) => e.part === p.id && e.el.kind === "V" && e.el.pin === pin); return i < 0 ? 0 : s.amps[i]; },
     })]));
     if (JSON.stringify(next) === JSON.stringify(decided)) break;
     decided = next;

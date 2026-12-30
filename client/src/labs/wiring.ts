@@ -170,7 +170,7 @@ export function need(goal: Wiring, doc: ProjectDoc): Need | null {
 /** The current through each LED with the board on and no code running. */
 export function resting(doc: ProjectDoc): number {
   const s = solveDoc(doc, {}, buildNetlist(doc));
-  return Math.max(0, ...s.elements.map((e, k) => (e.el.kind === "D" && !e.el.silent ? s.amps[k] : 0)));
+  return Math.max(0, ...s.elements.map((e, k) => (e.el.kind === "D" && !e.el.silent && !e.el.junction ? s.amps[k] : 0)));
 }
 export { LIT_A };
 export type { PlacedPin };

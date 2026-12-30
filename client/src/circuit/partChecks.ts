@@ -1,12 +1,13 @@
 import type { Part, PinRef, ProjectDoc } from "@protolab/shared";
 import { isAnode } from "../parts/lights";
+import { BUCK_DROP_V, buckVolts } from "../parts/power";
 import { sideOf } from "../parts/slideSwitch";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Netlist } from "./netlist";
 import { pinsOf } from "./codePins";
 import { checkScreens } from "./screenChecks";
 import { feedOf, pinLabel, specOf } from "./board";
-import type { Finding } from "./rules";
+import { STEPPER_ON_PIN, type Finding } from "./rules";
 import { solveDoc, type CircuitState } from "./solveDoc";
 
 /** Whether anything besides breadboard holes shares this leg's row. */
@@ -79,12 +80,38 @@ function checkPower(doc: ProjectDoc, net: Netlist, out: Finding[]) {
   }
 }
 
+/** The least an Uno or Nano needs on VIN. Its regulator uses up about 2 V. */
+const VIN_LEAST = 7;
+function checkVin(doc: ProjectDoc, net: Netlist, out: Finding[]) {
+  const board = boardPart(doc);
+  if (!board || specOf(doc).chip !== "avr") return;
+  const s = solveDoc(doc, {}, net), vin = net.netOf(board.id, "VIN");
+  for (const e of s.elements) if (e.el.kind === "V" && e.el.role === "supply" && e.part !== board.id && e.i === vin && e.el.volts > 0.5 && e.el.volts < VIN_LEAST) out.push({
+    rule: "vin-low", severity: "warning", parts: [e.part], wires: [], volts: e.el.volts, title: `${e.el.volts} V is too little for VIN`,
+    message: `VIN goes through a part that brings the voltage down to 5 V, and it uses up about 2 V on the way. It needs at least ${VIN_LEAST} V. With less, the board can restart at random once the USB cable is out. ${findDef(doc.parts.find((p) => p.id === e.part)!.type)?.type === "buck" ? "Set the converter to about 8 V, or keep it at 5 V and wire it to the 5V pin with the USB cable out." : "Six AA batteries give 9 V, which works well."}`,
+  });
+}
+
+function checkBuck(doc: ProjectDoc, net: Netlist, out: Finding[]) {
+  for (const p of doc.parts) {
+    if (p.type !== "buck") continue;
+    const s = solveDoc(doc, {}, net), v = s.voltage(p.id, "IN+") - s.voltage(p.id, "IN-"), want = buckVolts(p.props), has = (pin: string) => isJoined(doc, net, p.id, pin);
+    const say = (rule: Finding["rule"], severity: Finding["severity"], title: string, message: string, measured?: string) => out.push({ rule, severity, parts: [p.id], wires: [], title, message, measured });
+    const feeds = (pin: string) => s.elements.some((e) => e.part !== p.id && e.el.kind === "V" && e.el.role === "supply" && !boardSpec(doc.parts.find((x) => x.id === e.part)!.type) && e.i === net.netOf(p.id, pin));
+    if (v < -0.5) say("part-backwards", "danger", "Stop! The voltage converter's input is backwards", "IN+ is on the negative side and IN- on the positive one. That destroys it within seconds. Swap those two wires.", `${v.toFixed(1)} V across its input.`);
+    else if (feeds("OUT+") && !feeds("IN+")) say("buck-ends", "danger", "The voltage converter is wired back to front", "The battery is on the output side. It has to go to IN+ and IN-. The lower voltage then comes out at OUT+ and OUT-, for the parts you want to power.");
+    else if (has("IN+") && has("IN-") && v > 0.5 && v < want + BUCK_DROP_V - 0.1) say("buck-low", "warning", `The voltage converter can't make ${want} V from this`, `A buck converter only steps down, and it uses up about ${BUCK_DROP_V} V on the way. For ${want} V out it needs at least ${+(want + BUCK_DROP_V).toFixed(1)} V in. Use a supply with more volts, or set a lower output.`, `${v.toFixed(1)} V goes in.`);
+  }
+}
+
 /** Mistakes that are particular to one kind of part. None of these are dangerous. */
 export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
   const out: Finding[] = [];
   const joined = (p: Part, pin: string) => isJoined(doc, net, p.id, pin), spec = specOf(doc), high = pinLabel(spec.rails.signal), { numberOf } = spec;
   const say = (rule: Finding["rule"], p: Part, title: string, message: string) => out.push({ rule, severity: "warning", parts: [p.id], wires: [], title, message });
   checkPower(doc, net, out);
+  checkVin(doc, net, out);
+  checkBuck(doc, net, out);
   for (const p of doc.parts) switch (p.type) {
     case "hc-sr04": {
       const board = boardPart(doc), uses = pinsOf(doc);
@@ -103,6 +130,22 @@ export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
       }
       const board = boardPart(doc);
       if (board && net.netOf(p.id, "12V") === net.netOf(board.id, spec.rails.five)) say("motor-on-board", p, "The motors are running from the board's 5V", "The driver uses up about 2 V by itself, which leaves the motor only 3 V, and the motor shares the board's small supply. Wire the driver's 12V pin to a battery instead, and keep the battery's - terminal, the driver's GND and the board's GND together.");
+      break;
+    }
+    case "stepper": {
+      const wired = ["1", "2", "3", "4"].filter((pin) => joined(p, pin)), pin = wired.map((x) => pinOn(doc, net, p.id, x)).find(Boolean);
+      // With the red wire on power too, the current itself gives this away.
+      if (pin && !joined(p, "5")) out.push({ rule: "motor-on-pin", severity: "danger", parts: [p.id], wires: [], title: "Pins can't power a stepper motor", message: STEPPER_ON_PIN });
+      else if (!pin && wired.length > 1 && !joined(p, "5")) say("stepper-red", p, "The stepper motor's red wire isn't connected yet", "All four coils get their power through the red wire. Without it no current can flow, whatever the other wires do. Wire it to COM on the driver.");
+      break;
+    }
+    case "uln2003": {
+      // The first two have to be opposite coils, and so do the last two. Which way round only sets the direction.
+      const uses = pinsOf(doc), at = ["IN1", "IN3", "IN2", "IN4"].map((leg) => pinOn(doc, net, p.id, leg)).map((x) => (x === undefined ? undefined : numberOf(x)));
+      for (const d of uses?.devices ?? []) if (d.type === "Stepper" && d.pins?.length === 4 && at.every((x) => x !== undefined && d.pins!.includes(x)) && at.indexOf(d.pins[0]) >> 1 !== at.indexOf(d.pins[1]) >> 1) out.push({
+        rule: "stepper-order", severity: "warning", parts: [p.id], wires: [], title: "The Stepper line names the pins in the wrong order",
+        message: `The library wants IN1, IN3, IN2, IN4, with the middle two swapped. For your wiring that is ${at.join(", ")}. In any other order the coils pull against each other, and the motor hums without turning.`,
+      });
       break;
     }
     case "potentiometer": {

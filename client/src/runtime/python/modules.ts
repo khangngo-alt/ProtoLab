@@ -5,6 +5,7 @@ import type { Hardware } from "../natives";
 import type { OledDriver } from "../oled";
 import { inputs, need } from "./builtins";
 import type { Program } from "./compile";
+import { NecReader } from "../nec";
 import { petme } from "./font";
 import { mathItems } from "./math";
 import {
@@ -38,7 +39,7 @@ export interface BoardHardware extends Hardware {
 }
 
 /** Libraries that aren't part of MicroPython, and the file each needs on a real board. */
-export const COPIED: Record<string, string> = { ssd1306: "ssd1306.py", pico_i2c_lcd: "pico_i2c_lcd.py and lcd_api.py", gpio_lcd: "gpio_lcd.py and lcd_api.py", imu: "imu.py and vector3d.py" };
+export const COPIED: Record<string, string> = { ssd1306: "ssd1306.py", pico_i2c_lcd: "pico_i2c_lcd.py and lcd_api.py", gpio_lcd: "gpio_lcd.py and lcd_api.py", imu: "imu.py and vector3d.py", "ir_rx.nec": "__init__.py and nec.py, in a folder called ir_rx," };
 const isEsp = (hw: BoardHardware) => hw.board.chip === "esp32";
 /** For things only one of the boards has. */
 function lacks(hw: BoardHardware, what: string, instead: string): never { return raise("AttributeError", `object has no attribute '${what}'`, `${aBoard(hw.board)} doesn't have .${what}(). ${instead}`); }
@@ -338,6 +339,10 @@ const IMU: Class = new Class("MPU6050", [], new Map(), {
   },
 });
 
+// ---- remote control ----
+const IR_METHODS: Record<string, Method> = { close: (r: IrThing) => { r.hw.watch(r.pin, null); return null; }, error_function: () => null };
+class IrThing extends Thing { constructor(readonly hw: BoardHardware, readonly cls: Class, readonly pin: number) { super(); } }
+
 // ---- all of them ----
 const TICKS = 2 ** 30;
 /** The libraries, tied to one board. */
@@ -444,6 +449,15 @@ export function libraries(hw: BoardHardware, esp: boolean): Record<string, () =>
       return lcd(PIN_LCD, rows, got[13] === undefined ? 16 : int(got[13]!), id, null);
     }) }),
     imu: () => ({ MPU6050: makes(IMU, (args) => { need("MPU6050", args, 1, 3); const b = busOf(args[0], "MPU6050()"), address = args[1] === undefined ? 0x68 : 0x68 + (int(args[1]) & 1); b.write(address, [0x6b, 0]); b.write(address, [0x1c, 0]); b.write(address, [0x1b, 0]); return new ImuThing(b, address); }) }),
+    "ir_rx.nec": () => Object.fromEntries(["NEC_8", "NEC_16"].map((name) => { const cls: Class = new Class(name, [], new Map(), { methods: IR_METHODS }); return [name, makes(cls, (args, _n, vm) => {
+      need(name, args, 2, 99);
+      const [pin, callback, ...more] = args;
+      if (!(pin instanceof PinThing)) raise("TypeError", "expected a Pin", `${name}() needs a Pin object first, such as Pin(16, Pin.IN), not ${aType(pin)}`);
+      if (!(vm as Machine).callable(callback)) raise("TypeError", "callback must be callable", `${name}() needs a function's name without brackets: ${name}(Pin(16, Pin.IN), pressed). It calls that function for each button.`);
+      const at = (pin as PinThing).n, reader = new NecReader();
+      hw.watch(at, (level) => { const m = reader.edge(level, hw.now()); if (m) (vm as Machine).interrupt(callback, m.again ? [-1, 0, 0, ...more] : [m.command, m.address, 0, ...more]); });
+      return new IrThing(hw, cls, at);
+    })]; })),
     micropython: () => ({ const: constant }),
     gc: () => ({ collect: fn("collect", () => 0, 1000), mem_free: fn("mem_free", () => 180_000), enable: fn("enable", () => null), disable: fn("disable", () => null) }),
     sys: () => ({ stdin, platform: esp ? "esp32" : "rp2", version: "3.4.0; MicroPython in ProtoLab", exit: fn("exit", ([v]) => { throw new PyError(makeError(ERRORS.SystemExit, v === undefined ? [] : [v])); }) }),

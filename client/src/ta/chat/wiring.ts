@@ -30,6 +30,8 @@ export function howToAdd(kind: GadgetKind, b: Board = boardSpec("arduino-uno")!)
     lcd: `a screen on the bench. Add an LCD screen (I2C), ${i2c(five)}${low && !pi ? ". It pulls those two wires up to 5V, so add 10 kΩ from each of them to GND. An OLED screen is easier here" : ""}`,
     oled: `an OLED screen on the bench. Add one, ${i2c(v)}`,
     tilt: `a tilt sensor on the bench. Add one, ${i2c(v)}`,
+    stepper: `a stepper motor on the bench. Add a Stepper motor and a ULN2003 stepper driver. The motor's five wires go to OUT1 to OUT4 and COM, IN1 to IN4 go to four pins, + to ${five} and - to GND`,
+    remote: `an IR receiver on the bench. Add one, wire VCC to ${v}, GND to GND, and Out to a pin such as ${pin(2)}`,
     pad: b.touch ? `a touch pad on the bench. Add a Touch pad and wire it straight to a touch pin such as ${b.touch[0]}` : `a touch pad on the bench. ${aBoard(b)} can't feel a touch, but an ESP32 can. Swap to the ESP32 DevKit, add a Touch pad and wire it to GPIO4`,
   }[kind];
 }
@@ -46,6 +48,8 @@ export function howToWire(kind: GadgetKind | undefined, b: Board): string | unde
     climate: `VCC goes to ${v}, GND to GND, and Data to a numbered pin.`, motion: `VCC goes to ${five}, GND to GND, and Out to a numbered pin.`,
     lcd: `The 4-pin kind needs VCC on ${five}, GND on GND, SDA on ${sda} and SCL on ${scl}. The 16-pin kind needs RS, E and D4 to D7 on a pin each, and RW on GND.`,
     oled: `VCC goes to ${v}, GND to GND, SDA to ${sda} and SCL to ${scl}.`, tilt: `VCC goes to ${v}, GND to GND, SDA to ${sda} and SCL to ${scl}.`,
+    stepper: `It needs a ULN2003 driver: its blue, pink, yellow and orange wires go to OUT1 to OUT4 and red to COM. IN1 to IN4 go to four numbered pins, + to ${five} and - to GND.`,
+    remote: `VCC goes to ${v}, GND to GND, and Out to a numbered pin.`,
     pad: b.touch ? `It goes straight to a touch pin such as ${b.touch[0]}, with nothing in between.` : `${aBoard(b)} can't feel a touch, but an ESP32 can. Swap to the ESP32 DevKit and wire the pad to GPIO4.`,
   };
   return kind && all[kind];

@@ -3,8 +3,8 @@ import type { Board } from "../parts/types";
 
 /** The Python libraries worth naming, per chip. A test checks each one against the simulator. */
 export const PYTHON: Record<Exclude<Board["chip"], "avr">, string[]> = {
-  rp2040: ["machine", "time", "math", "random", "dht", "ssd1306", "pico_i2c_lcd", "gpio_lcd", "imu"],
-  esp32: ["machine", "time", "math", "random", "dht", "ssd1306", "pico_i2c_lcd", "gpio_lcd", "imu"],
+  rp2040: ["machine", "time", "math", "random", "dht", "ssd1306", "pico_i2c_lcd", "gpio_lcd", "imu", "ir_rx.nec"],
+  esp32: ["machine", "time", "math", "random", "dht", "ssd1306", "pico_i2c_lcd", "gpio_lcd", "imu", "ir_rx.nec"],
   bcm2711: ["gpiozero", "RPi.GPIO", "time", "math", "random", "signal", "adafruit_dht", "RPLCD", "luma.oled", "mpu6050", "smbus2"],
 };
 export const langName = (b: Board) => (b.language === "cpp" ? "Arduino C++" : b.chip === "bcm2711" ? "Python" : "MicroPython");

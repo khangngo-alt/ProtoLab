@@ -1,6 +1,8 @@
 import type { Board } from "../parts/types";
 import type { CodeFile, PinRef, ProjectDoc, Wire } from "@protolab/shared";
 import { LED_MAX_A } from "../parts/led";
+import { baseOhms } from "../parts/transistor";
+import { buckVolts, minusOf, SUPPLIES } from "../parts/power";
 import { boardPart, boardSpec, defOf, findDef, isSmall } from "../parts/registry";
 import { formatOhms } from "../parts/resistor";
 import { codePins, pinsOf } from "./codePins";
@@ -13,12 +15,13 @@ import { analogOn, analogSpots, isJoined, pinBehind, pinOn } from "./partChecks"
 import { isRail, pinLabel, specOf } from "./board";
 import { LIT_A, pinsFeeling } from "./hardware";
 import { busOf } from "./screenChecks";
+import { baseResistor } from "./transistorChecks";
 import { buildNetlist, type Netlist, type PlacedPin } from "./netlist";
 import { checkCircuit, sourceName, tryPins, type Finding, type Trial } from "./rules";
 
 /** A correction the solver has already proved. `doc` is the project after making it. */
 export interface Move { label: string; doc: ProjectDoc }
-export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels" | "touch" | "esp" | "adc" | "pinout" | "python";
+export type Topic = "loop" | "rows" | "gap" | "rails" | "ohms" | "polarity" | "short" | "button" | "code" | "pin" | "supply" | "ground" | "divider" | "switch" | "capacitor" | "common" | "buzzer" | "power" | "motor" | "sonar" | "driver" | "i2c" | "address" | "lcd" | "contrast" | "levels" | "touch" | "esp" | "adc" | "pinout" | "python" | "transistor" | "stepper";
 export interface Advice {
   /** Changes when the advice does. */
   id: string;
@@ -47,9 +50,9 @@ interface Candidate { doc: ProjectDoc; cost: number; change: Change }
 
 const REACH = 4;
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
-const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println", "signal-weak", "no-analog", "pin-numbering", "mcp-wires", "mcp-power", "wrong-python"]);
+const MILD = new Set<Finding["rule"]>(["led-reversed", "buzzer-reversed", "common-wrong", "light-stuck", "part-undervolt", "ground-apart", "echo-swapped", "jumper-on", "motor-on-board", "i2c-swapped", "i2c-pins", "i2c-address", "i2c-shared", "i2c-busy", "lcd-rw", "lcd-contrast", "lcd-pins", "lcd-println", "signal-weak", "no-analog", "pin-numbering", "mcp-wires", "mcp-power", "wrong-python", "vin-low", "npn-legs", "base-weak", "buck-low", "stepper-order"]);
 /** Unfinished rather than wrong. */
-const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered", "i2c-open"]);
+const UNFINISHED = new Set<Finding["rule"]>(["knob-middle", "knob-end", "switch-middle", "common-open", "part-unpowered", "i2c-open", "stepper-red"]);
 const isDanger = (f: Finding) => !MILD.has(f.rule) && !UNFINISHED.has(f.rule);
 
 interface State {
@@ -212,7 +215,7 @@ function* newWires(s: State, target: string): Generator<Candidate> {
   // The board's pins, plus either terminal of any battery or bench supply already powering this chain.
   const goals: { refs: PinRef[]; railOnly?: boolean }[] = board
     ? [["GND3", "GND1", "GND2", "GND4", "GND5", "GND6", "GND7", "GND8"], [spec.rails.signal], ...(pins?.known ? pins.outputs.map((n) => [spec.nameOf(n)]) : [])].map((names) => ({ refs: names.filter((pin) => s.net.pin(board.id, pin)).map((pin) => ({ part: board.id, pin })), railOnly: names[0] === spec.rails.signal })).filter((g) => g.refs.length) : [];
-  for (const p of s.doc.parts) if (["battery-9v", "bench-supply"].includes(p.type) && (!board || [...chain].some((n) => s.net.pinsOnNet(n).some((q) => q.ref.part === p.id)))) goals.push({ refs: [{ part: p.id, pin: "+" }] }, { refs: [{ part: p.id, pin: "-" }] });
+  for (const p of s.doc.parts) if (SUPPLIES.includes(p.type) && (!board || [...chain].some((n) => s.net.pinsOnNet(n).some((q) => q.ref.part === p.id)))) goals.push({ refs: [{ part: p.id, pin: "+" }] }, { refs: [{ part: p.id, pin: "-" }] });
   for (const n of chain) {
     const on = s.net.pinsOnNet(n);
     const usable = on.filter((p) => hole(p) || rail(p)).filter((p) => { const h = hitTest(s.doc, s.net, p.x, p.y); return !taken.has(`${p.ref.part}/${p.ref.pin}`) && h?.kind === "pin" && h.pin === p; });
@@ -399,6 +402,8 @@ function forFinding(s: State, f: Finding): Advice {
   const gone = (a: State) => !a.findings.some((x) => findingKey(x) === findingKey(f));
   const part = f.parts[0];
   const cure = (label: string, doc: ProjectDoc | null): Move[] => (doc && gone(evaluate(doc)) ? [{ label, doc }] : []);
+  // Turning a converter down, when that is what feeds too much.
+  const lower = () => s.doc.parts.filter((p) => p.type === "buck" && buckVolts(p.props) > 5).flatMap((p) => cure("Set the converter to 5 V", setProp(s.doc, p.id, "volts", 5))).slice(0, 1);
   switch (f.rule) {
     case "knob-short": return { ...base, topic: "divider" };
     case "switch-short": case "switch-middle": return { ...base, topic: "switch" };
@@ -504,13 +509,35 @@ function forFinding(s: State, f: Finding): Advice {
       const board = s.doc.parts.find((p) => p.id === part)!, feeds = s.doc.wires.filter((w) => [w.from, w.to].some((r) => r.part === part));
       if (f.title.includes("backwards")) return base;
       const vin = search(s, gone, feeds.flatMap((w) => (["from", "to"] as const).filter((e) => w[e].part === part && !/^GND/.test(w[e].pin)).map((e): Candidate => ({ doc: editWire(s.doc, w.id, { [e]: { part, pin: "VIN" } }), cost: 1, change: { type: "wire", wire: w, from: s.net.pin(part, w[e].pin)!, to: s.net.pin(board.id, "VIN")!, rows: 0 } }))))[0];
+      if (lower().length) return { ...base, moves: lower() };
       if (!vin || !f.title.endsWith(" for the 5V pin")) return base;
       return { ...base, wires: [(vin.c.change as { wire: Wire }).wire.id], moves: [{ label: "Move it to VIN", doc: vin.c.doc }] };
     }
+    case "base-no-resistor": {
+      const size = baseOhms(spec.vcc), old = baseResistor(s.doc, s.net, part), fixed = old ? null : insertResistor(s.doc, part, size, ["B"]);
+      return { ...base, topic: "transistor", moves: old ? cure(`Change it to ${formatOhms(size)}`, setProp(s.doc, old.id, "ohms", size)) : fixed ? [{ label: `Add a ${formatOhms(size)} resistor`, doc: fixed }] : [] };
+    }
+    case "base-weak": return { ...base, topic: "transistor", praise: "The wiring itself is good.", moves: cure(`Change it to ${formatOhms(baseOhms(spec.vcc))}`, setProp(s.doc, f.parts[1], "ohms", baseOhms(spec.vcc))) };
+    case "npn-legs": {
+      if (!f.title.includes("swapped")) return { ...base, topic: "transistor" };
+      const other = (r: PinRef): PinRef => (r.part !== part || r.pin === "B" ? r : { ...r, pin: r.pin === "E" ? "C" : "E" }), turned = cure("Turn it for me", turnAround(s, part));
+      return { ...base, topic: "transistor", moves: turned.length ? turned : cure("Swap the two wires", { ...s.doc, wires: s.doc.wires.map((w) => ({ ...w, from: other(w.from), to: other(w.to) })) }) };
+    }
+    case "stepper-red": return { ...base, topic: "stepper" };
+    case "stepper-order": {
+      const file = s.doc.files[0], want = /that is ([\d, ]+)\./.exec(f.message)?.[1];
+      return { ...base, topic: "stepper", praise: "The wiring itself is good.", moves: want ? cure("Change the order in the code", { ...s.doc, files: [{ ...file, content: file.content.replace(/(\bStepper\s+\w+\s*\([^,]+,)[^)]*\)/, `$1 ${want})`) }, ...s.doc.files.slice(1)] }) : [] };
+    }
+    case "npn-no-load": case "npn-overload": return { ...base, topic: "transistor" };
+    case "vin-low": return { ...base, topic: "supply" };
+    case "supplies-joined": {
+      const feeds = s.doc.wires.filter((w) => [w.from, w.to].some((r) => r.part === part && r.pin === f.leg));
+      return { ...base, topic: "supply", wires: feeds.map((w) => w.id), moves: feeds.length === 1 ? cure("Take the wire out", { ...s.doc, wires: s.doc.wires.filter((w) => w !== feeds[0]) }) : [] };
+    }
     case "no-common-ground": {
       const board = boardPart(s.doc)!, src = s.doc.parts.find((p) => p.id === part)!;
-      const joined = addWire(s.doc, { part, pin: "-" }, { part: board.id, pin: "GND1" }, []), source = sourceName(src.type, "+");
-      return { ...base, topic: "ground", title: `${upperFirst(source)} and the board don't share a GND`, message: `Until their GNDs are joined, the board has nothing to compare ${source}'s voltage with, so signals between them mean nothing. Run a wire from the - terminal to any GND pin.`, moves: gone(evaluate(joined)) ? [{ label: "Add it for me", doc: joined }] : [] };
+      const joined = addWire(s.doc, { part, pin: minusOf(src.type) }, { part: board.id, pin: "GND1" }, []), source = sourceName(src.type, "+");
+      return { ...base, topic: "ground", title: `${upperFirst(source)} and the board don't share a GND`, message: `Until their GNDs are joined, the board has nothing to compare ${source}'s voltage with, so signals between them mean nothing. Run a wire from ${minusOf(src.type) === "-" ? "the - terminal" : minusOf(src.type)} to any GND pin.`, moves: gone(evaluate(joined)) ? [{ label: "Add it for me", doc: joined }] : [] };
     }
     case "supply-overload": case "motor-on-pin": case "motor-on-board": return { ...base, topic: "motor" };
     case "part-unpowered": {
@@ -530,8 +557,10 @@ function forFinding(s: State, f: Finding): Advice {
     case "i2c-address": case "i2c-shared": return { ...base, topic: "address" };
     case "lcd-contrast": return { ...base, topic: "contrast", moves: typeOf(s.doc, part) === "lcd-i2c" ? cure("Turn it up for me", setProp(s.doc, part, "contrast", 0.6)) : [] };
     case "lcd-rw": case "lcd-pins": case "lcd-println": return { ...base, topic: "lcd" };
-    case "part-undervolt": case "part-overvolt": case "part-backwards": return { ...base, topic: "power" };
-    case "ground-apart": return { ...base, topic: "ground", praise: "Giving it its own supply is a good idea.", moves: cure("Add it for me", addWire(s.doc, { part, pin: "GND" }, { part: boardPart(s.doc)!.id, pin: "GND1" }, [])) };
+    case "part-overvolt": return { ...base, topic: "power", moves: lower() };
+    case "buck-low": case "buck-ends": return { ...base, topic: "supply" };
+    case "part-undervolt": case "part-backwards": return { ...base, topic: "power" };
+    case "ground-apart": return { ...base, topic: "ground", praise: "Giving it its own supply is a good idea.", moves: cure("Add it for me", addWire(s.doc, { part, pin: [...SUPPLIES, "buck"].includes(typeOf(s.doc, part)) ? minusOf(typeOf(s.doc, part)) : defOf(typeOf(s.doc, part)).power?.minus ?? "GND" }, { part: boardPart(s.doc)!.id, pin: "GND1" }, [])) };
     case "jumper-on": return { ...base, topic: "driver", moves: cure("Take the jumper off", setProp(s.doc, part, f.title.includes("ENA") ? "ena" : "enb", "off")) };
     case "echo-swapped": {
       const board = boardPart(s.doc)!.id, trig = pinOn(s.doc, s.net, part, "TRIG"), echo = pinBehind(s.doc, s.net, part, "ECHO");

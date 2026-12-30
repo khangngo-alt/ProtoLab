@@ -22,6 +22,12 @@ export function wiringFor(type: string, boardType: string, language?: Language):
 
   switch (type) {
     case "battery-9v": { const vin = b.most[b.rails.outside] >= 9 ? pinLabel(b.rails.outside) : ""; return { rows: [{ leg: "+", to: vin ? `${vin} on the board, or a motor driver's 12V pin` : "A motor driver's 12V pin" }, { leg: "−", to: "GND, on the driver and the board" }], note: vin ? `Never wire it to ${k.v}${k.low ? "" : " or 3.3V"}. That leads straight to the chip.` : `Never wire it to the ${b.short} itself. Even its power pin only takes about 5 V.` }; }
+    case "battery-aa": return { rows: [{ leg: "+ (red)", to: "One side of a motor, or a driver's power pin" }, { leg: "− (black)", to: "GND, on the driver and the board" }], note: b.most[b.rails.outside] >= 9 ? `To run the board itself from it, use 6 batteries on ${pinLabel(b.rails.outside)}.` : `Don't run the ${b.short} itself from more than 3 batteries.` };
+    case "buck": return { rows: [{ leg: "IN+", to: "The battery's +" }, { leg: "IN−", to: "The battery's −" }, { leg: "OUT+", to: "The power leg of your part" }, { leg: "OUT−", to: "The part's GND, and the board's GND" }], note: "Set the output voltage before you connect it." };
+    case "npn": return { rows: [pin("Base (middle)", ["B"], [pins.trig], `Through ${k.low ? "470 Ω" : "1 kΩ"} to a pin, such as ${say(pins.trig)}`, true), to("GND", "Emitter", ["E"]), { leg: "Collector", to: "The motor's second wire" }, { leg: "Motor's first wire", to: "The battery's +" }, { leg: "Battery's −", to: "GND" }], note: "With the flat side facing you, the legs are emitter, base and collector." };
+    case "ir-receiver": return rows(power("V"), pin("Out", ["OUT"], [pins.button]));
+    case "stepper": return { rows: [{ leg: "Blue", to: "OUT1 on a ULN2003 driver" }, { leg: "Pink", to: "OUT2" }, { leg: "Yellow", to: "OUT3" }, { leg: "Orange", to: "OUT4" }, { leg: "Red", to: "COM" }], note: "A real one has a plug that fits the driver. The driver's page shows the rest." };
+    case "uln2003": return { rows: [to("5V", "+", ["+"]), to("GND", "−", ["-"]), ...FOUR[b.chip].map((p, i) => pin(`IN${i + 1}`, [`IN${i + 1}`], [p])), { leg: "OUT1 to OUT4, COM", to: "The motor's five wires" }], note: "With a battery for the motor, join the battery's − to the board's GND." };
     case "bench-supply": return { rows: [{ leg: "+", to: "The power leg of your part" }, { leg: "−", to: "The part's GND, and the board's GND" }], note: "Set the voltage before you connect it." };
     case "breadboard-half": case "breadboard-full": return { rows: [{ leg: "+ rail", to: k.v }, { leg: "− rail", to: "GND" }, { leg: "Rows a to e", to: "The five holes with the same number are joined" }, { leg: "Rows f to j", to: "Joined the same way, but separate from a to e" }], ...(defOf(own).pluggable && { note: `Push the ${b.short} in across the centre gap, so its two rows of legs stay apart.` }) };
     case "resistor": return { rows: [{ leg: "One leg", to: "The same row as the LED's long leg" }, { leg: "Other leg", to: `${say(pins.led)}, or ${k.v} to keep the LED on` }], note: "Either way round is fine." };
@@ -54,6 +60,8 @@ export function wiringFor(type: string, boardType: string, language?: Language):
     default: return onBoard(k);
   }
 }
+/** Four free pins for a stepper motor's driver. */
+export const FOUR: Record<Kit["board"]["chip"], [string, string, string, string]> = { avr: ["D8", "D9", "D10", "D11"], rp2040: ["GP10", "GP11", "GP12", "GP13"], esp32: ["GPIO16", "GPIO17", "GPIO18", "GPIO19"], bcm2711: ["GPIO17", "GPIO18", "GPIO27", "GPIO22"] };
 /** Pins that can dim, for the three colours of an RGB LED. */
 export const THREE: Record<Kit["board"]["chip"], [string, string, string]> = { avr: ["D9", "D10", "D11"], rp2040: ["GP13", "GP14", "GP15"], esp32: ["GPIO19", "GPIO22", "GPIO23"], bcm2711: ["GPIO22", "GPIO23", "GPIO24"] };
 

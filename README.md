@@ -79,7 +79,7 @@ The publishable key is meant to be public; the database rules are what protect p
 - Ask Gemini: copies a ready-made question with your parts, wiring and code, to paste into Gemini or another AI with your own account. Paste the answer back, and ProtoLab runs the code on your circuit before you add it. Nothing is sent by ProtoLab itself
 - Shopping: a tab that lists every part on the bench with an estimated US price range and a total, and saves it as a spreadsheet (`.csv`)
 - Explain This: a page for every part, with wiring for your board, common mistakes and a working example you can open and change. Find them in the Parts library on the dashboard, beside each part on the bench, or by asking the terminal "what is a capacitor?".
-- A dashboard with a picture of every circuit, rename, duplicate, delete, and thirty ready-made templates marked Beginner, Intermediate or Advanced
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and 33 ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first
@@ -87,6 +87,7 @@ The publishable key is meant to be public; the database rules are what protect p
 - Arduino Uno, half-size breadboard, resistor, LED, pushbutton, 9V battery and an adjustable bench supply. Circuits also run with no board
 - A multimeter with two probes: volts any time, ohms only while the simulation is stopped
 - Knobs, switches, sensors, buzzers, displays, servos, motors, an Arduino Nano, LCD and OLED screens, and a tilt sensor, with their usual Arduino libraries
+- AA battery packs, a transistor, a buck converter, a stepper motor with its driver, and a remote control you press on the screen
 - A Signals tab that shows every pin over time, like a logic analyzer: PWM, echoes, and the bytes sent over Serial and I2C. It can stop at the exact moment a pin changes
 - Snap-to-pin wiring, bendable wires, and breadboard continuity highlighting
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first
@@ -114,7 +115,7 @@ ProtoLab interprets a subset of Arduino C++. It isn't a chip emulator. Anything 
 - **Math:** `map`, `constrain`, `min`, `max`, `abs`, `random`, `randomSeed`, `round`, `sqrt`, `pow`, `sin`, `cos` and similar
 - **Serial:** `begin`, `print`, `println`, `write`, `available`, `read`
 - **Sound:** `tone`, `noTone`
-- **Libraries:** `Servo`, `DHT`, `Wire`, `LiquidCrystal`, `LiquidCrystal_I2C`, `Adafruit_SSD1306`, `Adafruit_GFX`, `Adafruit_MPU6050`
+- **Libraries:** `Servo`, `DHT`, `Wire`, `LiquidCrystal`, `LiquidCrystal_I2C`, `Adafruit_SSD1306`, `Adafruit_GFX`, `Adafruit_MPU6050`, `Stepper`, `IRremote` (version 4: `IrReceiver`)
 - **ESP32 only:** `touchRead`, `analogReadMilliVolts`, `analogReadResolution`, `ledcAttach`, `ledcWrite` and their relatives from version 3 of the Arduino core, `ESP32Servo`, and `Wire.begin(sda, scl)`. `analogRead` gives 0 to 4095
 - **Not yet:** `struct`, `class`, pointers, references, interrupts
 - **Not on the ESP32 yet:** Wi-Fi, Bluetooth, the second core, deep sleep and the analog outputs. Each gives a message on the right line
@@ -128,7 +129,7 @@ The Pico and the ESP32 run a documented part of MicroPython, in ProtoLab's own i
 - **ESP32 only:** `TouchPad`, and `atten` for `ADC`
 - **Also:** `time`, `math`, `random`, `dht`
 - **Raspberry Pi 4 only:** `gpiozero` (`LED`, `PWMLED`, `RGBLED`, `Button`, `Buzzer`, `TonalBuzzer`, `Servo`, `AngularServo`, `Motor`, `DistanceSensor`, `MotionSensor`, `MCP3008`), `RPi.GPIO`, `signal.pause`, `adafruit_dht`, `RPLCD`, `luma.oled`, `mpu6050` and `smbus2`
-- **Library files on a Pico or ESP32:** `ssd1306`, `pico_i2c_lcd`, `gpio_lcd` and `imu` work here straight away. On a real board you first save their `.py` files onto the board, and the Lab TA reminds you
+- **Library files on a Pico or ESP32:** `ssd1306`, `pico_i2c_lcd`, `gpio_lcd`, `imu` and `ir_rx` work here straight away. On a real board you first save their `.py` files onto the board, and the Lab TA reminds you
 - **Not yet:** `yield`, `async`, `threading`, files, Wi-Fi, the second core, PIO, `neopixel`
 
 Timing is typical for MicroPython, not exact. A real ESP32's analog readings bend near 0 V and 3.3 V, and here they are straight. Touch readings are typical values. A real Raspberry Pi runs Linux, so its timing wobbles a little and servos can twitch; here it is steady. ProtoLab has none of its Linux, camera or `pip`. A real pin that gets 5V may fail later, or take the whole chip with it.

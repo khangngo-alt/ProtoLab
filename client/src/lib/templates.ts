@@ -341,6 +341,68 @@ void loop() {
     [["uno.D4 > e5", BLUE], ["e4 > bp2", RED], ["e6 > bn4", BLACK], ["uno.D9 > c12", GREEN], ["b17 > bn14", BLACK], ["uno.D8 > e23", ORANGE], ["e26 > bn21", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]),
   },
   {
+    name: "Transistor fan", level: "Beginner", about: "A pin can't run a motor, but it can switch a transistor that does. The fan's power comes from AA batteries.",
+    doc: () => build(`// Runs a fan for 3 seconds, then rests for 2.
+const int FAN = 9;  // to the transistor, through the resistor
+
+void setup() {
+  pinMode(FAN, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(FAN, HIGH);  // a small current opens the transistor
+  delay(3000);
+  digitalWrite(FAN, LOW);
+  delay(2000);
+}
+`, [["r1", "resistor", "a10", { ohms: 1000 }], ["switch1", "npn", "c13"], ["fan1", "dc-motor", "36,-10"], ["battery1", "battery-aa", "46,-16", { cells: "4" }]],
+    [["uno.D9 > c10", YELLOW], ["e13 > bn11", BLACK], ["e15 > fan1.2", BLUE, [on(16, 11), on(33, 11), { x: 33, y: -7 }, { x: 38, y: -7 }]], ["battery1.+ > fan1.1", RED, [{ x: 42, y: -18 }, { x: 42, y: -5 }, { x: 36, y: -5 }]], ["battery1.- > bn25", BLACK, [{ x: 55, y: -18 }, { x: 55, y: -3 }, { x: 29, y: -3 }]], ["uno.GND3 > bn8", BLACK]]),
+  },
+  {
+    name: "Stepper dial", level: "Intermediate", about: "Press a number on the remote, and the pointer turns to it. 0 is at the top, and 5 is at the bottom.",
+    doc: () => build(`// The pointer turns to the number you press on the remote.
+#include <IRremote.hpp>
+#include <Stepper.h>
+
+const int REMOTE = 2;
+const int ONE_TURN = 2048;  // steps
+Stepper motor(ONE_TURN, 8, 10, 9, 11);  // IN1, IN3, IN2, IN4
+
+// What the buttons 0 to 9 send.
+const int BUTTONS[10] = {22, 12, 24, 94, 8, 28, 90, 66, 82, 74};
+int place = 0;  // where the pointer is, in steps
+
+void setup() {
+  motor.setSpeed(12);  // turns a minute
+  IrReceiver.begin(REMOTE);
+  Serial.begin(9600);
+}
+
+void turnTo(int number) {
+  int target = number * ONE_TURN / 10;  // ten numbers in one turn
+  motor.step(target - place);  // a minus sign turns it back
+  place = target;
+}
+
+void loop() {
+  if (IrReceiver.decode()) {
+    int button = IrReceiver.decodedIRData.command;
+    for (int number = 0; number < 10; number++) {
+      if (button == BUTTONS[number]) {
+        Serial.println(number);
+        turnTo(number);
+      }
+    }
+    IrReceiver.resume();  // ready for the next press
+  }
+}
+`, [["remote1", "ir-receiver", "c5"], ["driver1", "uln2003", "36,-24"], ["dial1", "stepper", "58,-11"]],
+    [["uno.D2 > e5", GREEN], ["e6 > bn4", BLACK], ["e7 > bp5", RED], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)],
+      ["uno.D8 > driver1.IN1", YELLOW, [{ x: 17, y: -4 }, { x: 31, y: -4 }, { x: 31, y: -21 }]], ["uno.D9 > driver1.IN2", BLUE, [{ x: 16, y: -3.4 }, { x: 32, y: -3.4 }, { x: 32, y: -20 }]], ["uno.D10 > driver1.IN3", GREEN, [{ x: 15, y: -2.8 }, { x: 33, y: -2.8 }, { x: 33, y: -19 }]], ["uno.D11 > driver1.IN4", ORANGE, [{ x: 14, y: -2.2 }, { x: 34, y: -2.2 }, { x: 34, y: -18 }]],
+      ["bn25 > driver1.-", BLACK, [{ x: 30, y: -7 }, { x: 30, y: -15 }]], ["bp25 > driver1.+", RED, [{ x: 29.4, y: -6 }, { x: 29.4, y: -14 }]],
+      ["driver1.OUT1 > dial1.1", BLUE, [{ x: 55, y: -21 }, { x: 55, y: -6 }, { x: 58, y: -6 }]], ["driver1.OUT2 > dial1.2", ORANGE, [{ x: 54.2, y: -20 }, { x: 54.2, y: -7 }, { x: 59, y: -7 }]], ["driver1.OUT3 > dial1.3", YELLOW, [{ x: 53.4, y: -19 }, { x: 53.4, y: -8 }, { x: 60, y: -8 }]], ["driver1.OUT4 > dial1.4", GREEN, [{ x: 52.6, y: -18 }, { x: 52.6, y: -9 }, { x: 61, y: -9 }]], ["driver1.COM > dial1.5", RED, [{ x: 51.8, y: -17 }, { x: 51.8, y: -10 }, { x: 62, y: -10 }]]]),
+  },
+  {
     name: "Temperature fan", level: "Advanced", about: "A battery-powered fan starts when the room gets hot. Drag the temperature up to 28 °C.",
     doc: () => build(`// Runs a fan when it gets hot.
 #include <DHT.h>
@@ -815,6 +877,73 @@ while True:
     print(reading)
     time.sleep(0.03)
 ` }, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "yellow" }], ["pad1", "touch-pad", "3,-3", {}, 180]], [["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j2 > bn1", BLACK], ["j5 > pad1.PAD", ORANGE]], ESP),
+  },
+  {
+    name: "Remote-controlled light", level: "Intermediate", about: "Switch an LED from a remote control, and make it brighter or dimmer with + and −. Press Run, then use the remote.",
+    doc: () => build({ cpp: `// The power button switches the light, and + and - change its brightness.
+#include <IRremote.hpp>
+
+const int REMOTE = 27;
+const int LED = 23;
+const int POWER = 69;  // what these three buttons send
+const int PLUS = 70;
+const int MINUS = 21;
+
+bool lit = false;
+int level = 100;  // 0 to 255
+
+void setup() {
+  pinMode(LED, OUTPUT);
+  IrReceiver.begin(REMOTE);
+  Serial.begin(115200);
+}
+
+void loop() {
+  if (IrReceiver.decode()) {
+    int button = IrReceiver.decodedIRData.command;
+    bool held = IrReceiver.decodedIRData.flags & IRDATA_FLAGS_IS_REPEAT;
+    if (button == POWER && !held) lit = !lit;
+    if (button == PLUS) level = min(level + 40, 255);  // hold it to keep going
+    if (button == MINUS) level = max(level - 40, 10);
+    analogWrite(LED, lit ? level : 0);
+    Serial.println(button);
+    IrReceiver.resume();  // ready for the next press
+  }
+}
+`, python: `# The power button switches the light, and + and - change its brightness.
+from machine import PWM, Pin
+from ir_rx.nec import NEC_8
+import time
+
+led = PWM(Pin(23), freq=1000, duty_u16=0)
+POWER = 69  # what these three buttons send
+PLUS = 70
+MINUS = 21
+
+lit = False
+level = 26000  # 0 to 65535
+last = 0
+
+def pressed(button, address, control):
+    global lit, level, last
+    if button < 0:  # a button is being held
+        button = last if last != POWER else 0
+    else:
+        last = button
+        print(button)
+    if button == POWER:
+        lit = not lit
+    elif button == PLUS:
+        level = min(level + 10000, 65535)
+    elif button == MINUS:
+        level = max(level - 10000, 2500)
+    led.duty_u16(level if lit else 0)
+
+remote = NEC_8(Pin(27, Pin.IN), pressed)
+while True:
+    time.sleep(1)  # pressed() runs by itself
+` }, [["r1", "resistor", "h20", { ohms: 220 }], ["led1", "led", "g24", { color: "red" }], ["remote1", "ir-receiver", "d20"]],
+    [ESP_POWER, ["a2 > tn3", BLACK], ["j2 > bn1", BLACK], ["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["a6 > e20", BLUE, [on(7, 3.9), on(19.6, 3.9), on(19.6, 9.6)]], ["e21 > tn21", BLACK, [on(22.4, 9.9), on(26, 8)]], ["e22 > tp22", RED, [on(24, 9.4), on(27.2, 7)]]], ESP),
   },
   {
     name: "Smart night light", level: "Intermediate", about: "An LED that glows brighter as the room gets darker. Touch the pad to switch it off for the night.",

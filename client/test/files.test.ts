@@ -34,6 +34,8 @@ describe.each(TEMPLATES)("template: $name", ({ doc }) => {
       const sensor = d.parts.find((p) => p.type === "ldr"), b = d.parts.find((p) => p.type === "pushbutton" || (p.type === "touch-pad" && !sensor));
       if (b && i === 5) s.interact(b.id, { pressed: true });
       if (sensor && i === 5) s.interact(sensor.id, { light: 0.05 });
+      const remote = d.parts.find((p) => p.type === "ir-receiver");
+      if (remote && (i === 5 || i === 6)) s.interact(remote.id, { key: i === 5 ? 69 : -1 });
       for (const p of d.parts) if (i === 55) s.interact(p.id, { wave: true, temp: 40, cm: 10 });
       const now = s.snapshot();
       lit ||= Object.values(now.screens).some((v) => (v.kind === "lcd" ? v.cells.some((c) => c > 32 && c < 127) : v.bits.some(Boolean))) || Object.values(now.leds).some((l) => l.brightness > 0.3) || Object.keys(now.sounds).length > 0 || Object.values(now.live).some((l) => Math.abs(l.speed ?? 0) > 0.3 || (l.angle ?? 90) !== 90);

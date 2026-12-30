@@ -184,3 +184,5 @@ export function write(plan: Plan, rig: Rig): Sketch {
   ].join("\n");
   return { code, explain };
 }
+/** For a motor behind a transistor, in every language. */
+export const VIA_NPN = "The pin only switches the transistor, and the transistor switches the motor. The motor's current comes from its own supply.";

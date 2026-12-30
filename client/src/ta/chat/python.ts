@@ -4,11 +4,12 @@ import { SERVO_MAX_US, SERVO_MIN_US } from "../../parts/motors";
 import { PIR_WARM_S } from "../../parts/sensors";
 import { COPIED } from "../../runtime/python/modules";
 import { DIAL_EVENTS, lampsOf, runsOnce, type Action, type Job, type Plan, type Show, type Task } from "./plan";
+import { extraPython } from "./extras";
 import { layout } from "./layout";
 import { roughly } from "./gadgets";
 import { BETWEEN, goesUp, TOUCH_LIMIT, TOUCH_TIP } from "./motion";
 import { DRY_WET } from "./screens";
-import { andList, pinText, type Sketch } from "./write";
+import { andList, pinText, VIA_NPN, type Sketch } from "./write";
 
 const FULL = 65535, STEP = 1285, BEEP_MS = 150, NOTE = 880;
 export const sec = (ms: number) => String(+(ms / 1000).toFixed(4));
@@ -256,10 +257,10 @@ function job(g: Job, p: Program) {
       p.loop.push(...block("try", ["sensor.measure()", g.what === "both" ? `print(f"temperature:{sensor.temperature()},humidity:{sensor.humidity()}")` : `print(sensor.${g.what}())`]), ...block("except OSError", [`print("Can't read the sensor")`]), wait(g.every)); return;
     }
     case "spin": case "throttle": {
-      const m = motor(g.motor, p, g.do === "spin" && g.speed < 0, true);
-      if (g.do === "throttle") { const d = p.dial(g.dial); p.begin.push("in1.on()", "in2.off()"); p.loop.push(`speed.duty_u16(${d.rising ? d.read : `${FULL} - ${d.read}`})`, wait(10)); p.tell("duty_u16() sets the speed from 0 to 65535. At the lowest speeds a motor hums but can't start."); return; }
-      if (g.speed === 0) { p.begin.push("in1.off()", "in2.off()"); return; }
-      p.begin.push("in1.on()", "in2.off()", ...(m ? [`speed.duty_u16(${Math.round((Math.abs(g.speed) * FULL) / 100)})${Math.abs(g.speed) < 100 ? `  # ${Math.abs(g.speed)}% of 65535` : ""}`] : [])); if (m) p.tell("duty_u16() sets the speed: 0 is stopped and 65535 is full speed."); return;
+      const m = motor(g.motor, p, g.do === "spin" && g.speed < 0, true), single = rig.motors.find((x) => x.id === g.motor)!.b === undefined, on = single ? [] : ["in1.on()", "in2.off()"];
+      if (g.do === "throttle") { const d = p.dial(g.dial); p.begin.push(...on); p.loop.push(`speed.duty_u16(${d.rising ? d.read : `${FULL} - ${d.read}`})`, wait(10)); p.tell("duty_u16() sets the speed from 0 to 65535. At the lowest speeds a motor hums but can't start."); return; }
+      if (g.speed === 0) { p.begin.push(...(single ? ["speed.duty_u16(0)"] : ["in1.off()", "in2.off()"])); return; }
+      p.begin.push(...on, ...(m ? [`speed.duty_u16(${Math.round((Math.abs(g.speed) * FULL) / 100)})${Math.abs(g.speed) < 100 ? `  # ${Math.abs(g.speed)}% of 65535` : ""}`] : [])); if (m) p.tell("duty_u16() sets the speed: 0 is stopped and 65535 is full speed."); return;
     }
     case "react": {
       const start: string[] = [], stop: string[] = [];
@@ -273,7 +274,7 @@ function job(g: Job, p: Program) {
       else cond = p.hold(g.sensor);
       p.lamps(g.lamps); start.push(...lit(g.lamps, true)); stop.push(...lit(g.lamps, false));
       if (g.buzzer) { const b = p.buzzer(g.buzzer); start.push(b.on); stop.push(b.off); }
-      if (g.motor) { motor(g.motor, p, false, false); start.push("in1.on()"); stop.push("in1.off()"); }
+      if (g.motor) { motor(g.motor, p, false, false); const m = rig.motors.find((x) => x.id === g.motor)!.b === undefined ? "motor" : "in1"; start.push(`${m}.on()`); stop.push(`${m}.off()`); }
       if (g.servo) { servo(g.servo, p); start.push("turn_to(90)"); stop.push("turn_to(0)"); }
       const [yes, no] = g.off ? [stop, start] : [start, stop];
       if (g.on === "moved") p.begin.push(...no, `${wait(PIR_WARM_S * 1000)}  # lets the sensor warm up`);
@@ -283,6 +284,7 @@ function job(g: Job, p: Program) {
     // ---- screens and tilt ----
     case "tilts": p.tilt(g.tilt); p.loop.push(...p.angles(), `print(f"right:{right:.1f},back:{back:.1f}")`, wait(100)); return;
     case "scan": p.i2c(); p.begin.push(...block("for address in i2c.scan()", [`print("Found", hex(address))`]), `print("Done")`); p.tell("Every I2C part answers to its own number, its address. scan() calls them all and gives back the ones that answer. LCDs are usually 0x27 or 0x3F, OLEDs 0x3C or 0x3D, and this tilt sensor 0x68 or 0x69."); return;
+    case "turn": case "remote": case "keys": extraPython(g, p); return;
     default: screen(g, p);
   }
 }
@@ -295,6 +297,10 @@ function servo(id: string, p: Program) {
 /** Sets a motor's pins up. True when a pin sets its speed. */
 function motor(id: string, p: Program, back: boolean, pwm: boolean): boolean {
   const m = p.rig.motors.find((x) => x.id === id)!, paced = m.speed !== undefined && !m.jumper;
+  if (m.b === undefined) {
+    if (pwm) { p.use("PWM"); p.top.push(`speed = PWM(Pin(${m.a}), freq=1000)  # to the transistor`); } else p.top.push(`motor = Pin(${m.a}, Pin.OUT)  # to the transistor`);
+    p.tell(VIA_NPN); return pwm;
+  }
   p.top.push(`in1 = Pin(${back ? m.b : m.a}, Pin.OUT)`, `in2 = Pin(${back ? m.a : m.b}, Pin.OUT)`);
   if (paced && pwm) { p.use("PWM"); p.top.push(`speed = PWM(Pin(${m.speed}), freq=1000)  # ${m.side} on the driver`); } else if (paced) p.top.push(`speed = Pin(${m.speed}, Pin.OUT, value=1)  # ${m.side} on the driver`);
   p.tell("One of the driver's IN pins HIGH and the other LOW makes the motor turn. Swap them to go the other way.");

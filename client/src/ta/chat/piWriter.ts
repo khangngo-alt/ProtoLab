@@ -3,12 +3,13 @@ import { DIGITS } from "../../parts/lights";
 import { SERVO_MAX_US, SERVO_MIN_US } from "../../parts/motors";
 import { PIR_WARM_S } from "../../parts/sensors";
 import { INSTALL, SPI } from "../../runtime/python/pi";
+import { extraPython } from "./extras";
 import { layout } from "./layout";
 import { BETWEEN, goesUp } from "./motion";
 import { DRY_WET } from "./screens";
 import { DIAL_EVENTS, type Job, type Plan, type Show, type Task } from "./plan";
 import { block, Program, sec, tasks, text, wait, writePython } from "./python";
-import { andList, type Sketch } from "./write";
+import { andList, VIA_NPN, type Sketch } from "./write";
 
 const BEEP_MS = 150, NOTE = "A5";
 /** A number from 0 to 1, short enough to read. */
@@ -16,7 +17,7 @@ const part = (x: number) => String(+x.toFixed(2));
 const LIMIT_NOTE = "Change LIMIT to make it react sooner or later.", F_NOTE = "The f before the quotes lets you put values inside curly brackets, in the middle of the text.";
 
 /** A program for a Raspberry Pi, in gpiozero. Devices there know how they are wired, blink by themselves and can call a function. */
-class PiProgram extends Program {
+export class PiProgram extends Program {
   private readonly zero = new Set<string>();
   private readonly told = new Set<string>();
   private bus = false;
@@ -173,9 +174,9 @@ function job(g: Job, p: PiProgram) {
     case "measure": p.sonar(g.sonar); p.loop.push("print(round(eye.distance * 100))", wait(g.every)); return;
     case "weather": p.climate(g.climate); p.loop.push(...block("try", [g.what === "both" ? `print(f"temperature:{sensor.temperature},humidity:{sensor.humidity}")` : `print(sensor.${g.what})`]), ...block("except RuntimeError", [`print("Can't read the sensor")`]), wait(g.every)); return;
     case "spin": case "throttle": {
-      motor(g.motor, p);
-      if (g.do === "throttle") { const d = p.measure(g.dial); p.loop.push(`motor.forward(${d.read})`, wait(20)); p.tell("forward() takes a speed from 0 to 1. At the lowest speeds a motor hums but can't start."); return; }
-      const pace = Math.abs(g.speed) / 100; p.begin.push(g.speed === 0 ? "motor.stop()" : `motor.${g.speed < 0 ? "backward" : "forward"}(${pace < 1 ? part(pace) : ""})`); p.wait(); if (pace && pace < 1) p.tell("The number in the brackets is the speed, from 0 to 1."); return;
+      const single = motor(g.motor, p);
+      if (g.do === "throttle") { const d = p.measure(g.dial); p.loop.push(single ? `motor.value = ${d.read}` : `motor.forward(${d.read})`, wait(20)); p.tell(`${single ? "value" : "forward()"} takes a speed from 0 to 1. At the lowest speeds a motor hums but can't start.`); return; }
+      const pace = Math.abs(g.speed) / 100; p.begin.push(single ? (g.speed === 0 ? "motor.off()" : pace < 1 ? `motor.value = ${part(pace)}` : "motor.on()") : g.speed === 0 ? "motor.stop()" : `motor.${g.speed < 0 ? "backward" : "forward"}(${pace < 1 ? part(pace) : ""})`); p.wait(); if (pace && pace < 1) p.tell(single ? "value is the speed, from 0 to 1." : "The number in the brackets is the speed, from 0 to 1."); return;
     }
     case "react": {
       const start: string[] = [], stop: string[] = [], climate = g.on === "hot" || g.on === "cold", level = DIAL_EVENTS[g.on]; let cond = "", pause = 20;
@@ -187,7 +188,7 @@ function job(g: Job, p: PiProgram) {
       else cond = p.hold(g.sensor);
       p.lamps(g.lamps); start.push(...lit(g.lamps, true)); stop.push(...lit(g.lamps, false));
       if (g.buzzer) { const b = p.buzzer(g.buzzer); start.push(b.on); stop.push(b.off); }
-      if (g.motor) { motor(g.motor, p); start.push("motor.forward()"); stop.push("motor.stop()"); }
+      if (g.motor) { const single = motor(g.motor, p); start.push(single ? "motor.on()" : "motor.forward()"); stop.push(single ? "motor.off()" : "motor.stop()"); }
       if (g.servo) { servo(g.servo, p); start.push("servo.angle = 90"); stop.push("servo.angle = 0"); }
       const [yes, no] = g.off ? [stop, start] : [start, stop];
       if (g.on === "moved") p.begin.push(...no, `${wait(PIR_WARM_S * 1000)}  # lets the sensor warm up`);
@@ -200,6 +201,7 @@ function job(g: Job, p: PiProgram) {
     case "scan":
       p.library("smbus2", "SMBus"); p.i2c(); p.begin.push(...block("with SMBus(1) as bus", block("for address in range(8, 120)", [...block("try", ["bus.read_byte(address)", `print("Found", hex(address))`]), ...block("except OSError", ["pass  # nobody at this address"])])), `print("Done")`);
       p.tell("Every I2C part answers to its own number, its address. The loop calls each one, and a number nobody answers gives an OSError. LCDs are usually 0x27 or 0x3F, OLEDs 0x3C or 0x3D, and this tilt sensor 0x68 or 0x69."); return;
+    case "turn": case "remote": case "keys": extraPython(g, p, p); return;
     default: screen(g, p);
   }
 }
@@ -208,10 +210,14 @@ function servo(id: string, p: PiProgram) {
   p.top.push(`servo = AngularServo(${pin}, min_angle=0, max_angle=180,`, `                     min_pulse_width=${SERVO_MIN_US / 1e6}, max_pulse_width=${SERVO_MAX_US / 1e6})`);
   p.tell(`The length of each pulse tells the servo where to point: ${SERVO_MIN_US} millionths of a second for 0 degrees, and ${SERVO_MAX_US} for 180. If a real servo buzzes at the ends, bring those two a little closer together.`, "A real Raspberry Pi does other work at the same time, so its servos can twitch now and then. They don't here.");
 }
-function motor(id: string, p: PiProgram) {
-  const m = p.rig.motors.find((x) => x.id === id)!; p.zeroOf("Motor");
+/** Sets a motor up. True when a transistor switches it, so it only turns one way. */
+function motor(id: string, p: PiProgram): boolean {
+  const m = p.rig.motors.find((x) => x.id === id)!;
+  if (m.b === undefined) { p.zeroOf("PWMOutputDevice"); p.top.push(`motor = PWMOutputDevice(${m.a})  # to the transistor`); p.tell(VIA_NPN); return true; }
+  p.zeroOf("Motor");
   p.top.push(`motor = Motor(forward=${m.a}, backward=${m.b}${m.speed !== undefined && !m.jumper ? `, enable=${m.speed}` : ""})`);
   p.tell(`Motor() looks after the driver's two IN pins. One HIGH and the other LOW makes the motor turn, and swapping them turns it the other way.${m.speed !== undefined && !m.jumper ? ` enable is the pin on ${m.side}, which switches that half of the driver on.` : ""}`);
+  return false;
 }
 
 function screen(g: Extract<Show, { screen: string }>, p: PiProgram) {
