@@ -266,7 +266,7 @@ export default function Workspace() {
         <Panel minSize={250}>
           <div className="relative h-full">
             {schematic ? <SchematicView key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} />
-              : seen === "3d" ? <Suspense fallback={<p role="status" className="grid h-full place-items-center text-mute">Opening the 3D view…</p>}><View3D key={id} net={net} fault={fault} hint={hint} fail={flat} /></Suspense>
+              : seen === "3d" ? <Suspense fallback={<p role="status" className="grid h-full place-items-center text-mute">Opening the 3D view…</p>}><View3D key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} fail={flat} /></Suspense>
               : <Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} />}
             <div role="radiogroup" aria-label="View" className="absolute top-3 right-3 z-10 flex rounded-md border border-line bg-panel p-0.5 text-sm">
               {([["bench", "Breadboard"], ["schematic", "Schematic"], ["3d", "3D"]] as const).map(([k, label]) => <button key={k} role="radio" aria-checked={seen === k} onClick={() => look(k)} className={`h-7 rounded px-2.5 ${seen === k ? "bg-raised text-ink" : "text-mute hover:text-ink"}`}>{label}</button>)}

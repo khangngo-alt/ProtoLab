@@ -3,6 +3,7 @@ import { useState } from "react";
 import { priceOf, range } from "../parts/catalog";
 import { findParts } from "../parts/registry";
 import type { PartDefinition } from "../parts/types";
+import { carry } from "./carry";
 import { PART_MIME } from "./Workbench";
 import { PartPicture } from "./PartPicture";
 
@@ -32,7 +33,7 @@ function Item({ def, add, explain, swap, blocked }: { def: PartDefinition; add(t
   return (
     <div className="flex items-center rounded-md hover:bg-raised">
       <button draggable={!blocked} disabled={blocked} title={blocked ? "This board is already on the bench. A project uses one at a time." : swap ? `Swap your board for this one. ${def.summary}` : `${def.summary} About ${price} to buy.`} onClick={() => add(def.type)}
-        onDragStart={(e) => { e.dataTransfer.setData(PART_MIME, def.type); e.dataTransfer.effectAllowed = "copy"; }}
+        onDragStart={(e) => { e.dataTransfer.setData(PART_MIME, def.type); e.dataTransfer.effectAllowed = "copy"; carry.type = def.type; }} onDragEnd={() => { carry.type = null; }}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left @max-[215px]:gap-2 @max-[215px]:px-1 text-sm">
         <PartPicture type={def.type} className="h-9 w-12 shrink-0 @max-[215px]:w-9" />
         <span>{def.name}<span aria-hidden className="block text-xs text-mute">{swap && <>Swap to this<br /></>}{price}</span></span>

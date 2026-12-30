@@ -32,7 +32,7 @@ function Dome({ x, y, r, tall, color, glow, burned }: { x: number; y: number; r:
     <group position={[x, y, 0]}>
       <mesh castShadow position={[0, tall / 2, 0]}><cylinderGeometry args={[r, r, tall, 32]} />{skin}</mesh>
       <mesh castShadow position={[0, tall, 0]}><sphereGeometry args={[r, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2]} />{skin}</mesh>
-      {glow.level > 0.02 && <sprite position={[0, tall * 0.8, 0]} scale={5 + glow.level * 9}><spriteMaterial map={spot()} color={glow.color} opacity={0.35 + glow.level * 0.6} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} /></sprite>}
+      {glow.level > 0.02 && <sprite raycast={() => null} position={[0, tall * 0.8, 0]} scale={5 + glow.level * 9}><spriteMaterial map={spot()} color={glow.color} opacity={0.35 + glow.level * 0.6} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} /></sprite>}
     </group>
   );
 }
@@ -52,16 +52,15 @@ const bar = (at: V3, size: V3, color: string, metal?: boolean) => <Piece s={{ sh
 const LEAVES = [[-1, 7.3, 1.4], [1, 7.6, 1.2], [-1, 8, 1], [1, 8.2, 0.85]] as const;
 
 /** The pieces of a part that move or light up. */
-export function Moving({ part, snap, act, all, texture, pressed, press }: { part: Part; snap: Snapshot | null; act?: Interaction; all: Region | null; texture: CanvasTexture | null; pressed: boolean; press?: () => void }) {
+export function Moving({ part, snap, act, all, texture, pressed }: { part: Part; snap: Snapshot | null; act?: Interaction; all: Region | null; texture: CanvasTexture | null; pressed: boolean }) {
   const live = snap?.live[part.id], turn = turnedBy(part, snap, act), glow = glowOf(part, snap);
-  const down = press && { onPointerDown: (e: { stopPropagation(): void; button: number }) => { if (e.button === 0) { e.stopPropagation(); press(); } }, onPointerOver: () => { document.body.style.cursor = "pointer"; }, onPointerOut: () => { document.body.style.cursor = ""; } };
   switch (part.type) {
     case "led": return <Dome x={0.5} y={1.05} r={0.95} tall={1.05} color={lensColor(part)} glow={glow} burned={!!snap?.leds[part.id]?.burned} />;
     case "rgb-led": return <Dome x={1.5} y={1.45} r={1.2} tall={1} color="#dfe6ec" glow={glow} burned={["red", "green", "blue"].every((c) => snap?.leds[`${part.id}.${c}`]?.burned)} />;
-    case "pushbutton": return <group {...down} position={[0, pressed ? -0.3 : 0, 0]}><Piece s={{ shape: "rod", axis: "y", at: [1, 1.55, 1.5], r: 0.85, long: 0.8, color: pressed ? "#a8323a" : "#d64550" }} /></group>;
-    case "touch-pad": return <group {...down}><Piece s={{ shape: "rod", axis: "y", at: [0, 0.57, -2.6], r: 1.15, long: 0.06, color: pressed ? "#fff1cf" : "#e0a94a", metal: true }} /></group>;
-    case "slide-switch": return <group position={[sideOf(part, act), 0, 0]}><Piece s={{ shape: "box", at: [0.5, 0.9, 0.75], size: [0.9, 0.7, 0.6], color: "#f2f5f7" }} /></group>;
-    case "potentiometer": return <group position={[1, 2.7, 0]} rotation={[0, 0, turn]}><Piece s={{ shape: "rod", axis: "z", at: [0, 0, 0.9], r: 1.3, long: 0.9, color: "#e4e9ee" }} />{bar([0, 0.7, 1.38], [0.24, 0.95, 0.08], "#c2353c")}</group>;
+    case "pushbutton": return <group userData={{ piece: "press" }} position={[0, pressed ? -0.3 : 0, 0]}><Piece s={{ shape: "rod", axis: "y", at: [1, 1.55, 1.5], r: 0.85, long: 0.8, color: pressed ? "#a8323a" : "#d64550" }} /></group>;
+    case "touch-pad": return <group userData={{ piece: "press" }}><Piece s={{ shape: "rod", axis: "y", at: [0, 0.57, -2.6], r: 1.15, long: 0.06, color: pressed ? "#fff1cf" : "#e0a94a", metal: true }} /></group>;
+    case "slide-switch": return <group userData={{ piece: "slide" }} position={[sideOf(part, act), 0, 0]}><Piece s={{ shape: "box", at: [0.5, 0.9, 0.75], size: [0.9, 0.7, 0.6], color: "#f2f5f7" }} /></group>;
+    case "potentiometer": return <group userData={{ piece: "dial" }} position={[1, 2.7, 0]} rotation={[0, 0, turn]}><Piece s={{ shape: "rod", axis: "z", at: [0, 0, 0.9], r: 1.3, long: 0.9, color: "#e4e9ee" }} />{bar([0, 0.7, 1.38], [0.24, 0.95, 0.08], "#c2353c")}</group>;
     case "servo": return <group position={[2.6, 5.7, -5.2]} rotation={[0, turn, 0]}>{bar([0, 0, -2.6], [0.75, 0.25, 6.4], "#f2f5f7")}<Piece s={{ shape: "rod", axis: "y", at: [0, 0, 0], r: 0.75, long: 0.3, color: "#f2f5f7" }} /><Piece s={{ shape: "rod", axis: "y", at: [0, 0.2, 0], r: 0.25, long: 0.14, color: "#7f8a94" }} /></group>;
     case "dc-motor": {
       const blur = Math.min(0.5, Math.abs(live?.speed ?? 0) * 0.55);
