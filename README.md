@@ -2,6 +2,8 @@
 
 A browser lab for beginner engineering students. Wire an Arduino, a Raspberry Pi Pico, an ESP32 or a Raspberry Pi 4 to parts on a breadboard, run real code on it, and find out what's wrong before anything burns.
 
+**Try it: [protolab.khang-ngo.workers.dev](https://protolab.khang-ngo.workers.dev)**. It's free, and you don't need an account.
+
 ## Run it
 
 Needs Node 22.12 or newer.
@@ -25,6 +27,12 @@ The public site is only files: the simulator, the Lab TA and the terminal all ru
 
 The address is `protolab.<your account>.workers.dev`. After that, every push to `main` updates the site. Visitors are guests: their projects stay in their own browser.
 
+**Your own copy:** fork this repository and follow the same steps. Then:
+
+- Add a build variable `VITE_SITE_URL` with your site's address, so shared links show the right picture.
+- In `client/index.html`, remove the `google-site-verification` line or replace it with your own.
+- In `client/src/auth/Privacy.tsx`, change the contact link to yours.
+
 ### Add accounts (optional)
 
 People can then sign in with Google and open their projects on any computer. It uses Supabase's free plan. Until you do this, the site works for guests as before. Button names on these sites change now and then.
@@ -39,25 +47,31 @@ People can then sign in with Google and open their projects on any computer. It 
 **2. Google**
 
 1. Open [Google Cloud Console](https://console.cloud.google.com), create a project, and find **Google Auth Platform** (also called the OAuth consent screen).
-2. Fill in the app name, a support email that you don't mind people seeing, and **External** as the audience. For links, use your site's address and the same address with `/privacy`.
+2. Fill in the app name, a support email that you don't mind people seeing, and **External** as the audience. 
+   Then open **Branding** and fill in the home page (your site's address), the privacy policy link (the same with `/privacy`) and, under **Authorized domains**, `<your account>.workers.dev`. Leave the logo and the terms link empty. **Publish app** stays grey until these are saved.
 3. Create a client of type **Web application**. Under **Authorized JavaScript origins** add your site's address. Under **Authorized redirect URIs** paste the Callback URL from Supabase.
-4. Copy the client ID and client secret into Supabase's Google provider page, turn it on and save. They go nowhere else.
-5. Under **Audience**, publish the app, so anyone can sign in.
+4. With the copy buttons, not by selecting the text, copy the client ID and client secret into Supabase's Google provider page, turn it on and save. The ID starts with a number and ends in `.apps.googleusercontent.com`, with no `http://` or spaces. They go nowhere else.
+5. Under **Audience**, choose **Publish app**, so anyone can sign in.
+6. If Google says the home page isn't registered to you, open [Search Console](https://search.google.com/search-console), add your address as a **URL prefix**, and choose **HTML tag**. Put that line in `client/index.html` in place of the one there, push it, and press **Verify** once the site has updated. Then check the branding again and press **Publish branding**.
 
 **3. Cloudflare**
 
 1. In Supabase, open **Connect** or **Settings > API Keys** and find the project URL and the **publishable** key, which starts with `sb_publishable_`.
-2. In Cloudflare, open the `protolab` project, then **Settings > Build > Build variables and secrets**. Add `VITE_SUPABASE_URL` with the project URL, and `VITE_SUPABASE_KEY` with the publishable key.
+2. In Cloudflare, open the `protolab` project, then **Settings**, and find **Build variables and secrets** at the bottom of the **Builds** section. The other **Variables and secrets** list is not the right one. Add `VITE_SUPABASE_URL` with the project URL, and `VITE_SUPABASE_KEY` with the publishable key.
 3. Start a new build. The button **Sign in to save everywhere** appears on the site.
 
 The publishable key is meant to be public; the database rules are what protect people's projects. Never use a **secret** key here. The build stops if it finds one.
 
+**If signing in fails** with "Google couldn't sign you in", the client secret in Supabase is probably wrong. Add a new secret in Google, paste it into Supabase and save.
+
 **Good to know:** Supabase pauses a free project after about a week with little use. It emails you first, and you can start it again from its dashboard. Meanwhile, guests aren't affected.
 
-## What works today (milestones 1 to 6, 7A and 7B)
+## What works today (milestones 1 to 7)
 
 - Opens straight into the lab as a guest, with a running circuit and a first lab for new visitors
 - Optional Google sign-in on the public site, to open projects and lab progress on any computer. The project you're in comes along, and you can delete your account and everything in it yourself
+- Works from the keyboard: **Parts and wires** on the bench lists the whole circuit, so you can place parts, connect pins and hold buttons down without a mouse
+- The dashboard, plans and part pages work on a phone. The bench needs a computer or a tablet
 - Download one project, or all of them in one backup file with checkpoints and lab progress. **Import project** reads both, on any computer
 
 - Five Guided Labs for beginners: Light an LED, Make it blink, Button light, Dimmer knob and Parking alarm, on any of the five boards. Each step checks what your circuit and code really do, and help goes from a hint to a drawing on the bench, or finished code you can add with one click

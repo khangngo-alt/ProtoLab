@@ -69,7 +69,7 @@ function Ask({ start, doc, error, advice, onCopied, back }: Props & { back(): vo
     if (tab) tab.opener = null;
     setState(tab ? "opened" : "blocked");
   };
-  const link = <a className="text-amber hover:underline" href={GEMINI} target="_blank" rel="noreferrer">Open Gemini</a>;
+  const link = <a className="text-amber underline" href={GEMINI} target="_blank" rel="noreferrer">Open Gemini</a>;
   return (
     <form onSubmit={(e) => { e.preventDefault(); void copy(true); }}>
       <p className="max-w-prose">ProtoLab writes the question for you, with your parts, wiring and code in it. You paste it into Gemini.</p>

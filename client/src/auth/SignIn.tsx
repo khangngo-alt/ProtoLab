@@ -17,7 +17,7 @@ export function SignIn({ prepare, close }: { prepare?: () => Promise<string | un
       <p className="mt-2 text-mute">It's free and optional. Without it, everything still works, and your projects stay in this browser.</p>
       <button autoFocus className="mt-5 flex h-10 w-full items-center justify-center gap-2.5 rounded-md bg-white font-medium text-[#1f1f1f] hover:bg-[#f2f2f2] disabled:opacity-60" disabled={busy} onClick={() => void go()}><G />{busy ? "Going to Google…" : "Continue with Google"}</button>
       {error && <p role="alert" className="mt-3 text-danger">{error}</p>}
-      <p className="mt-3 text-xs text-mute">ProtoLab sees your Google name, email and picture, and never your password. <Link className="text-amber hover:underline" to="/privacy">Privacy</Link></p>
+      <p className="mt-3 text-xs text-mute">ProtoLab sees your Google name, email and picture, and never your password. <Link className="text-amber underline" to="/privacy">Privacy</Link></p>
     </Dialog>
   );
 }

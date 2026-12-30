@@ -36,7 +36,7 @@ export function Checkpoints({ store, id, doc, restore }: { store: ProjectStore; 
   });
   return (
     <div ref={box} className="relative">
-      <button className="btn btn-bare" aria-expanded={open} onClick={() => setOpen(!open)}><History className="size-4" />Checkpoints</button>
+      <button className="btn btn-bare" aria-expanded={open} onClick={() => setOpen(!open)}><History className="size-4" /><span className="max-lg:sr-only">Checkpoints</span></button>
       {open && (
         <div role="dialog" aria-label="Checkpoints" className="absolute top-10 right-0 z-30 w-80 rounded-lg border border-line bg-panel p-3 shadow-2xl">
           <form onSubmit={save} className="flex gap-2">

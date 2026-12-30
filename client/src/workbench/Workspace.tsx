@@ -1,6 +1,6 @@
 import { boardOf, type ProjectDoc } from "@protolab/shared";
 import { CircleAlert, Code, Download, EyeOff, FileUp, MessageCircleQuestion, Play, Square, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -35,13 +35,25 @@ import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Language } from "../parts/types";
 import { matchCode, speak } from "../lib/starter";
 import { addPart, freeSpot, swapBoard } from "./edit";
+import { useTitle } from "../lib/useTitle";
 import { hasUnsaved, saveNow, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
 
 const LANGUAGES: Record<Language, string> = { cpp: "C++", python: "Python" };
 type Tab = "lab" | "ta" | "chat" | "serial" | "plot" | "signals" | "explain";
+const TAB_NAMES: Record<Tab, string> = { lab: "Lab", ta: "Lab TA", chat: "Terminal", serial: "Serial monitor", plot: "Plotter", signals: "Signals", explain: "Explain" };
+/** Arrow keys go along the tabs, so Tab itself passes the whole row in one step. */
+const tabKeys = (e: KeyboardEvent<HTMLElement>) => {
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")], i = all.indexOf(e.target as HTMLElement);
+  const to = i < 0 ? -1 : { ArrowRight: (i + 1) % all.length, ArrowLeft: (i + all.length - 1) % all.length, Home: 0, End: all.length - 1 }[e.key] ?? -1;
+  if (to < 0) return;
+  // The arrows also move the selected part.
+  e.preventDefault(); e.stopPropagation(); all[to].click(); all[to].focus();
+  // The terminal takes the focus when it opens. Here it stays on the tabs until Tab is pressed.
+  requestAnimationFrame(() => all[to].focus());
+};
 const HIDE_CODE = "protolab:hide-code";
-const Handle = ({ vertical }: { vertical?: boolean }) => <Separator className={`${vertical ? "h-1" : "w-1"} bg-bench transition-colors hover:bg-amber focus-visible:bg-amber`} />;
+const Handle = ({ vertical }: { vertical?: boolean }) => <Separator aria-label={vertical ? "Resize the code and the panel below it" : "Resize the bench"} className={`${vertical ? "h-1" : "w-1"} bg-bench transition-colors hover:bg-amber focus-visible:bg-amber`} />;
 
 export default function Workspace() {
   const { id = "" } = useParams();
@@ -90,6 +102,7 @@ export default function Workspace() {
     return () => removeEventListener("beforeunload", warn);
   }, []);
 
+  useTitle(error ? "Project not found" : openId === id ? name.trim() || "Untitled project" : undefined);
   const net = useMemo(() => (doc ? buildNetlist(doc) : null),
     // Typing code can't change the wiring.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,7 +156,7 @@ export default function Workspace() {
 
   const advice = useMemo(() => [...(now ? [now] : []), ...later, ...live.map((f) => ({ kind: "mistake" as const, title: f.title, message: f.message }))], [now, later, live.map((f) => f.rule).join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (error) return <div className="grid h-full place-items-center"><div className="text-center"><p role="alert">{error}</p><Link className="btn btn-quiet mt-4" to="/">My projects</Link></div></div>;
+  if (error) return <main className="grid h-full place-items-center px-6"><div className="text-center"><h1 className="text-xl font-semibold">This project didn't open</h1><p role="alert" className="mt-2 text-mute">{error}</p><Link className="btn btn-main mt-4" to="/">My projects</Link></div></main>;
   if (!doc || !net || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
 
   const swap = (type: string) => {
@@ -208,11 +221,11 @@ export default function Workspace() {
         <span role="status" data-testid="save-status" className={`truncate text-sm ${save === "error" || save === "conflict" ? "text-danger" : "text-mute"}`}>{status}</span>
         <div className="ml-auto flex items-center gap-2">
           {running
-            ? <button className="btn btn-quiet w-32 justify-center" onClick={sim.stop}><Square className="size-3.5 fill-current" />Stop</button>
-            : <button className="btn btn-main w-32 justify-center" onClick={() => { if (tab === "ta" && !now) setTab("serial"); sim.start(doc); }}><Play className="size-3.5 fill-current" />Run</button>}
-          <button className="btn btn-bare" title="Take a question about this project to Gemini" onClick={() => setGemini(awaiting ? { tab: "paste" } : {})}><MessageCircleQuestion className="size-4" />Ask Gemini</button>
+            ? <button className="btn btn-quiet w-32 justify-center max-lg:w-24" onClick={sim.stop}><Square className="size-3.5 fill-current" />Stop</button>
+            : <button className="btn btn-main w-32 justify-center max-lg:w-24" onClick={() => { if (tab === "ta" && !now) setTab("serial"); sim.start(doc); }}><Play className="size-3.5 fill-current" />Run</button>}
+          <button className="btn btn-bare" title="Take a question about this project to Gemini" onClick={() => setGemini(awaiting ? { tab: "paste" } : {})}><MessageCircleQuestion className="size-4" /><span className="max-lg:sr-only">Ask Gemini</span></button>
           <Checkpoints store={store} id={id} doc={doc} restore={(d) => { sim.stop(); replace(d); }} />
-          <button className="btn btn-bare" title="Download this project as a file" onClick={() => download(fileName(name, "json"), exportProject(name.trim() || "Untitled project", doc))}><Download className="size-4" />Export</button>
+          <button className="btn btn-bare" title="Download this project as a file" onClick={() => download(fileName(name, "json"), exportProject(name.trim() || "Untitled project", doc))}><Download className="size-4" /><span className="max-lg:sr-only">Export</span></button>
           <button className="btn btn-bare" onClick={() => go("/")}>My projects</button>
           <AccountMenu beforeLeave={close} prepare={prepare} />
         </div>
@@ -226,12 +239,14 @@ export default function Workspace() {
         </div>
       )}
       {note && <p role="status" data-testid="swap-note" className="flex items-center justify-between gap-3 bg-raised px-4 py-1.5 text-sm">{note}<button className="btn btn-bare h-7" onClick={() => setNote("")}>Dismiss</button></p>}
-      <Group orientation="horizontal" className="min-h-0 flex-1">
-        <Panel defaultSize={230} minSize={180} maxSize={360}><Drawer add={add} explain={explain} board={boardOf(doc)} /></Panel>
+      <main className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
+      <h1 className="sr-only">{name.trim() || "Untitled project"}</h1>
+      <Group orientation="horizontal" className="h-full min-w-[740px]">
+        <Panel defaultSize={230} minSize={200} maxSize={360}><Drawer add={add} explain={explain} board={boardOf(doc)} /></Panel>
         <Handle />
-        <Panel minSize={320}><Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Panel>
+        <Panel minSize={250}><Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Panel>
         <Handle />
-        <Panel defaultSize={420} minSize={300}>
+        <Panel defaultSize={420} minSize={280}>
           <Group orientation="vertical">
             <Panel defaultSize={hidden ? 0 : "56%"} minSize={120} collapsible collapsedSize={0} panelRef={codePanel}
               onResize={(size) => { const gone = size.inPixels < 1; setHidden(gone); if (!noCode) localStorage.setItem(HIDE_CODE, gone ? "1" : "0"); }}>
@@ -257,25 +272,27 @@ export default function Workspace() {
             <Handle vertical />
             <Panel minSize={120}>
               <div className="flex h-full flex-col bg-panel">
-                <div role="tablist" className="flex h-9 shrink-0 overflow-x-auto overflow-y-hidden border-b border-line text-sm">
-                  {page && <span className={`flex items-center border-b-2 pr-1 ${tab === "explain" ? "border-amber text-ink" : "border-transparent text-mute"}`}>
-                    <button role="tab" aria-selected={tab === "explain"} className="h-full pl-2.5 hover:text-ink" onClick={() => setTab("explain")}>Explain</button>
-                    <button className="ml-0.5 grid size-6 place-items-center rounded hover:text-ink" aria-label="Close this page" title="Close this page" onClick={closePage}><X className="size-3.5" /></button>
-                  </span>}
+                <div className="relative flex h-9 shrink-0 overflow-x-auto overflow-y-hidden border-b border-line text-sm">
+                  <div role="tablist" aria-label="Help and tools" onKeyDown={tabKeys} className="flex">
+                  {page && <button role="tab" tabIndex={tab === "explain" ? 0 : -1} aria-selected={tab === "explain"} className={`w-[5.75rem] border-b-2 pl-2.5 text-left ${tab === "explain" ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`} onClick={() => setTab("explain")}>Explain</button>}
                   {([...(steps ? [["lab", steps.lab.plan ? "Plan" : "Lab"]] as const : []), ["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"], ["signals", "Signals"]] as const).map(([k, label]) => (
-                    <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 border-b-2 px-2.5 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
+                    <button key={k} role="tab" tabIndex={tab === k ? 0 : -1} aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 border-b-2 px-2.5 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
                       {label}{k === "ta" && count > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${danger ? "bg-danger" : "bg-amber"}`}>{count}</span>}
                     </button>
                   ))}
+                  </div>
+                  {/* It sits on the Explain tab, but a list of tabs may only hold tabs. */}
+                  {page && <button className="absolute top-1.5 left-[3.9rem] grid size-6 place-items-center rounded text-mute hover:text-ink" aria-label="Close this page" title="Close this page" onClick={closePage}><X className="size-3.5" /></button>}
                   {hidden && <button className="btn btn-bare my-auto mr-1 ml-auto h-7 px-2 text-xs" onClick={() => showCode(true)}><Code className="size-3.5" />Show code</button>}
                 </div>
                 {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><span className="flex shrink-0 gap-2"><button className="btn btn-quiet h-7" onClick={askAboutError}>Ask Gemini</button><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></span></p>}
-                <div role="tabpanel" className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} plan={setPlanning} gemini={(text) => setGemini({ kind: "change", text })} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
+                <div role="tabpanel" aria-label={TAB_NAMES[tab]} className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} plan={setPlanning} gemini={(text) => setGemini({ kind: "change", text })} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>
         </Panel>
       </Group>
+      </main>
       {gemini && <GeminiWindow start={gemini} doc={doc} error={sim.error} advice={advice} onCopied={() => setAwaiting(true)} use={useCode} run={() => sim.start(useProject.getState().doc!)} close={() => setGemini(null)} />}
       {planning && <PlanPage asked={planning} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} leaving open={(idea, how) => void openPlanned(idea, how)} tryIt={(type) => { setPlanning(null); void tryIt(type); }} close={() => setPlanning(null)} />}
     </div>

@@ -1,11 +1,11 @@
 import { BOARD_TYPES } from "@protolab/shared";
 import { Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { PartPage } from "../explain/PartPage";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defOf, findParts } from "../parts/registry";
 import { useMyBoard } from "./myBoard";
 import { PartPicture } from "../workbench/PartPicture";
 
+const PartPage = lazy(() => import("../explain/PartPage").then((m) => ({ default: m.PartPage })));
 /** Every part, with its page, before anything is on a bench. */
 export function PartsLibrary({ busy, tryIt }: { busy: boolean; tryIt(type: string, board: string): void }) {
   const { board, choose } = useMyBoard();
@@ -41,7 +41,7 @@ export function PartsLibrary({ busy, tryIt }: { busy: boolean; tryIt(type: strin
       </div>
       {!found.length && <p className="mt-6 text-sm text-mute">No part matches "{query}".</p>}
       <dialog ref={box} aria-label={open ? defOf(open).name : "Part"} onClose={() => setOpen(null)} onClick={(e) => { if (e.target === e.currentTarget) setOpen(null); }} className="m-auto max-h-[85vh] w-[34rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-line bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/50">
-        {open && <div><div className="sticky top-0 z-10 flex h-0 justify-end"><button className="btn btn-bare m-2 h-8 bg-panel px-2" aria-label="Close" onClick={() => setOpen(null)}><X className="size-4" /></button></div><PartPage key={open} type={open} board={board} busy={busy} onTry={() => tryIt(open, board)} /></div>}
+        {open && <div><div className="sticky top-0 z-10 flex h-0 justify-end"><button className="btn btn-bare m-2 h-8 bg-panel px-2" aria-label="Close" onClick={() => setOpen(null)}><X className="size-4" /></button></div><Suspense fallback={<p className="p-6 text-mute">Loading…</p>}><PartPage key={open} type={open} board={board} busy={busy} onTry={() => tryIt(open, board)} /></Suspense></div>}
       </dialog>
     </section>
   );

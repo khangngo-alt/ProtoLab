@@ -1,5 +1,5 @@
 import type { Part, PinRef, ProjectDoc } from "@protolab/shared";
-import { freshId } from "../circuit/fixes";
+import { freshId } from "../circuit/ids";
 import { buildNetlist, placePin, type Netlist, type PlacedPin } from "../circuit/netlist";
 import { boardPart, defOf, findDef } from "../parts/registry";
 import { addWire, editWire } from "../workbench/edit";
