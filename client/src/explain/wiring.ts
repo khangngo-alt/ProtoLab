@@ -60,7 +60,7 @@ export const THREE: Record<Kit["board"]["chip"], [string, string, string]> = { a
 function onBoard(k: Kit): Wiring {
   const b = k.board, [sda, scl] = b.i2c[0], five = pinLabel(b.rails.five);
   return { rows: [
-    { leg: k.v, to: k.low ? "Power for parts on its pins" : "Power for your parts" }, ...(k.low ? [{ leg: five, to: "5V, only for parts that need it, such as a servo" }] : []),
+    { leg: k.v, to: k.low ? "Power for parts on its pins" : "Power for your parts" }, ...(k.low ? [{ leg: five, to: "Only for parts that need more power, such as a servo" }] : []),
     { leg: "GND", to: "Where every circuit ends" }, { leg: k.say(k.pins.led), to: "Switch an LED, through a 220 Ω resistor" }, { leg: k.say(k.pins.button), to: "Read a button that goes to GND" },
     { leg: k.chip ? "No analog pins" : k.say(k.pins.knob), to: k.chip ? "Add an analog chip (MCP3008) to read a knob" : "Read a knob or a light sensor" }, { leg: `${k.say(sda)}, ${k.say(scl)}`, to: "SDA and SCL, for screens and tilt sensors" },
   ], note: "Most numbered pins do the same job. These are good ones to start with." };

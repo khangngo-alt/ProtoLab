@@ -4,6 +4,7 @@ import { specOf } from "../../circuit/board";
 import { readRig, type Rig } from "../../circuit/hardware";
 import { hex } from "../../circuit/screenChecks";
 import { boardPart } from "../../parts/registry";
+import { askedAbout, shortAnswer } from "../../explain/ask";
 import { describeGadget, GADGET_NAME, gadgetsOn, partsOf, writeGadget } from "./gadgets";
 import type { Board } from "../../parts/types";
 import { isMotion, motionBlocked } from "./motion";
@@ -15,7 +16,7 @@ import { howToAdd, howToWire } from "./wiring";
 import { andList, describePlan, lampName, pinText, span, write, type Sketch } from "./write";
 
 export interface ChatMemory { plan?: Plan; /** Earlier plans, for undo. */ past: Plan[]; asking?: { text: string; what: "lamp" | "button"; choice: Choice } }
-export interface Reply { say: string; sketch?: Sketch; memory: ChatMemory; /** Put back the code that was there before the last "Use this code". */ undo?: boolean }
+export interface Reply { say: string; sketch?: Sketch; memory: ChatMemory; /** Put back the code that was there before the last "Use this code". */ undo?: boolean; /** The part whose page answers this in full. */ page?: string }
 
 export const EXAMPLES = ["blink the red LED twice, then wait a second", "fade the LED slowly", "turn on the LED when I press the button", "make the LEDs take turns", "what's wrong?"];
 const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
@@ -23,6 +24,8 @@ const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
 /** Python people say "program", not "sketch". What the student put in quotes stays as it is. */
 const inWordsOf = (board: Board, say: string) => (board.language === "python" ? say.replace(/"[^"]*"|\bsketch\b/g, (m) => (m === "sketch" ? "program" : m)) : say);
 export function respond(text: string, doc: ProjectDoc, memory: ChatMemory): Reply {
+  const about = askedAbout(text, doc);
+  if (about) return { say: shortAnswer(about, doc), page: about.type, memory };
   if (!boardPart(doc)) return { say: "Add a board to the bench first, such as an Arduino Uno. It's the part that runs the code.", memory };
   const r = reply(text, doc, memory);
   return { ...r, say: inWordsOf(specOf(doc), r.say) };

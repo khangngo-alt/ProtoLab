@@ -70,7 +70,7 @@ test("wired by hand: a motor on 5V restarts the board, and the TA says why", asy
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("dialog").getByRole("button", { name: "Arduino Uno" }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   await page.getByRole("button", { name: "DC motor", exact: true }).click();
   await page.getByRole("button", { name: "Fit to screen" }).click();
@@ -92,7 +92,7 @@ test("wired by hand: a motor on 5V restarts the board, and the TA says why", asy
 
 test("every new part can be placed", async ({ page }) => {
   await guest(page);
-  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("button", { name: "Arduino Uno" }).click();
+  await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("dialog").getByRole("button", { name: "Arduino Uno" }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   for (const name of ["Servo motor", "DC motor", "L298N motor driver", "Distance sensor (HC-SR04)", "Temperature sensor (DHT11/22)", "Motion sensor (PIR)"]) {
     await page.getByRole("button", { name, exact: true }).click();

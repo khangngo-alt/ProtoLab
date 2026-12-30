@@ -35,3 +35,5 @@ export const boardSpec = (type: string | undefined): Board | undefined => findDe
 export const boardPart = (doc: { parts: Part[] }): Part | undefined => doc.parts.find((p) => boardSpec(p.type));
 /** Pushes into a breadboard and belongs to the circuit, unlike a controller board that merely plugs in. */
 export const isSmall = (type: string | undefined): boolean => { const d = findDef(type ?? ""); return !!d?.pluggable && !d.board; };
+/** Parts whose name, group or other names contain this. */
+export const findParts = (query: string): PartDefinition[] => { const q = query.trim().toLowerCase(); return PARTS.filter((p) => !q || [p.name, p.category, ...p.keywords].some((s) => s.toLowerCase().includes(q))); };
