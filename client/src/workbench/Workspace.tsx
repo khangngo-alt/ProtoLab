@@ -21,6 +21,9 @@ import { PartPage } from "../explain/PartPage";
 import { LabPanel } from "../labs/LabPanel";
 import { startLab } from "../labs/open";
 import { useLab } from "../labs/useLab";
+import type { Idea } from "../planner/ideas";
+import { openPlan } from "../planner/open";
+import { PlanPage, type Asked } from "../planner/PlanPage";
 import { TaPanel } from "../ta/TaPanel";
 import { TerminalPanel } from "../ta/TerminalPanel";
 import { sameMove, useCoach } from "../ta/useCoach";
@@ -55,6 +58,7 @@ export default function Workspace() {
   useEffect(() => { setPage(from ? { type: from, back: "ta" } : null); setTab((t) => (from ? "explain" : t === "explain" ? "ta" : t)); setOpening(false); }, [id, from]);
   const explain = (type: string) => { setPage({ type, back: tab === "explain" ? page?.back ?? "ta" : tab }); setTab("explain"); };
   const closePage = () => { setTab((t) => (t === "explain" ? page?.back ?? "ta" : t)); setPage(null); };
+  const [planning, setPlanning] = useState<Asked | null>(null);
   /** The pin picked in the Signals tab, ringed on the bench. */
   const [marked, setMarked] = useState<string | null>(null);
   const codePanel = useRef<PanelImperativeHandle | null>(null);
@@ -153,6 +157,10 @@ export default function Workspace() {
     // The language showing only counts if the example runs on this board. `openExample` checks that.
     try { await close(); go(`/project/${await openExample(store, type, boardOf(doc) ?? "arduino-uno", doc.files[0].language)}`, { state: { explain: type } }); } catch (e) { setNote(messageOf(e)); setOpening(false); void load(); }
   };
+  const openPlanned = async (idea: Idea, how: "steps" | "finished") => {
+    setOpening(true);
+    try { await close(); const next = await openPlan(store, idea, boardOf(doc) ?? "arduino-uno", how, doc.files[0].language); setPlanning(null); go(`/project/${next}`); } catch (e) { setNote(messageOf(e)); setOpening(false); setPlanning(null); void load(); }
+  };
   const apply = (m: Move) => { if (view.doc === doc) replace(m.doc); else wanted.current = { move: m, from: view.advice }; };
   const importSketch = async (f: File | null | undefined) => {
     if (!f) return;
@@ -227,7 +235,7 @@ export default function Workspace() {
                     <button role="tab" aria-selected={tab === "explain"} className="h-full pl-2.5 hover:text-ink" onClick={() => setTab("explain")}>Explain</button>
                     <button className="ml-0.5 grid size-6 place-items-center rounded hover:text-ink" aria-label="Close this page" title="Close this page" onClick={closePage}><X className="size-3.5" /></button>
                   </span>}
-                  {([...(steps ? [["lab", "Lab"]] as const : []), ["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"], ["signals", "Signals"]] as const).map(([k, label]) => (
+                  {([...(steps ? [["lab", steps.lab.plan ? "Plan" : "Lab"]] as const : []), ["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"], ["signals", "Signals"]] as const).map(([k, label]) => (
                     <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 border-b-2 px-2.5 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
                       {label}{k === "ta" && count > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${danger ? "bg-danger" : "bg-amber"}`}>{count}</span>}
                     </button>
@@ -235,12 +243,13 @@ export default function Workspace() {
                   {hidden && <button className="btn btn-bare my-auto mr-1 ml-auto h-7 px-2 text-xs" onClick={() => showCode(true)}><Code className="size-3.5" />Show code</button>}
                 </div>
                 {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></p>}
-                <div role="tabpanel" className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
+                <div role="tabpanel" className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} plan={setPlanning} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>
         </Panel>
       </Group>
+      {planning && <PlanPage asked={planning} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} leaving open={(idea, how) => void openPlanned(idea, how)} tryIt={(type) => { setPlanning(null); void tryIt(type); }} close={() => setPlanning(null)} />}
     </div>
   );
 }

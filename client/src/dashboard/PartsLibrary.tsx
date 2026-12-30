@@ -3,16 +3,15 @@ import { Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PartPage } from "../explain/PartPage";
 import { defOf, findParts } from "../parts/registry";
+import { useMyBoard } from "./myBoard";
 import { PartPicture } from "../workbench/PartPicture";
 
-const BOARD = "protolab:parts-board";
-const saved = () => { const b = localStorage.getItem(BOARD); return b && (BOARD_TYPES as readonly string[]).includes(b) ? b : "arduino-uno"; };
 /** Every part, with its page, before anything is on a bench. */
 export function PartsLibrary({ busy, tryIt }: { busy: boolean; tryIt(type: string, board: string): void }) {
-  const [query, setQuery] = useState(""), [board, setBoard] = useState(saved), [open, setOpen] = useState<string | null>(null);
+  const { board, choose } = useMyBoard();
+  const [query, setQuery] = useState(""), [open, setOpen] = useState<string | null>(null);
   const box = useRef<HTMLDialogElement>(null), found = findParts(query);
   useEffect(() => { if (open) { box.current?.showModal(); box.current?.scrollTo(0, 0); } else box.current?.close(); }, [open]);
-  const choose = (b: string) => { setBoard(b); localStorage.setItem(BOARD, b); };
   return (
     <section aria-label="Parts library" className="mt-14 border-t border-line pt-8">
       <h2 className="text-lg font-semibold">Parts library</h2>
