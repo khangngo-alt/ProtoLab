@@ -1,4 +1,4 @@
-import { BookOpen, Check, ListChecks } from "lucide-react";
+import { BookOpen, Check, ListChecks, MessageCircleQuestion } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Asked } from "../planner/PlanPage";
 import { useProject } from "../workbench/useProject";
@@ -7,7 +7,7 @@ import { useChat, type Line } from "./chat/useChat";
 const TRY = ["blink the LED twice, then wait a second", "what does this code do?", "what is a resistor?", "what's wrong?", "help"];
 
 /** Type what the circuit should do; the TA answers with a sketch that already works on it. */
-export function TerminalPanel({ project, explain, plan }: { project: string; /** Opens a part's page. */ explain(type: string): void; /** Opens the planner on a project. */ plan(start: Asked): void }) {
+export function TerminalPanel({ project, explain, plan, gemini }: { project: string; /** Opens a part's page. */ explain(type: string): void; /** Opens the planner on a project. */ plan(start: Asked): void; /** Opens the Gemini window on what the student typed. */ gemini(text: string): void }) {
   const { lines, busy, sent, open, say } = useChat();
   const [text, setText] = useState("");
   const [back, setBack] = useState(0);
@@ -25,7 +25,7 @@ export function TerminalPanel({ project, explain, plan }: { project: string; /**
             <ul className="mt-1">{TRY.map((t) => <li key={t}><button className="py-0.5 text-left text-amber hover:underline" onClick={() => say(t)}>{t}</button></li>)}</ul>
           </div>
         )}
-        {lines.map((l) => l.who === "you" ? <p key={l.id} className="mt-3 first:mt-0"><span className="text-amber select-none">you&gt; </span>{l.text}</p> : <Answer key={l.id} line={l} explain={explain} plan={plan} />)}
+        {lines.map((l) => l.who === "you" ? <p key={l.id} className="mt-3 first:mt-0"><span className="text-amber select-none">you&gt; </span>{l.text}</p> : <Answer key={l.id} line={l} explain={explain} plan={plan} gemini={gemini} />)}
         {busy && <p className="mt-1 text-mute" role="status">Working it out and testing it…</p>}
         <div ref={end} />
       </div>
@@ -39,7 +39,7 @@ export function TerminalPanel({ project, explain, plan }: { project: string; /**
   );
 }
 
-function Answer({ line, explain, plan }: { line: Line; explain(type: string): void; /** Opens the planner on a project. */ plan(start: Asked): void }) {
+function Answer({ line, explain, plan, gemini }: { line: Line; explain(type: string): void; /** Opens the planner on a project. */ plan(start: Asked): void; /** Opens the Gemini window on what the student typed. */ gemini(text: string): void }) {
   const { use, busy } = useChat();
   const current = useProject((s) => s.doc?.files[0].content);
   const [code, setCode] = useState(false), [why, setWhy] = useState(false);
@@ -51,6 +51,7 @@ function Answer({ line, explain, plan }: { line: Line; explain(type: string): vo
       <p className="whitespace-pre-wrap"><span className="text-live select-none">ta&gt; </span>{line.text}</p>
       {line.page && <button className="btn btn-quiet mt-2 font-sans" onClick={() => explain(line.page!)}><BookOpen className="size-4" />Open its page</button>}
       {line.plan && <button className="btn btn-main mt-2 font-sans" onClick={() => plan({ start: line.plan! })}><ListChecks className="size-4" />{line.plan.notice && line.plan.does ? "Open the plan" : "Open the planner"}</button>}
+      {line.stuck && <button className="btn btn-quiet mt-2 font-sans" onClick={() => gemini(line.stuck!)}><MessageCircleQuestion className="size-4" />Ask Gemini instead</button>}
       {offer && (
         <>
           <div className="mt-2 flex flex-wrap gap-2 font-sans">
