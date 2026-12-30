@@ -53,3 +53,9 @@ test("the whole trip works from the keyboard", async ({ page, context }) => {
   // A question is on its way, so the window opens where the answer goes.
   await page.keyboard.press("Enter"); await expect(page.getByRole("tab", { name: "2. Paste the answer" })).toHaveAttribute("aria-selected", "true");
 });
+
+test("signed in, with a personal project name, neither is copied", async ({ page, context }) => {
+  await ready(page, context, /^Blink/); await page.getByRole("button", { name: "Create account" }).click(); await expect(page).toHaveURL(/login/); const email = `riley${crypto.randomUUID()}@example.com`;
+  await page.getByLabel("Email").fill(email); await page.getByLabel("Password").fill("correct horse"); await page.getByRole("button", { name: "Create account" }).click(); await page.getByRole("button", { name: /^Night light/ }).first().click(); await page.getByLabel("Project name").fill("Riley Park's lamp"); await expect(page.getByText("Saved to your account")).toBeVisible();
+  for (const kind of ["Fix a problem", "Explain my project"]) { await top(page).click(); if (await page.getByRole("tab", { name: "1. Ask" }).getAttribute("aria-selected") !== "true") await page.getByRole("tab", { name: "1. Ask" }).click(); await page.getByRole("radio", { name: kind }).check(); await page.getByRole("button", { name: "Just copy" }).click(); await expect(page.getByTestId("copy-status")).toContainText("Copied"); const text = await clip(page); expect(text).toContain("Light sensor"); expect(text).not.toMatch(/riley|park|example\.com|lamp/i); await page.keyboard.press("Escape"); }
+});
