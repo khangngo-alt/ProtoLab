@@ -35,6 +35,12 @@ class Watch {
       if (performance.now() > this.until) throw new TooSlow();
     }
   }
+  /** Whether the code switches an LED's pin so fast that it only looks a little dim. Eyes, and `glow`, see a steady light. */
+  flickers(doc: ProjectDoc): boolean {
+    const rig = readRig(doc), rec = this.sim.record();
+    rec.take(true); this.go(100);
+    return Object.entries(rec.take(true).pins).some(([name, entries]) => rig.lamps.some((l) => l.pin === rig.board.numberOf(name)) && entries.filter((e) => e.k === "level").length > 20);
+  }
   act(id: string, act: Record<string, number | boolean>) { this.sim.interact(id, act); }
   glow(id: string) { return this.sim.snapshot().leds[id]?.brightness ?? 0; }
   get lit() { const { leds } = this.sim.snapshot(); return this.leds.some((id) => (leds[id]?.brightness ?? 0) > LIT); }
@@ -91,11 +97,15 @@ function behaves(goal: Extract<Goal, { run: string }>, doc: ProjectDoc): Result 
     case "turnsOn": { if (!onPin(doc)) return no(UNWIRED); const w = new Watch(doc); let lit = false; for (let t = 0; t < 2000 && !lit; t += STEP) w.go(STEP, () => { lit ||= w.lit; }); return lit ? yes : no(`The code ran, but the LED never came on. ${CODE_PIN}`); }
     case "blinks": case "blinksFast": {
       if (!onPin(doc)) return no(UNWIRED);
-      const b = blinking(new Watch(doc));
+      const tooFast = "It's blinking too fast to see. Is there a wait after switching on and another after switching off?";
+      // Looked for first, and by the pin, so that every computer gives the same answer however fast it is.
+      const first = new Watch(doc); first.go(200); if (first.flickers(doc)) return { ...no(tooFast), unsure: true };
+      const w = new Watch(doc), b = blinking(w);
       if (!b.ons) return no(`The LED never came on. ${CODE_PIN}`);
+      if (!b.offs && b.ons && w.flickers(doc)) return { ...no(tooFast), unsure: true };
       if (!b.offs) return no("The LED came on, but it never went off.");
       if (b.ons < 2) return no("It blinked once and then stopped. Put the steps where they repeat.");
-      if (b.every < 60) return no("It's blinking too fast to see. Is there a wait after switching on and another after switching off?");
+      if (b.every < 60) return no(tooFast);
       return run === "blinks" || b.every <= 510 ? yes : no(`It blinks once every ${(b.every / 1000).toFixed(1)} seconds. Aim for half a second or less.`);
     }
     case "pressLights": case "pressDarkens": {

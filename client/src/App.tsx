@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthPage } from "./auth/AuthPage";
+import { ACCOUNTS } from "./auth/accounts";
 import { useAuth } from "./auth/useAuth";
 import { Dashboard } from "./dashboard/Dashboard";
 
@@ -12,15 +13,14 @@ export function App() {
   const { status, start } = useAuth();
   useEffect(() => { void start(); }, [start]);
   if (status === "loading") return <Loading />;
-  const signedIn = status !== "out";
   return (
     // As a low-priority update, leaving a project would wait up to 5 s behind a running simulation.
     <BrowserRouter useTransitions={false}>
       <Suspense fallback={<Loading />}>
         <Routes>
-          <Route path="/login" element={status === "user" ? <Navigate to="/" replace /> : <AuthPage />} />
-          <Route path="/" element={signedIn ? <Dashboard /> : <Navigate to="/login" replace />} />
-          <Route path="/project/:id" element={signedIn ? <Workspace /> : <Navigate to="/login" replace />} />
+          <Route path="/login" element={status === "user" || ACCOUNTS === "none" ? <Navigate to="/" replace /> : <AuthPage />} />
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/project/:id" element={<Workspace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

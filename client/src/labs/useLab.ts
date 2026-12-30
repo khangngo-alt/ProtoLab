@@ -4,6 +4,7 @@ import type { ProjectStore } from "../storage/types";
 import { useProject } from "../workbench/useProject";
 import type { FromLab } from "./labs.worker";
 import { labOf, stepsOf, type Lab, type Step } from "./labs";
+import { loads } from "../lib/update";
 
 const THINK_MS = 250;
 /** Going back waits longer, so moving a wire from one hole to another doesn't count as removing it. */
@@ -20,7 +21,7 @@ export function useLab(doc: ProjectDoc | null, id: string | null, running: boole
   const lab = labOf(doc?.lab?.id), on = !!lab;
   useEffect(() => {
     if (!on) return;
-    const w = new Worker(new URL("./labs.worker.ts", import.meta.url), { type: "module" });
+    const w = loads(new Worker(new URL("./labs.worker.ts", import.meta.url), { type: "module" }));
     w.onmessage = ({ data }: MessageEvent<FromLab>) => { 
       const now = useProject.getState().doc;
       if (data.n !== asked.current || !now?.lab) return;

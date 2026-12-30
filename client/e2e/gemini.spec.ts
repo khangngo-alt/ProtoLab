@@ -3,7 +3,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 const shot = async (page: Page, name: string) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 const watch = (page: Page) => { const seen: string[] = []; page.on("pageerror", (e) => seen.push(e.message)); page.on("console", (m) => { if (m.type() === "error") seen.push(m.text()); }); return seen; };
 /** A stand-in for Gemini's page, so these tests never reach the real one. */
-const ready = async (page: Page, context: BrowserContext, template: RegExp) => { await context.route("https://gemini.google.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<title>Stand-in</title>" })); await context.grantPermissions(["clipboard-read", "clipboard-write"]); await page.goto("/"); await page.getByRole("button", { name: "Continue as guest" }).click(); await page.getByRole("button", { name: template }).click(); await expect(page.getByTestId("workbench")).toBeVisible(); };
+const ready = async (page: Page, context: BrowserContext, template: RegExp) => { await context.route("https://gemini.google.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<title>Stand-in</title>" })); await context.grantPermissions(["clipboard-read", "clipboard-write"]); await page.goto("/"); await page.getByRole("button", { name: template }).click(); await expect(page.getByTestId("workbench")).toBeVisible(); };
 const box = (page: Page) => page.getByRole("dialog", { name: "Ask Gemini" }), result = (page: Page) => page.getByTestId("gemini-result"), top = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Ask Gemini" });
 const clip = (page: Page) => page.evaluate(() => navigator.clipboard.readText()), editor = (page: Page) => page.locator(".monaco-editor .view-lines").first();
 const paste = (page: Page, text: string) => page.getByLabel("Paste Gemini's whole answer here").fill(text);
@@ -55,7 +55,7 @@ test("the whole trip works from the keyboard", async ({ page, context }) => {
 });
 
 test("signed in, with a personal project name, neither is copied", async ({ page, context }) => {
-  await ready(page, context, /^Blink/); await page.getByRole("button", { name: "Create account" }).click(); await expect(page).toHaveURL(/login/); const email = `riley${crypto.randomUUID()}@example.com`;
+  await ready(page, context, /^Blink/); await page.getByRole("button", { name: "Sign in to save everywhere" }).click(); await expect(page).toHaveURL(/login/); const email = `riley${crypto.randomUUID()}@example.com`;
   await page.getByLabel("Email").fill(email); await page.getByLabel("Password").fill("correct horse"); await page.getByRole("button", { name: "Create account" }).click(); await page.getByRole("button", { name: /^Night light/ }).first().click(); await page.getByLabel("Project name").fill("Riley Park's lamp"); await expect(page.getByText("Saved to your account")).toBeVisible();
   for (const kind of ["Fix a problem", "Explain my project"]) { await top(page).click(); if (await page.getByRole("tab", { name: "1. Ask" }).getAttribute("aria-selected") !== "true") await page.getByRole("tab", { name: "1. Ask" }).click(); await page.getByRole("radio", { name: kind }).check(); await page.getByRole("button", { name: "Just copy" }).click(); await expect(page.getByTestId("copy-status")).toContainText("Copied"); const text = await clip(page); expect(text).toContain("Light sensor"); expect(text).not.toMatch(/riley|park|example\.com|lamp/i); await page.keyboard.press("Escape"); }
 });

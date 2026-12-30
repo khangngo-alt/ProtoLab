@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : undefined);
-const guest = async (page: Page) => { await page.goto("/"); await page.getByRole("button", { name: "Continue as guest" }).click(); };
+const guest = async (page: Page) => { await page.goto("/"); };
 const template = async (page: Page, name: string) => {
   await guest(page);
   await page.getByRole("button", { name: new RegExp(`^${name}`) }).click();

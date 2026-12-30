@@ -83,3 +83,4 @@ export const useProject = create<ProjectState>((set, get) => {
   };
 });
 export const hasUnsaved = () => saver?.dirty ?? false;
+export const saveNow = async () => { await saver?.flush(); };

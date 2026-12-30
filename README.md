@@ -13,7 +13,22 @@ npm run dev
 
 Open http://localhost:5173. The first run creates a local SQLite database and a random signing secret in `server/.env`. No accounts, keys or internet connection are needed after installing.
 
-## What works today (milestones 1 to 6)
+## Put it online
+
+The public site is only files: the simulator, the Lab TA and the terminal all run in the visitor's browser, so there is no server to pay for. It runs on Cloudflare's free plan.
+
+1. Make a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up).
+2. Open **Workers & Pages**, choose **Create**, then connect GitHub and pick this repository.
+3. Name it `protolab`, the same as `name` in `wrangler.jsonc`.
+4. Set the build command to `npm run build:online` and the deploy command to `npx wrangler deploy`. Leave the root folder as it is.
+5. Set the production branch to `main`, turn off builds for other branches, and deploy.
+
+The address is `protolab.<your account>.workers.dev`. After that, every push to `main` updates the site. Visitors are guests: their projects stay in their own browser, and there are no accounts on the public site yet.
+
+## What works today (milestones 1 to 6, and 7A)
+
+- Opens straight into the lab as a guest, with a running circuit and a first lab for new visitors
+- Download one project, or all of them in one backup file with checkpoints and lab progress. **Import project** reads both, on any computer
 
 - Five Guided Labs for beginners: Light an LED, Make it blink, Button light, Dimmer knob and Parking alarm, on any of the five boards. Each step checks what your circuit and code really do, and help goes from a hint to a drawing on the bench, or finished code you can add with one click
 - Project Planner: type what you want to make, like "a night light" or "tell me when my plant is thirsty", and get the parts, the wiring for your board and the code. Build it step by step or open it finished. It's on the dashboard, and in the terminal ("I want to make a burglar alarm")

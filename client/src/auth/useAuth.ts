@@ -3,19 +3,19 @@ import { create } from "zustand";
 import { ApiStore, authApi } from "../storage/api";
 import { GuestStore } from "../storage/guest";
 import type { ProjectStore } from "../storage/types";
+import { ACCOUNTS } from "./accounts";
 
-const GUEST_FLAG = "protolab:guest";
 interface AuthState {
-  status: "loading" | "out" | "guest" | "user";
+  /** Everyone is a guest until they sign in. */
+  status: "loading" | "guest" | "user";
   user: User | null;
   store: ProjectStore;
   start(): Promise<void>;
   signIn(mode: "login" | "register", email: string, password: string): Promise<void>;
-  continueAsGuest(): void;
   signOut(): Promise<void>;
 }
 export const guestStore = new GuestStore();
-const account = new ApiStore();
+const account = new ApiStore(), guest = { status: "guest", user: null, store: guestStore } as const;
 
 export const useAuth = create<AuthState>((set) => ({
   status: "loading",
@@ -23,19 +23,9 @@ export const useAuth = create<AuthState>((set) => ({
   store: guestStore,
   async start() {
     // If the server is down, guests can still work.
-    const user = await authApi.me().catch(() => null);
-    if (user) set({ status: "user", user, store: account });
-    else set({ status: localStorage.getItem(GUEST_FLAG) ? "guest" : "out", user: null, store: guestStore });
+    const user = ACCOUNTS === "none" ? null : await authApi.me().catch(() => null);
+    set(user ? { status: "user", user, store: account } : guest);
   },
-  async signIn(mode, email, password) {
-    const user = await authApi[mode](email, password);
-    localStorage.removeItem(GUEST_FLAG);
-    set({ status: "user", user, store: account });
-  },
-  continueAsGuest() { localStorage.setItem(GUEST_FLAG, "1"); set({ status: "guest", user: null, store: guestStore }); },
-  async signOut() {
-    await authApi.logout();
-    localStorage.removeItem(GUEST_FLAG);
-    set({ status: "out", user: null, store: guestStore });
-  },
+  async signIn(mode, email, password) { set({ status: "user", user: await authApi[mode](email, password), store: account }); },
+  async signOut() { await authApi.logout(); set(guest); },
 }));

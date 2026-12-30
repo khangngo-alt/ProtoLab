@@ -4,7 +4,6 @@ const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot(
 const brightness = (page: Page, id: string) => async () => Number(await page.locator(`[data-part=${id}] [data-brightness]`).getAttribute("data-brightness"));
 async function open(page: Page, template: RegExp) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await page.getByRole("button", { name: template }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   await page.getByRole("tab", { name: "Terminal" }).click();

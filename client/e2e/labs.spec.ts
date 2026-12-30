@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : undefined);
-const guest = async (page: Page) => { await page.goto("/"); await page.getByRole("button", { name: "Continue as guest" }).click(); };
+const guest = async (page: Page) => { await page.goto("/"); };
 const ready = async (page: Page) => { await expect(page.getByTestId("lab-panel")).toBeVisible(); await page.getByRole("button", { name: "Fit to screen" }).click(); };
 const start = async (page: Page, lab: string, board: string) => { await page.getByRole("button", { name: `Start: ${lab}` }).click(); await page.getByRole("dialog").getByRole("button", { name: board, exact: true }).click(); await ready(page); };
 const run = (page: Page) => page.getByRole("button", { name: "Run", exact: true }).click();
@@ -68,7 +68,7 @@ test("a dangerous mistake still brings up the Lab TA, and the lab is one click a
 
 test("progress made as a guest moves into a new account", async ({ page }) => {
   await guest(page); await start(page, "Button light", "ESP32 DevKit"); await place(page, "Pushbutton", hole(24, "e")[0] + 1, hole(24, "e")[1] + 1.5); await ticked(page, "button"); await expect(page.getByTestId("save-status")).toContainText("Saved in this browser");
-  await page.getByRole("button", { name: "Create account" }).click(); await expect(page).toHaveURL(/login/);
+  await page.getByRole("button", { name: "Sign in to save everywhere" }).click(); await expect(page).toHaveURL(/login/);
   await page.getByLabel("Email").fill(`lab${crypto.randomUUID()}@example.com`); await page.getByLabel("Password").fill("correct horse"); await page.getByRole("button", { name: "Create account" }).click();
   await page.getByRole("button", { name: "Move to my account" }).click(); await expect(page.locator("[data-lab=button]")).toContainText("1 of 5 steps"); await page.getByRole("button", { name: "Continue Button light" }).click(); await ready(page); await ticked(page, "button");
 });

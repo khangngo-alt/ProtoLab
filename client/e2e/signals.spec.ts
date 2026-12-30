@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : undefined);
 const template = async (page: Page, name: string) => {
-  await page.goto("/"); await page.getByRole("button", { name: "Continue as guest" }).click();
+  await page.goto("/");
   await page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
 };

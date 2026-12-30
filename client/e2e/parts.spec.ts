@@ -7,7 +7,6 @@ async function to(page: Page, x: number, y: number) {
 }
 const template = async (page: Page, name: string) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
 };
@@ -65,7 +64,6 @@ test("every new part can be placed, and a switch slides on a click", async ({ pa
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await page.getByRole("button", { name: "New project" }).click(); await page.getByRole("dialog").getByRole("button", { name: "Arduino Uno" }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   await shot(page, "drawer");
@@ -93,7 +91,6 @@ test("a Nano on a breadboard mixes a colour and plays a note, which can be muted
     files: [{ name: "sketch.ino", language: "cpp", content: "void setup() { analogWrite(9, 255); analogWrite(6, 255); tone(5, 440); }\nvoid loop() {}\n" }],
   };
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   const [c] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Import project" }).click()]);
   await c.setFiles({ name: "nano.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ format: "protolab", version: 1, name: "Nano", doc })) });
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();

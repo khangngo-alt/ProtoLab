@@ -1,7 +1,8 @@
-import { ProjectDocSchema, ProjectNameSchema, type ProjectDoc } from "@protolab/shared";
+import { LabIdSchema, LabProgressSchema, MAX_CHECKPOINTS, ProjectDocSchema, ProjectNameSchema, type ProjectDoc } from "@protolab/shared";
 import { buildNetlist } from "../circuit/netlist";
 import { findDef } from "../parts/registry";
 import type { Language } from "../parts/types";
+import type { Backup, Packed } from "../storage/move";
 
 export const exportProject = (name: string, doc: ProjectDoc) => JSON.stringify({ app: "protolab", name, doc }, null, 2);
 
@@ -9,6 +10,9 @@ export const exportProject = (name: string, doc: ProjectDoc) => JSON.stringify({
 export function parseProject(text: string): { name: string; doc: ProjectDoc } {
   let raw: { name?: unknown; doc?: unknown } | null = null;
   try { raw = JSON.parse(text); } catch { /* reported below */ }
+  return readProject(raw);
+}
+function readProject(raw: { name?: unknown; doc?: unknown } | null): { name: string; doc: ProjectDoc } {
   const doc = ProjectDocSchema.safeParse(raw?.doc);
   if (!doc.success) throw new Error("This file isn't a ProtoLab project. Choose a .json file you exported from ProtoLab.");
   const { parts, wires } = doc.data;
@@ -19,6 +23,23 @@ export function parseProject(text: string): { name: string; doc: ProjectDoc } {
   if (new Set(ids).size !== ids.length || wires.some((w) => !net.pin(w.from.part, w.from.pin) || !net.pin(w.to.part, w.to.pin))) throw new Error("This project file is damaged: some of its wires or parts don't match up.");
   const name = ProjectNameSchema.safeParse(raw?.name);
   return { name: name.success ? name.data : "Imported project", doc: doc.data };
+}
+export const exportBackup = (b: Backup) => JSON.stringify({ app: "protolab", backup: 1, ...b });
+/** Reads a backup, or gives back null if the file is something else. Projects that can't be read are left out and counted. */
+export function parseBackup(text: string): (Backup & { damaged: number }) | null {
+  let raw: { backup?: unknown; projects?: unknown; labs?: unknown } | null = null;
+  try { raw = JSON.parse(text); } catch { return null; }
+  if (raw?.backup === undefined) return null;
+  if (raw.backup !== 1 || !Array.isArray(raw.projects)) throw new Error("This backup comes from a newer version of ProtoLab, or it's damaged.");
+  let damaged = 0;
+  const projects = raw.projects.flatMap((p: { id?: unknown; name?: unknown; doc?: unknown; checkpoints?: unknown } | null): Packed[] => {
+    try {
+      const checkpoints = (Array.isArray(p?.checkpoints) ? p.checkpoints : []).slice(0, MAX_CHECKPOINTS).flatMap((c) => { try { return [readProject(c)]; } catch { damaged++; return []; } });
+      return [{ id: String(p?.id), ...readProject(p), checkpoints }];
+    } catch { damaged++; return []; }
+  });
+  const labs = Object.entries(raw.labs ?? {}).flatMap(([lab, p]) => { const r = LabProgressSchema.safeParse(p); return r.success && LabIdSchema.safeParse(lab).success ? [[lab, r.data] as const] : []; });
+  return { projects, labs: Object.fromEntries(labs), damaged };
 }
 export const fileName = (name: string, ext: string) => `${name.replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/\s+/g, " ").trim() || "project"}.${ext}`;
 

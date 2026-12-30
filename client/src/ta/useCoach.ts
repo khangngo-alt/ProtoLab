@@ -2,6 +2,7 @@ import type { ProjectDoc } from "@protolab/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Advice, Move } from "../circuit/coach";
 import { CoachMemory, type CoachView } from "./memory";
+import { loads } from "../lib/update";
 
 const THINK_MS = 200;
 const PAUSE_MS = 2000;
@@ -22,7 +23,7 @@ export function useCoach(doc: ProjectDoc | null, running: boolean): CoachState {
   const asked = useRef<{ n: number; doc: ProjectDoc | null }>({ n: 0, doc: null });
 
   useEffect(() => {
-    const w = new Worker(new URL("../circuit/coach.worker.ts", import.meta.url), { type: "module" });
+    const w = loads(new Worker(new URL("../circuit/coach.worker.ts", import.meta.url), { type: "module" }));
     w.onmessage = ({ data }: MessageEvent<{ n: number; advice: Advice[] }>) => { if (data.n === asked.current.n && asked.current.doc) setResult({ doc: asked.current.doc, advice: data.advice }); };
     worker.current = w;
     return () => { w.terminate(); worker.current = null; };

@@ -6,7 +6,7 @@ async function pin(page: Page, x: number, y: number) {
   const p = await page.evaluate(([gx, gy]) => { const q = new DOMPoint(gx * 10, gy * 10).matrixTransform(document.querySelector<SVGGElement>("[data-testid=workbench] svg > g")!.getScreenCTM()!); return { x: q.x, y: q.y }; }, [x, y]);
   await page.mouse.move(p.x, p.y); await page.mouse.click(p.x, p.y);
 }
-async function guest(page: Page) { await page.goto("/"); await page.getByRole("button", { name: "Continue as guest" }).click(); }
+async function guest(page: Page) { await page.goto("/"); }
 const ready = (page: Page) => expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
 const saved = (page: Page) => expect(page.getByTestId("save-status")).toHaveText("Saved in this browser");
 const V5 = [15, 20] as const, GND1 = [16, 20] as const;

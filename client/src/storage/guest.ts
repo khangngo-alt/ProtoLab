@@ -3,7 +3,7 @@ import { ConflictError, type ProjectChange, type ProjectStore } from "./types";
 
 const PREFIX = "protolab:project:", CHECKPOINTS = "protolab:checkpoints:", LABS = "protolab:labs";
 type Kept = Checkpoint & { doc: ProjectDoc };
-const FULL = "This browser's storage is full. Create an account to keep saving.";
+const FULL = "This browser's storage is full. Download projects you don't need right now, then delete them here to make room.";
 
 export class GuestStore implements ProjectStore {
   readonly kind = "guest";

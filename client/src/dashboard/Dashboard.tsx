@@ -1,10 +1,11 @@
 import type { LabProgress, ProjectDoc, ProjectSummary } from "@protolab/shared";
-import { Copy, FileUp, Pencil, Trash2 } from "lucide-react";
+import { Copy, Download, FileUp, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { guestStore, useAuth } from "../auth/useAuth";
 import { AccountMenu } from "../lib/AccountMenu";
-import { parseProject, pickFile } from "../lib/files";
+import { download, exportBackup, exportProject, fileName, parseBackup, parseProject, pickFile } from "../lib/files";
+import { keepStorage } from "../lib/keep";
 import { Logo, messageOf } from "../lib/Logo";
 import { newProjectDoc } from "../lib/starter";
 import { LEVELS, TEMPLATES } from "../lib/templates";
@@ -16,7 +17,9 @@ import { PlanBox } from "../planner/PlanBox";
 import { Labs } from "./Labs";
 import { NewProject } from "./NewProject";
 import { PartsLibrary } from "./PartsLibrary";
+import { mergeLabs, pack, packAll, restore, unpack } from "../storage/move";
 import { Preview } from "./Preview";
+import { Welcome } from "./Welcome";
 
 function ago(iso: string) {
   const min = Math.round((Date.now() - Date.parse(iso)) / 60_000);
@@ -30,38 +33,36 @@ export function Dashboard() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [guest, setGuest] = useState<ProjectSummary[]>([]);
   const [labs, setLabs] = useState<Record<string, LabProgress>>({});
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""), [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const templates = useMemo(() => TEMPLATES.map((t) => ({ ...t, layout: t.doc() })), []);
 
-  /** Moves progress made as a guest into the account. `moved` says what each project is called there. */
-  const moveLabs = useCallback(async (moved: Map<string, string>) => {
-    const mine = await store.labs();
-    for (const [lab, p] of Object.entries(await guestStore.labs())) {
-      const was = mine[lab], better = !was || (!was.finished && p.done > was.done);
-      if (better || p.finished) await store.saveLab(lab, better ? { ...p, project: moved.get(p.project) ?? p.project } : { ...was, finished: true });
-    }
-    guestStore.forgetLabs();
-  }, [store]);
   const load = useCallback(async () => {
     try {
       const left = store.kind === "account" ? await guestStore.list() : [];
-      if (store.kind === "account" && !left.length && Object.keys(await guestStore.labs()).length) await moveLabs(new Map());
+      if (store.kind === "account" && !left.length && Object.keys(await guestStore.labs()).length) { await mergeLabs(store, await guestStore.labs(), new Map()); guestStore.forgetLabs(); }
       setProjects(await store.list()); setLabs(await store.labs());
       setGuest(left);
     } catch (e) { setError(messageOf(e)); }
-  }, [store, moveLabs]);
+  }, [store]);
   useEffect(() => { void load(); }, [load]);
 
   const act = async (job: () => Promise<unknown>) => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNote("");
     try { await job(); } catch (e) { setError(messageOf(e)); } finally { setBusy(false); }
   };
   const create = (name: string, doc: ProjectDoc) => act(async () => { const p = await store.create(name, doc); go(`/project/${p.id}`); });
   const importFile = () => act(async () => {
     const f = await pickFile(".json,application/json");
     if (!f) return;
-    const { name, doc } = parseProject(await f.text());
+    const text = await f.text(), backup = parseBackup(text);
+    if (backup) {
+      try { await restore(store, backup); } finally { await load(); }
+      const n = backup.projects.length;
+      setNote(`${n === 1 ? "1 project was" : `${n} projects were`} added from your backup.${backup.damaged ? ` ${backup.damaged} saved ${backup.damaged === 1 ? "circuit" : "circuits"} in it couldn't be read.` : ""}`);
+      return;
+    }
+    const { name, doc } = parseProject(text);
     const p = await store.create(name, doc);
     go(`/project/${p.id}`);
   });
@@ -69,31 +70,38 @@ export function Dashboard() {
     // Each local copy is removed only once its upload has succeeded.
     const moved = new Map<string, string>();
     for (const { id } of guest) {
-      const p = await guestStore.get(id), made = await store.create(p.name, p.doc);
-      for (const c of (await guestStore.listCheckpoints(id)).reverse()) await store.addCheckpoint(made.id, c.name, await guestStore.getCheckpoint(id, c.id));
-      moved.set(id, made.id);
+      moved.set(id, await unpack(store, await pack(guestStore, id)));
       await guestStore.remove(id);
     }
-    await moveLabs(moved);
+    await mergeLabs(store, await guestStore.labs(), moved);
+    guestStore.forgetLabs();
     await load();
   });
+  const save = (p: ProjectSummary) => act(async () => { const { name, doc } = await store.get(p.id); download(fileName(name, "json"), exportProject(name, doc)); });
+  const saveAll = () => act(async () => { download(fileName(`ProtoLab backup ${new Date().toLocaleDateString("en-CA")}`, "json"), exportBackup(await packAll(store))); });
   const rename = (p: ProjectSummary, name: string) => act(async () => { await store.update(p.id, { revision: p.revision, name }); await load(); });
   const duplicate = (p: ProjectSummary) => act(async () => { const full = await store.get(p.id); await store.create(`${p.name.slice(0, 75)} copy`, full.doc); await load(); });
   const remove = (p: ProjectSummary) => { if (confirm(`Delete "${p.name}" and its checkpoints? This can't be undone.`)) void act(async () => { await store.remove(p.id); await load(); }); };
   const tryIt = (type: string, board: string) => void act(async () => { go(`/project/${await openExample(store, type, board)}`, { state: { explain: type } }); });
 
+  const isNew = projects?.length === 0 && !guest.length, asGuest = status === "guest", some = !!projects?.length, H = isNew ? "h2" : "h1";
+  useEffect(() => { if (asGuest && some) void keepStorage(); }, [asGuest, some]);
+
   return (
     <div className="mx-auto max-w-6xl px-6 py-6">
       <header className="flex items-center justify-between"><Logo /><AccountMenu /></header>
+      {isNew && <Welcome busy={busy} start={() => void act(async () => { go(`/project/${await startLab(store, "light", "arduino-uno")}`); })} />}
       <PlanBox busy={busy} error={error} open={(idea, board, how) => void act(async () => { go(`/project/${await openPlan(store, idea, board, how)}`); })} tryIt={tryIt} />
       <div className="mt-10 flex flex-wrap items-end justify-between gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight">My projects</h1>
-        <div className="flex gap-2">
+        <H className="text-3xl font-semibold tracking-tight">My projects</H>
+        <div className="flex flex-wrap gap-2">
+          {some && <button className="btn btn-quiet h-9" title="One file with every project, its checkpoints and your lab progress" onClick={saveAll} disabled={busy}><Download className="size-4" />Download all</button>}
           <button className="btn btn-quiet h-9" onClick={importFile} disabled={busy}><FileUp className="size-4" />Import project</button>
           <NewProject busy={busy} create={(board) => create("Untitled project", newProjectDoc(board))} />
         </div>
       </div>
-      {status === "guest" && <p className="mt-2 text-sm text-mute">You're a guest, so these projects exist only in this browser.</p>}
+      {asGuest && some && <p className="mt-2 max-w-prose text-sm text-mute">Your projects are kept in this browser only. Clearing your browser data deletes them, and Safari can delete them if you don't visit for about a week. Download the ones you want to keep.</p>}
+      {note && <p role="status" className="mt-4 text-sm text-live">{note}</p>}
       {error && <p role="alert" className="mt-4 text-sm text-danger">{error}</p>}
       {guest.length > 0 && (
         <div className="mt-6 flex items-center justify-between gap-4 rounded-lg bg-raised px-4 py-3 text-sm">
@@ -101,9 +109,9 @@ export function Dashboard() {
           <button className="btn btn-main" onClick={importGuest} disabled={busy}>Move to my account</button>
         </div>
       )}
-      {projects?.length === 0 && <p className="mt-6 text-mute">Nothing here yet. Try the first Guided Lab, start with an empty bench, or pick a finished circuit below and change it.</p>}
+      {projects?.length === 0 && <p className="mt-6 text-mute">Nothing here yet. Start with an empty bench, or pick a finished circuit below and change it.</p>}
       <ul className="mt-6 grid gap-x-5 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
-        {projects?.map((p) => <Tile key={p.id} p={p} busy={busy} rename={rename} duplicate={duplicate} remove={remove} />)}
+        {projects?.map((p) => <Tile key={p.id} p={p} busy={busy} rename={rename} duplicate={duplicate} save={save} remove={remove} />)}
       </ul>
       <Labs progress={labs} projects={projects ?? []} busy={busy} start={(lab, board) => void act(async () => { go(`/project/${await startLab(store, lab, board)}`); })} resume={(p) => go(`/project/${p}`)} />
       <PartsLibrary busy={busy} tryIt={tryIt} />
@@ -135,8 +143,8 @@ export function Dashboard() {
 /** One to three bars, so the level doesn't depend on colour. */
 const Bars = ({ n }: { n: number }) => <svg aria-hidden width="14" height="12" viewBox="0 0 14 12">{[4, 8, 12].map((h, i) => <rect key={h} x={i * 5} y={12 - h} width="3.5" height={h} rx="1" className={i < n ? "fill-amber" : "fill-line"} />)}</svg>;
 
-interface TileProps { p: ProjectSummary; busy: boolean; rename(p: ProjectSummary, name: string): void; duplicate(p: ProjectSummary): void; remove(p: ProjectSummary): void }
-function Tile({ p, busy, rename, duplicate, remove }: TileProps) {
+interface TileProps { p: ProjectSummary; busy: boolean; rename(p: ProjectSummary, name: string): void; duplicate(p: ProjectSummary): void; save(p: ProjectSummary): void; remove(p: ProjectSummary): void }
+function Tile({ p, busy, rename, duplicate, save: get, remove }: TileProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const save = () => { const n = draft?.trim(); setDraft(null); if (n && n !== p.name) rename(p, n); };
   return (
@@ -145,7 +153,7 @@ function Tile({ p, busy, rename, duplicate, remove }: TileProps) {
       <div className="mt-2 flex items-center gap-1 pl-1">
         {draft === null ? <Link to={`/project/${p.id}`} className="min-w-0 flex-1 truncate font-medium hover:underline">{p.name}</Link>
           : <input autoFocus aria-label="Project name" maxLength={80} className="field h-7 min-w-0 flex-1" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setDraft(null); }} />}
-        {([[Pencil, "Rename", () => setDraft(p.name)], [Copy, "Duplicate", () => duplicate(p)], [Trash2, "Delete", () => remove(p)]] as const).map(([Icon, label, run]) => (
+        {([[Pencil, "Rename", () => setDraft(p.name)], [Copy, "Duplicate", () => duplicate(p)], [Download, "Download", () => get(p)], [Trash2, "Delete", () => remove(p)]] as const).map(([Icon, label, run]) => (
           <button key={label} className="btn btn-bare h-7 px-1.5" title={label} aria-label={`${label} ${p.name}`} disabled={busy} onClick={run}><Icon className="size-3.5" /></button>
         ))}
       </div>

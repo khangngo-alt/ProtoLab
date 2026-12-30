@@ -15,11 +15,14 @@
     "test": "concurrently -g -n client,server \"npm run test -w client\" \"npm run test -w server\"",
     "typecheck": "concurrently -g -n client,server \"npm run typecheck -w client\" \"npm run typecheck -w server\"",
     "build": "npm run build -w client",
+    "build:online": "VITE_ACCOUNTS=none npm run build -w client",
+    "deploy": "npm run build:online && wrangler deploy",
     "e2e": "npm run e2e -w client"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "wrangler": "4.177.0"
   },
   "overrides": {
     "dompurify": "^3.5.2"

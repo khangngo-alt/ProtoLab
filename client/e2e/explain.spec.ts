@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const guest = async (page: Page) => { await page.goto("/"); await page.getByRole("button", { name: "Continue as guest" }).click(); };
+const guest = async (page: Page) => { await page.goto("/"); };
 const open = async (page: Page, name: string) => { await guest(page); await page.getByRole("button", { name: new RegExp(`^${name}`) }).click(); await expect(page.getByTestId("workbench")).toBeVisible(); };
 const shot = async (page: Page, name: string) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 const card = (page: Page) => page.getByTestId("part-page"), tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
