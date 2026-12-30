@@ -1,6 +1,7 @@
 import type { Part, Shape } from "@protolab/shared";
 import { describe, expect, test } from "vitest";
 import { BOARD_TOP, footing } from "../../../src/bench3d/models";
+import { landing } from "../../../src/bench3d/pick";
 import { misfits } from "../../../src/bench3d/shapes/fit";
 import { bare, dress, makeShape, MM } from "../../../src/bench3d/shapes/kinds";
 import { makeModel } from "../../../src/bench3d/shapes/model";
@@ -46,3 +47,9 @@ describe("what doesn't fit", () => {
 });
 test("shapes stay out of what the workers get, and come back", () => { const d = with_([uno], [box()]); expect(bare(d)).not.toHaveProperty("shapes"); expect(dress(bare(d), d)).toEqual(d); const old = doc([uno], []); expect(bare(old)).toBe(old); expect(dress(old, old)).toBe(old); });
 test("changing and removing shapes", () => { const s = box(), d = with_([uno], [s]); expect(editShape(d, s.id, { w: 50 }).shapes![0].w).toBe(50); expect(removeItems(d, [s.id]).shapes).toEqual([]); expect(removeItems(d, [s.id]).parts).toHaveLength(1); });
+test("a part dropped from above lands where the pointer meets a plate, a box's floor, or a breadboard on a plate", () => {
+  /** Looks at a point from the corner. */
+  const ray = (x: number, y: number, z: number) => { const d = [0.17, 0.8, 0.72], l = Math.hypot(...d), dir = d.map((n) => -n / l) as [number, number, number]; return { dir, from: [x - dir[0] * 100, y - dir[1] * 100, z - dir[2] * 100] as [number, number, number] }; };
+  const want = landing(with_([], []), "arduino-uno", ray(14, 0, 11)); for (const [s, y] of [[plate({ up: 20 }), 23], [box({ h: 20 }), 2]] as const) expect(landing(with_([], [s]), "arduino-uno", ray(14, y / MM, 11))).toEqual(want);
+  const bb = part("bb", "breadboard-half", 0, 0), flat = landing(with_([bb], []), "led", ray(12, BOARD_TOP, 8)); expect(landing(with_([bb], [plate({ x: 16.5 * MM, up: 20 })]), "led", ray(12, 23 / MM + BOARD_TOP, 8))).toEqual(flat);
+});
