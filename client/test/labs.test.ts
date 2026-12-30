@@ -1,4 +1,4 @@
-import type { ProjectDoc } from "@protolab/shared";
+import type { PinRef, ProjectDoc } from "@protolab/shared";
 import { describe, expect, test } from "vitest";
 import { coach } from "../src/circuit/coach";
 import { buildNetlist, placePin } from "../src/circuit/netlist";
@@ -6,6 +6,7 @@ import { checkGoal, checkLab } from "../src/labs/check";
 import { LABS, stepsOf, type Goal } from "../src/labs/labs";
 import { show } from "../src/labs/show";
 import { build, labDoc } from "../src/labs/start";
+import { codeFor } from "../src/labs/wired";
 import { TEMPLATES } from "../src/lib/templates";
 import { defOf } from "../src/parts/registry";
 import type { Language } from "../src/parts/types";
@@ -91,6 +92,20 @@ test("drawn wires never end under a part, where nobody could reach", () => {
     }
   }
   expect([...new Set(under)]).toEqual([]);
+}, 30_000);
+
+test.each([
+  ["arduino-uno", "cpp", { D13: "D12", D2: "D4", D8: "D7", D9: "D6", D10: "D5", A0: "A1" }],
+  ["raspberry-pi-4", "python", { GPIO17: "GPIO22", GPIO25: "GPIO5", GPIO21: "GPIO20", GPIO12: "GPIO16", GPIO23: "GPIO26", GPIO24: "GPIO6" }],
+] as [string, Language, Record<string, string>][])("on %s in %s, the finished code follows the student's own pins", (board, language, other) => {
+  for (const lab of LABS) {
+    const plain = finished(lab.id, board, language), own = plain.parts.find((p) => p.type === board)!.id, move = (r: PinRef) => (r.part === own ? { ...r, pin: other[r.pin] ?? r.pin } : r);
+    const moved = { ...plain, wires: plain.wires.map((w) => ({ ...w, from: move(w.from), to: move(w.to) })) };
+    for (const s of stepsOf(plain)) if (s.code) {
+      expect(codeFor(plain, s.id), `${lab.id} ${s.id}`).toBe(s.code);
+      const mine = codeFor(moved, s.id)!; expect(checkGoal(s.goal, code(moved, mine)), `${lab.id} ${s.id}\n${mine}`).toEqual({ ok: true });
+    }
+  }
 }, 30_000);
 
 describe("ticking a whole lab", () => {

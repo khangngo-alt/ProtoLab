@@ -33,7 +33,8 @@ test("Lab 1 by hand on an Uno, from the dashboard to the last tick and on to Lab
   await page.getByRole("button", { name: "My projects" }).click(); await expect(page.locator("[data-lab=light]")).toContainText("Finished"); expect(errors).toEqual([]);
 });
 
-test("Lab 2 on a Pico: move the wire, write code in stages, reload halfway and continue", async ({ page }) => {
+test("Lab 2 on a Pico: move the wire, write code in stages, reload halfway and continue", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await guest(page); await start(page, "Make it blink", "Raspberry Pi Pico"); await showMe(page, "pin"); await shot(page, "lab2-pico-ghost");
   const wire = page.locator("[data-wire]").first(); await wire.click({ force: true });
   const ghost = await page.getByTestId("ghost").locator("[data-spot]").first().evaluate((e) => { const b = e.querySelector("circle")!.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
@@ -44,6 +45,10 @@ test("Lab 2 on a Pico: move the wire, write code in stages, reload halfway and c
   await expect(page.getByTestId("save-status")).toContainText("Saved in this browser"); await page.reload(); await ready(page); await ticked(page, "on"); await ticked(page, "blink", false);
   await page.getByRole("button", { name: "My projects" }).click(); await expect(page.locator("[data-lab=blink]")).toContainText("2 of 4 steps"); await page.getByRole("button", { name: "Continue Make it blink" }).click(); await ready(page);
   for (const b of ["Hint", "Another hint", "Show me the code"]) await step(page, "blink").getByRole("button", { name: b, exact: true }).click(); await expect(page.getByTestId("lab-code")).toContainText("time.sleep(1)"); await shot(page, "lab2-code");
+  const own = "led.on()", help = step(page, "blink"); await help.getByRole("button", { name: "Add to my code" }).click(); await expect(editor(page)).toContainText("led.off()"); await expect(help).toContainText("Now press Run"); await shot(page, "lab2-added");
+  await help.getByRole("button", { name: "Put my code back" }).click(); await expect(editor(page)).not.toContainText("led.off()"); await expect(editor(page)).toContainText(own);
+  await help.getByRole("button", { name: "Copy", exact: true }).click(); await expect(help.getByRole("button", { name: "Copied" })).toBeVisible(); expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("time.sleep(1)");
+  await help.getByRole("button", { name: "Add to my code" }).click(); await run(page); await ticked(page, "blink"); await ticked(page, "fast", false); await page.getByRole("button", { name: "Stop", exact: true }).click();
   await write(page, "b.py", "from machine import Pin\nimport time\nled = Pin(15, Pin.OUT)\nwhile True:\n    led.toggle()\n    time.sleep(0.2)\n"); await run(page); await ticked(page, "blink"); await expect(page.getByTestId("lab-done")).toBeVisible();
 });
 

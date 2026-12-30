@@ -15,7 +15,7 @@ Open http://localhost:5173. The first run creates a local SQLite database and a 
 
 ## What works today (milestones 1 to 4, and Guided Labs)
 
-- Five Guided Labs for beginners: Light an LED, Make it blink, Button light, Dimmer knob and Parking alarm, on any of the five boards. Each step checks what your circuit and code really do, and help goes from a hint to a drawing on the bench
+- Five Guided Labs for beginners: Light an LED, Make it blink, Button light, Dimmer knob and Parking alarm, on any of the five boards. Each step checks what your circuit and code really do, and help goes from a hint to a drawing on the bench, or finished code you can add with one click
 - A dashboard with a picture of every circuit, rename, duplicate, delete, and twenty-nine ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project

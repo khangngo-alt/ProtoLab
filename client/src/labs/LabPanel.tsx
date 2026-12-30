@@ -1,5 +1,5 @@
 import type { ProjectDoc } from "@protolab/shared";
-import { ArrowRight, Check, Code, Eye, Lightbulb } from "lucide-react";
+import { ArrowRight, Check, ClipboardPaste, Code, Copy, Eye, Lightbulb } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Move } from "../circuit/coach";
 import { hasBoard, kitOf } from "./boards";
@@ -7,10 +7,11 @@ import { LABS, labNumber, type Step } from "./labs";
 import { missing } from "./missing";
 import { show } from "./show";
 import type { LabView } from "./useLab";
+import { codeFor } from "./wired";
 
-interface Props { view: LabView; doc: ProjectDoc; running: boolean; shown: Move | null; onShow(m: Move | null): void; onNext(lab: string): void; onLeave(): void }
+interface Props { view: LabView; doc: ProjectDoc; running: boolean; shown: Move | null; onShow(m: Move | null): void; /** Puts this program in the editor. */ onCode(code: string): void; onNext(lab: string): void; onLeave(): void }
 /** The Lab tab: one open step at a time, with help that gets clearer each time it is asked for. */
-export function LabPanel({ view, doc, running, shown, onShow, onNext, onLeave }: Props) {
+export function LabPanel({ view, doc, running, shown, onShow, onCode, onNext, onLeave }: Props) {
   const { lab, steps, done, saw, checking, reopened, finished } = view, n = labNumber(lab.id), count = steps.filter((s) => done.has(s.id)).length;
   const current = steps.find((s) => !done.has(s.id))?.id ?? null;
   const [picked, setPicked] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export function LabPanel({ view, doc, running, shown, onShow, onNext, onLeave }:
                 <span className={`grid size-5 shrink-0 place-items-center rounded-full text-xs ${ok ? "bg-live text-bench" : s.id === current ? "bg-amber font-semibold text-bench" : "border border-line text-mute"}`}>{ok ? <Check className="size-3.5" aria-label="Done" /> : i + 1}</span>
                 <span className={ok ? "text-mute" : s.id === current ? "font-medium" : "text-mute"}>{s.title}</span>
               </button></h3>
-              {is && <Open s={s} ok={ok} back={reopened.has(s.id)} doc={doc} level={help[s.id] ?? 0} more={(l) => setHelp({ ...help, [s.id]: l })} saw={saw?.step === s.id ? saw.text : undefined} checking={checking && s.id === current && "run" in s.goal} running={running} shown={shown} onShow={onShow} />}
+              {is && <Open s={s} ok={ok} back={reopened.has(s.id)} doc={doc} level={help[s.id] ?? 0} more={(l) => setHelp({ ...help, [s.id]: l })} saw={saw?.step === s.id ? saw.text : undefined} checking={checking && s.id === current && "run" in s.goal} running={running} shown={shown} onShow={onShow} onCode={onCode} />}
             </li>
           );
         })}
@@ -60,7 +61,7 @@ export function LabPanel({ view, doc, running, shown, onShow, onNext, onLeave }:
   );
 }
 
-function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, onShow }: { s: Step; ok: boolean; back: boolean; doc: ProjectDoc; level: number; more(level: number): void; saw?: string; checking: boolean; running: boolean; shown: Move | null; onShow(m: Move | null): void }) {
+function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, onShow, onCode }: { s: Step; ok: boolean; back: boolean; doc: ProjectDoc; level: number; more(level: number): void; saw?: string; checking: boolean; running: boolean; shown: Move | null; onShow(m: Move | null): void; onCode(code: string): void }) {
   const [stuck, setStuck] = useState(false);
   useEffect(() => setStuck(false), [doc]);
   const gone = useMemo(() => (back && !ok ? missing(s.goal, doc) : ""), [back, ok, s.goal, doc]);
@@ -74,7 +75,7 @@ function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, on
       {!ok && saw && <p data-testid="lab-saw" className="mt-2.5 rounded-md bg-amber/12 px-3 py-2 text-amber">{saw}</p>}
       {!ok && checking && !saw && <p className="mt-2.5 text-mute">Watching what your code does…</p>}
       {s.hints.slice(0, level).map((h, i) => <p key={h} data-hint={i + 1} className="mt-2.5 flex gap-2"><Lightbulb className="mt-0.5 size-4 shrink-0 text-amber" /><span>{h}</span></p>)}
-      {level > 2 && s.code && <><p className="mt-2.5 text-mute">Here is one finished version. Type it in yourself, a line at a time, and see what each one does.</p><pre data-testid="lab-code" className="mt-1.5 overflow-x-auto rounded-md bg-bench p-3 font-mono text-xs leading-5 select-none">{s.code}</pre></>}
+      {level > 2 && s.code && <Finished doc={doc} step={s} running={running} onCode={onCode} />}
       {stuck && <p className="mt-2.5 text-mute">I can't draw this one from how the bench looks now. Check the Lab TA tab, or clear some space on the breadboard and ask again.</p>}
       {!ok && (
         <div className="mt-3 flex flex-wrap gap-2">
@@ -84,6 +85,31 @@ function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, on
           {"run" in s.goal && !running && <span className="self-center text-xs text-mute">This one is checked when you press Run.</span>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The last hint of a code step: a finished program to add, copy, or type in by hand. */
+function Finished({ doc, step, running, onCode }: { doc: ProjectDoc; step: Step; running: boolean; onCode(code: string): void }) {
+  // Only the wiring decides the pins, so typing doesn't work it out again.
+  const code = useMemo(() => codeFor(doc, step.id) ?? step.code!, [doc.parts, doc.wires, doc.files[0].language, step]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [mine, setMine] = useState<string | null>(null), [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const now = doc.files[0].content, added = now === code;
+  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(null), 3000); return () => clearTimeout(t); }, [copied]);
+  const copy = () => { navigator.clipboard?.writeText(code).then(() => setCopied("yes"), () => setCopied("no")) ?? setCopied("no"); };
+  return (
+    <div className="mt-2.5">
+      <p className="text-mute">Here is one finished version, written for your wiring. Add it straight to your code, or type it in to practise.</p>
+      <pre data-testid="lab-code" className="mt-1.5 overflow-x-auto rounded-md bg-bench p-3 font-mono text-xs leading-5">{code}</pre>
+      <div className="mt-2 flex flex-wrap items-center gap-2" aria-live="polite">
+        {added ? <span className="inline-flex h-8 items-center gap-1.5 font-medium text-live"><Check className="size-4" />In your code</span>
+          : <button className="btn btn-main" onClick={() => { setMine(now); onCode(code); }}><ClipboardPaste className="size-4" />Add to my code</button>}
+        <button className="btn btn-quiet" onClick={copy}><Copy className="size-4" />{copied === "yes" ? "Copied" : "Copy"}</button>
+        {added && mine !== null && <button className="btn btn-bare" onClick={() => { onCode(mine); setMine(null); }}>Put my code back</button>}
+      </div>
+      {!added && <p className="mt-1.5 text-xs text-mute">Adding it replaces what's in the editor now.</p>}
+      {added && !running && <p className="mt-1.5 text-mute">Now press Run to see it work.</p>}
+      {copied === "no" && <p className="mt-1.5 text-mute">Your browser didn't allow copying. Select the code above and copy it yourself.</p>}
     </div>
   );
 }

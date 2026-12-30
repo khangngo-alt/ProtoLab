@@ -41,13 +41,13 @@ const adc = (k: Kit) => (k.board.chip === "esp32" ? `knob = ADC(Pin(${k.num(k.pi
 export const readKnob = each(
   (k) => cpp([`KNOB = ${k.num(k.pins.knob)}`], [baud(k)], [`int reading = analogRead(KNOB);  // 0 to ${k.board.reading}`, "Serial.println(reading);", "delay(100);"]),
   (k) => py([`from machine import ADC${k.board.chip === "esp32" ? ", Pin" : ""}`, "import time", "", adc(k)], ["reading = knob.read_u16()  # 0 to 65535", "print(reading)", "time.sleep(0.1)"]),
-  () => py(["from gpiozero import MCP3008", "from time import sleep", "", "knob = MCP3008(0)  # 0 is the chip's CH0"], ["print(knob.value)  # 0 to 1", "sleep(0.1)"]),
+  (k) => py(["from gpiozero import MCP3008", "from time import sleep", "", `knob = MCP3008(${k.num(k.pins.knob)})  # the chip's CH${k.num(k.pins.knob)}`], ["print(knob.value)  # 0 to 1", "sleep(0.1)"]),
 );
 export const dimKnob = each(
   (k) => cpp([`KNOB = ${k.num(k.pins.knob)}`, `LED = ${k.num(k.pins.dimmed)}`], ["pinMode(LED, OUTPUT);", baud(k)],
     [`int reading = analogRead(KNOB);                // 0 to ${k.board.reading}`, `int level = map(reading, 0, ${k.board.reading}, 0, 255);  // analogWrite wants 0 to 255`, "analogWrite(LED, level);", "Serial.println(reading);", "delay(20);"]),
   (k) => py(["from machine import ADC, PWM, Pin", "import time", "", adc(k), `led = PWM(Pin(${k.num(k.pins.dimmed)}))`, "led.freq(1000)"], ["reading = knob.read_u16()  # 0 to 65535", "led.duty_u16(reading)      # wants 0 to 65535 as well", "print(reading)", "time.sleep(0.02)"]),
-  (k) => py(["from gpiozero import MCP3008, PWMLED", "from time import sleep", "", "knob = MCP3008(0)", `led = PWMLED(${k.num(k.pins.dimmed)})`], ["led.value = knob.value  # both go from 0 to 1", "print(knob.value)", "sleep(0.02)"]),
+  (k) => py(["from gpiozero import MCP3008, PWMLED", "from time import sleep", "", `knob = MCP3008(${k.num(k.pins.knob)})`, `led = PWMLED(${k.num(k.pins.dimmed)})`], ["led.value = knob.value  # both go from 0 to 1", "print(knob.value)", "sleep(0.02)"]),
 );
 
 const PING = `// Sends a ping and turns the echo's time into centimetres.
