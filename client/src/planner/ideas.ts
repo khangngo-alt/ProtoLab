@@ -38,8 +38,6 @@ export const titleOf = ({ notice, does }: Idea) => { const n = NOTICES[notice]; 
 
 const chipOf = (board: string) => defOf(board).board!.chip;
 export const noticesOn = (board: string) => (Object.keys(NOTICES) as Notice[]).filter((n) => !NOTICES[n].only || NOTICES[n].only === chipOf(board));
-/** Every plan this board can carry out. */
-export const ideasOn = (board: string): Idea[] => noticesOn(board).flatMap((notice) => NOTICES[notice].does.map((does) => ({ notice, does })));
 /** The nearest idea this board can do. Null when nothing it notices is close. */
 export const fitTo = (idea: Idea, board: string): Idea => {
   const notice = noticesOn(board).includes(idea.notice) ? idea.notice : "pressed", { does } = NOTICES[notice];

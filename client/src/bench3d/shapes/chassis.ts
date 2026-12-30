@@ -1,9 +1,10 @@
-import type { Part, ProjectDoc, Shape } from "@protolab/shared";
+import { MAX_SHAPES, type Part, type ProjectDoc, type Shape } from "@protolab/shared";
+import { rotate } from "../../circuit/netlist";
 import { findDef } from "../../parts/registry";
-import { editShape, moveParts, pluggedInto } from "../../workbench/edit";
-import { centre } from "../models";
-import { MM } from "./kinds";
-import { mounted, settled, takeOff } from "./mount";
+import { addShape, editShape, moveParts, pluggedInto } from "../../workbench/edit";
+import { centre, extent, footing, modelOf } from "../models";
+import { makeShape, MM } from "./kinds";
+import { mounted, settled, shaftOf, takeOff } from "./mount";
 import { boundsOf, holdsAt, topOf } from "./panels";
 
 /** What moves with a shape: everything fixed to it, what's fixed to that, and what's plugged into its breadboards. */
@@ -48,11 +49,12 @@ export function changeShape(doc: ProjectDoc, id: string, change: Partial<Shape>)
   const { shapes } = riders(doc, id); return shapes.size ? { ...next, shapes: next.shapes!.map((s) => (shapes.has(s.id) ? { ...s, up: Math.max(0, s.up + up) } : s)) } : next;
 }
 
+/** What's plugged into a breadboard already moves with it. */
+const pluggedIn = (doc: ProjectDoc, part: Part) => !findDef(part.type)?.isBreadboard && doc.parts.some((b) => findDef(b.type)?.isBreadboard && pluggedInto(doc, b.id).has(part.id));
 /** The shape that something stands on or over, which it could be fixed to. */
 export function under(doc: ProjectDoc, id: string): Shape | null {
   const part = doc.parts.find((p) => p.id === id), shape = doc.shapes?.find((s) => s.id === id); if ((!part && !shape) || shape?.mount || !doc.shapes?.length) return null;
-  // What's plugged into a breadboard already moves with it.
-  if (part && !findDef(part.type)?.isBreadboard && doc.parts.some((b) => findDef(b.type)?.isBreadboard && pluggedInto(doc, b.id).has(id))) return null;
+  if (part && pluggedIn(doc, part)) return null;
   const mid = part && centre(part), [x, z] = mid ? [mid.x * MM, mid.y * MM] : [shape!.x, shape!.z], mine = shape ? riders(doc, id).shapes : new Set<string>();
   let best: Shape | null = null, top = -1;
   for (const s of doc.shapes) { if (s.id === id || mine.has(s.id)) continue; const y = holdsAt(s, x, z); if (y !== null && y > top) { best = s; top = y; } }
@@ -66,13 +68,29 @@ export function fixTo(doc: ProjectDoc, id: string, to: string | null): ProjectDo
   return self && top !== null && boundsOf(self).min[1] < top ? changeShape(next, id, { up: top }) : next;
 }
 /** Puts a shape on a motor's shaft, or takes it off. */
-export function mountOn(doc: ProjectDoc, id: string, motor: string | null): ProjectDoc {
+export function mountOn(doc: ProjectDoc, id: string, motor: string | null, through?: string): ProjectDoc {
   const s = settled(doc).find((o) => o.id === id); if (!s) return doc;
   if (motor === null) return { ...doc, shapes: doc.shapes!.map((o) => (o.id === id ? takeOff(s) : o)) };
   if (mounted(doc).get(motor)?.id === id) return doc;
-  const hole = s.holes.find((h) => h.id === s.mount?.hole) ?? s.holes.find((h) => h.round), at = settled(doc), free = fixTo(doc, id, null).shapes!;
+  const hole = s.holes.find((h) => h.id === (through ?? s.mount?.hole)) ?? s.holes.find((h) => h.round), at = settled(doc), free = fixTo(doc, id, null).shapes!;
   return { ...doc, shapes: free.map((o, i) => {
     if (o.id !== id) return o.mount?.part === motor ? takeOff(at[i]) : o;
     const { carries: _left, ...rest } = o; return { ...rest, spin: 0, down: "bottom", mount: { part: motor, ...(hole && { hole: hole.id }) } };
   }) };
+}
+/** Takes a shape off its motor and lays it flat on the table. */
+export function layDown(doc: ProjectDoc, id: string, x: number, z: number): ProjectDoc { const off = mountOn(doc, id, null); return editShape(off, id, { x, z, up: 0, down: "bottom" }); }
+/** Whether a part can stand on a block of its own. What's in a breadboard can't. */
+export const canRaise = (doc: ProjectDoc, id: string) => { const part = doc.parts.find((p) => p.id === id); return !!part && !pluggedIn(doc, part) && (carrierOf(doc, id)?.kind === "block" || (doc.shapes?.length ?? 0) < MAX_SHAPES); };
+/** Lifts a part by standing it on a block, because nothing floats. If it's on one already, that one gets taller. */
+export function raise(doc: ProjectDoc, id: string, by: number): ProjectDoc {
+  const part = doc.parts.find((p) => p.id === id), on = carrierOf(doc, id); if (!part || !canRaise(doc, id)) return doc;
+  if (on?.kind === "block") return changeShape(doc, on.id, on.down === "bottom" && on.h + by <= 500 ? { h: on.h + by } : { up: Math.min(2000, on.up + by) });
+  // It reaches under the whole part, and stops where the shaft begins, so that a wheel has room to turn.
+  const e = extent(modelOf(part)), c = centre(part), a = rotate(e.min[0], e.min[2], part.rotation), b = rotate(e.max[0], e.max[2], part.rotation), shaft = shaftOf(part, 0);
+  const [x, z] = ([[part.x + a.x, part.x + b.x, c.x, 0], [part.y + a.y, part.y + b.y, c.y, 2]] as const).map(([p, q, mid, i]) => {
+    let low = Math.min(p, q, mid - 0.5) * MM - 1, high = Math.max(p, q, mid + 0.5) * MM + 1; if (shaft && shaft.axis[i] > 0) high = shaft.at[i] - 1; if (shaft && shaft.axis[i] < 0) low = shaft.at[i] + 1; return { mid: (low + high) / 2, size: high - low };
+  });
+  const block = { ...makeShape("block", x.mid, z.mid), w: x.size, d: z.size, h: Math.max(1, by), up: footing(doc).get(id)! * MM }, next = addShape(doc, block);
+  return fixTo(on ? fixTo(next, block.id, on.id) : next, id, block.id);
 }

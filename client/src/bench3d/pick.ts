@@ -31,6 +31,15 @@ export function onPlane(ray: Ray, y: number): V3 | null {
   const t = (y - ray.from[1]) / ray.dir[1];
   return ray.dir[1] < -1e-6 && t > 0 && t < 3000 ? [ray.from[0] + ray.dir[0] * t, y, ray.from[2] + ray.dir[2] * t] : null;
 }
+/** How high up an upright line the pointer is. Nothing when looking almost straight down it. */
+export function onUpright(ray: Ray, x: number, z: number): number | null {
+  const [dx, dy, dz] = ray.dir, wx = ray.from[0] - x, wy = ray.from[1], wz = ray.from[2] - z, flat = 1 - dy * dy; if (flat < 0.12) return null;
+  return wy - (dy * (dx * wx + dz * wz)) / flat;
+}
+/** How far the line passes from a point. */
+export function passes(ray: Ray, p: V3): number {
+  const v = p.map((n, i) => n - ray.from[i]), along = v[0] * ray.dir[0] + v[1] * ray.dir[1] + v[2] * ray.dir[2]; return along <= 0 ? Infinity : Math.hypot(...v.map((n, i) => n - ray.dir[i] * along));
+}
 /** Where a new part goes when it's let go under the pointer, with its middle there. */
 export function landing(doc: Pick<ProjectDoc, "parts" | "shapes">, type: string, ray: Ray): { x: number; y: number } | null {
   const def = defOf(type), foot = footing(doc), boards = def.isBreadboard ? [] : doc.parts.filter((b) => findDef(b.type)?.isBreadboard);

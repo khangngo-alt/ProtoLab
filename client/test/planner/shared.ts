@@ -7,7 +7,7 @@ import { kitOf } from "../../src/labs/boards";
 import { boardPart, boardSpec, defOf } from "../../src/parts/registry";
 import { speak } from "../../src/lib/starter";
 import type { Language } from "../../src/parts/types";
-import { ideasOn, itemsOf, jobOf, partsFor, planId, sentence, wiringOf, type Idea } from "../../src/planner/ideas";
+import { itemsOf, jobOf, NOTICES, noticesOn, partsFor, planId, sentence, wiringOf, type Idea } from "../../src/planner/ideas";
 import { finished, stepByStep } from "../../src/planner/make";
 import { checkGoal, checkLab } from "../../src/labs/check";
 import { stepsOf } from "../../src/labs/labs";
@@ -17,6 +17,8 @@ import { codeFor } from "../../src/labs/wired";
 import { prove } from "../../src/ta/chat/prove";
 
 export const PAIRS: [string, Language][] = [["arduino-uno", "cpp"], ["arduino-nano", "cpp"], ["raspberry-pi-pico", "python"], ["esp32-devkit", "cpp"], ["esp32-devkit", "python"], ["raspberry-pi-4", "python"]];
+/** Every plan that a board can carry out. */
+export const ideasOn = (board: string): Idea[] => noticesOn(board).flatMap((notice) => NOTICES[notice].does.map((does) => ({ notice, does })));
 export const named = (board: string) => ideasOn(board).map((i): [string, Idea] => [planId(i), i]);
 const count = (doc: ProjectDoc) => { const n: Record<string, number> = {}; for (const p of doc.parts) { const k = p.type === "resistor" ? `resistor ${p.props.ohms}` : p.type; n[k] = (n[k] ?? 0) + 1; } return n; };
 /** Every plan a board can carry out, opened finished. */

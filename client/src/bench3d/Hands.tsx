@@ -16,6 +16,8 @@ export interface Under {
   wire: { id: string; far: number; /** Set on the stiff plug at one end. */ end: "from" | "to" | null; /** On the wire itself, and not just close to it. */ on: boolean } | null;
   /** One of the round handles on the wire that is picked. */
   bend: BendSpot | null;
+  /** The arrow that lifts a shape. */
+  lift: string | null;
 }
 export type Look = (clientX: number, clientY: number) => Under;
 
@@ -32,8 +34,9 @@ export function Hands({ look }: { look: RefObject<Look | null> }) {
       const hits = line.intersectObjects(scene.children, true), first = (key: string): Intersection | undefined => hits.find((h) => tag(h.object, key) !== undefined), p = first("part"), thing = first("shape"), met = first("wire");
       // A wire is thicker to the pointer than it looks. What can be seen comes first, so that this never hides a plug behind it.
       const w = hits.find((h) => h.object.visible && tag(h.object, "wire") !== undefined && !(p && p.distance < h.distance)) ?? met;
-      const bend = first("bend");
+      const bend = first("bend"), lift = first("lift");
       return {
+        lift: lift ? (tag(lift.object, "lift") as string) : null,
         bend: bend ? (tag(bend.object, "bend") as BendSpot) : null,
         ray: { from: line.ray.origin.toArray(), dir: line.ray.direction.toArray() },
         part: p ? { id: tag(p.object, "part") as string, far: p.distance, at: p.point.toArray(), piece: (tag(p.object, "piece") as "press") ?? null } : null,
@@ -61,10 +64,23 @@ export function PinMarks({ joined, ring, legs }: { joined: Tip[]; ring: V3 | nul
 }
 
 const TOP = { depthTest: false, depthWrite: false, transparent: true, toneMapped: false };
-export const Ring = ({ at, color }: { at: V3; color: string }) => <mesh position={[at[0], at[1] + 0.12, at[2]]} rotation={[Math.PI / 2, 0, 0]} renderOrder={6}><torusGeometry args={[0.55, 0.1, 10, 32]} /><meshBasicMaterial color={color} {...TOP} /></mesh>;
+export const Ring = ({ at, color, big }: { at: V3; color: string; big?: boolean }) => <mesh scale={big ? 2.6 : 1} position={[at[0], at[1] + 0.12, at[2]]} rotation={[Math.PI / 2, 0, 0]} renderOrder={6}><torusGeometry args={[0.55, 0.1, 10, 32]} /><meshBasicMaterial color={color} {...TOP} /></mesh>;
 
 /** Handles for bending a wire. Full ones are bends, and faint ones add a bend. */
 export const Bends = ({ spots }: { spots: BendSpot[] }) => <>{spots.map((s) => <mesh key={`${s.index}${s.fresh}`} userData={{ bend: s }} position={s.at} renderOrder={7}><sphereGeometry args={[s.fresh ? 0.42 : 0.52, 16, 12]} /><meshBasicMaterial color={s.fresh ? "#fbe0a6" : "#f5b83d"} opacity={s.fresh ? 0.75 : 1} {...TOP} /></mesh>)}</>;
+
+/** An arrow above a shape that's picked. Dragging it lifts the shape or lowers it. */
+export const Lift = ({ id, at, on }: { id: string; at: V3; on: boolean }) => {
+  const look = <meshBasicMaterial color={on ? "#fff3d6" : "#f5b83d"} {...TOP} />;
+  return (
+    <group position={at} userData={{ lift: id }}>
+      <mesh visible={false} position={[0, 2.6, 0]}><cylinderGeometry args={[1.3, 1.3, 5.8, 12]} /><meshBasicMaterial /></mesh>
+      <mesh renderOrder={8} position={[0, 2.6, 0]}><cylinderGeometry args={[0.24, 0.24, 2.6, 12]} />{look}</mesh>
+      <mesh renderOrder={8} position={[0, 4.6, 0]}><coneGeometry args={[0.85, 1.6, 20]} />{look}</mesh>
+      <mesh renderOrder={8} position={[0, 0.6, 0]} rotation={[Math.PI, 0, 0]}><coneGeometry args={[0.85, 1.6, 20]} />{look}</mesh>
+    </group>
+  );
+};
 
 /** The multimeter's pointed probe, touching a pin. */
 export const ProbeTip = ({ at, color, side }: { at: V3; color: string; side: 1 | -1 }) => (

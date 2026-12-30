@@ -75,7 +75,7 @@ export function WireList({ doc, net, explain, close }: { explain(type: string): 
             <li key={p.id}><button aria-pressed={p.id === selected} className={`w-full rounded-md px-2 py-1 text-left ${p.id === selected ? "bg-raised text-amber" : "hover:bg-raised"}`} onClick={() => select(p.id === selected ? null : p.id)}>{name.get(p.id)}</button>
               {p.id === selected && part && (
                 <div className="grid gap-2 px-2 pt-1.5 pb-2 text-mute">
-                  <p>Arrow keys move it, R turns it, and Delete removes it.</p>
+                  <p>Arrow keys move it, R turns it, and Delete removes it.{doc.shapes?.some((s) => s.id === selected) && " U lifts a shape and D lowers it."}</p>
                   {legs.length > 0 && holes.length > 0 && (
                     <>
                       <label className="grid gap-1">Put {pinName(doc, legs[0].ref)} in hole

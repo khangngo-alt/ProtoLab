@@ -2,7 +2,7 @@ import type { Hole, Part, ProjectDoc, Shape, Side } from "@protolab/shared";
 import { rotate } from "../../circuit/netlist";
 import { footing, lay, sideways } from "../models";
 import { MM } from "./kinds";
-import { panelsOf, sizeOf, spotOf, standing, turned, type Panel, type V3 } from "./panels";
+import { panelsOf, place, sizeOf, spotOf, standing, turned, type Panel, type V3 } from "./panels";
 
 type Bench = Pick<ProjectDoc, "parts" | "shapes">;
 /** Where a shape meets each motor's shaft, in the motor's own steps, and which way the shaft points. */
@@ -29,6 +29,15 @@ function onShaft(s: Shape, shaft: Shaft): Shape {
   const t = TURNS.find((x) => dot(turned(x, n), shaft.axis) > 0.5 && dot(turned(x, u), right) > 0.5)!, off = turned(t, base), mid = shaft.at.map((a, i) => a - off[i]) as V3, next = { ...s, ...t };
   return { ...next, x: mid[0], z: mid[2], up: mid[1] - standing(next)[1] / 2 };
 }
+
+/** Shapes that go on a shaft when they are dragged to it. Others only go on when asked, because plates and boxes are often put around a motor. */
+export const goesOn = (s: Shape) => s.kind === "arm" || s.kind === "wheel" || (s.kind === "model" && s.holdAt === undefined);
+/** The motors without a shape on their shaft, and where to aim for each. */
+export function freeShafts(doc: Bench): { id: string; at: V3 }[] {
+  const foot = footing(doc), taken = mounted(doc); return doc.parts.flatMap((p) => { const s = taken.has(p.id) ? null : shaftOf(p, foot.get(p.id)!); return s ? [{ id: p.id, at: s.at.map((n) => n / MM) as V3 }] : []; });
+}
+/** Where the holes of a shape are, in steps of the bench. */
+export const holeSpots = (s: Shape): { id: string; at: V3 }[] => panelsOf(s).flatMap((p) => s.holes.filter((h) => h.on === p.side && h.round).map((h) => { const q = spotOf(h, p); return { id: h.id, at: place(s, [0, 1, 2].map((i) => p.at[i] + p.u[i] * q.x + p.v[i] * q.y) as V3).map((n) => n / MM) as V3 }; }));
 
 const kept = new WeakMap<Shape[], { parts: Part[]; out: Shape[] }>(), NONE: Shape[] = [];
 /** Every shape where it really is. The place of one on a motor follows from the motor, so it isn't saved. */
