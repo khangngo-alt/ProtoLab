@@ -11,6 +11,8 @@ import type { V3 } from "./models";
 export interface Under {
   ray: Ray;
   part: { id: string; far: number; at: V3; /** The piece of it that does something. */ piece: "press" | "dial" | "slide" | null } | null;
+  /** A plate, a box or another thing that isn't electronics. */
+  shape: { id: string; far: number; at: V3 } | null;
   wire: { id: string; far: number; /** Set on the stiff plug at one end. */ end: "from" | "to" | null; /** On the wire itself, and not just close to it. */ on: boolean } | null;
   /** One of the round handles on the wire that is picked. */
   bend: BendSpot | null;
@@ -27,7 +29,7 @@ export function Hands({ look }: { look: RefObject<Look | null> }) {
       const r = gl.domElement.getBoundingClientRect(); at.set(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2);
       // The view may have just been changed and not drawn yet.
       camera.updateMatrixWorld(); line.setFromCamera(at, camera);
-      const hits = line.intersectObjects(scene.children, true), first = (key: string): Intersection | undefined => hits.find((h) => tag(h.object, key) !== undefined), p = first("part"), met = first("wire");
+      const hits = line.intersectObjects(scene.children, true), first = (key: string): Intersection | undefined => hits.find((h) => tag(h.object, key) !== undefined), p = first("part"), thing = first("shape"), met = first("wire");
       // A wire is thicker to the pointer than it looks. What can be seen comes first, so that this never hides a plug behind it.
       const w = hits.find((h) => h.object.visible && tag(h.object, "wire") !== undefined && !(p && p.distance < h.distance)) ?? met;
       const bend = first("bend");
@@ -35,6 +37,7 @@ export function Hands({ look }: { look: RefObject<Look | null> }) {
         bend: bend ? (tag(bend.object, "bend") as BendSpot) : null,
         ray: { from: line.ray.origin.toArray(), dir: line.ray.direction.toArray() },
         part: p ? { id: tag(p.object, "part") as string, far: p.distance, at: p.point.toArray(), piece: (tag(p.object, "piece") as "press") ?? null } : null,
+        shape: thing ? { id: tag(thing.object, "shape") as string, far: thing.distance, at: thing.point.toArray() } : null,
         wire: w ? { id: tag(w.object, "wire") as string, far: w.distance, end: (tag(w.object, "end") as "from") ?? null, on: w.object.visible } : null,
       };
     };

@@ -3,6 +3,8 @@ import { placePin, rotate, type PlacedPin } from "../circuit/netlist";
 import { cellsOf } from "../parts/power";
 import { defOf, findDef } from "../parts/registry";
 import { resistorBands } from "../parts/resistor";
+import { MM } from "./shapes/kinds";
+import { surfaceAt } from "./shapes/panels";
 
 /** Everything here is in tenths of an inch, like the bench: x to the right, y up, z towards you. */
 export type V3 = [x: number, y: number, z: number];
@@ -116,14 +118,16 @@ export function extent(m: Model): { min: V3; max: V3 } {
   return { min, max };
 }
 
-/** How high every part stands: on the table, or on top of a breadboard. */
-export function footing(doc: Pick<ProjectDoc, "parts">): Map<string, number> {
-  const boards = doc.parts.filter((p) => findDef(p.type)?.isBreadboard);
-  const over = (x: number, y: number) => boards.some((b) => { const q = rotate(x - b.x, y - b.y, (360 - b.rotation) % 360), { w, h } = defOf(b.type).box; return q.x >= 0 && q.x <= w && q.y >= 0 && q.y <= h; });
+/** The middle of a part, seen from above. */
+function centre(p: Part): { x: number; y: number } { const b = defOf(p.type).box, q = rotate(b.x + b.w / 2, b.y + b.h / 2, p.rotation); return { x: p.x + q.x, y: p.y + q.y }; }
+/** How high every part stands: on the table, on a plate or in a box, or on top of a breadboard. */
+export function footing(doc: Pick<ProjectDoc, "parts" | "shapes">): Map<string, number> {
+  const boards = doc.parts.filter((p) => findDef(p.type)?.isBreadboard), ground = (p: Part) => { if (!doc.shapes?.length) return 0; const { x, y } = centre(p); return surfaceAt(doc.shapes, x * MM, y * MM) / MM; };
+  const over = (x: number, y: number) => boards.find((b) => { const q = rotate(x - b.x, y - b.y, (360 - b.rotation) % 360), { w, h } = defOf(b.type).box; return q.x >= 0 && q.x <= w && q.y >= 0 && q.y <= h; });
   return new Map(doc.parts.map((p) => {
-    const d = findDef(p.type); if (!d || d.isBreadboard || !boards.length) return [p.id, 0];
-    const mid = rotate(d.box.x + d.box.w / 2, d.box.y + d.box.h / 2, p.rotation), on = d.pluggable ? d.pins.some((q) => { const at = placePin(p, q); return over(at.x, at.y); }) : over(p.x + mid.x, p.y + mid.y);
-    return [p.id, on ? BOARD_TOP : 0];
+    const d = findDef(p.type); if (!d) return [p.id, 0]; if (d.isBreadboard) return [p.id, ground(p)];
+    const mid = centre(p), at = d.pins.map((q) => placePin(p, q)), on = !boards.length ? undefined : d.pluggable ? at.map((q) => over(q.x, q.y)).find(Boolean) : over(mid.x, mid.y);
+    return [p.id, on ? ground(on) + BOARD_TOP : ground(p)];
   }));
 }
 /** How far above its own foot each part takes a wire. A leg in a breadboard takes it at the hole. */

@@ -10,6 +10,7 @@ import type { FromChat, ToChat } from "./chat.worker";
 import type { Plan } from "./plan";
 import type { ChatMemory } from "./respond";
 import type { Sketch } from "./write";
+import { bare } from "../../bench3d/shapes/kinds";
 import { loads } from "../../lib/update";
 
 export interface Line { id: number; who: "you" | "ta"; text: string; /** A part with a page to open. */ page?: string; /** A project to plan. */ plan?: Partial<Idea>; /** What the student asked for, when it was too much for the TA. */ stuck?: string; offer?: { sketch: Sketch; plan: Plan; language: Language; /** The bench it was tested on. */ parts: ProjectDoc["parts"]; wires: ProjectDoc["wires"] } }
@@ -30,7 +31,7 @@ function ask(message: ToChat): Promise<FromChat> {
     const timer = setTimeout(() => { drop(); reject(new Error("That took too long to test, so I stopped. Try something simpler.")); }, TIMEOUT_MS);
     w.onmessage = ({ data }: MessageEvent<FromChat>) => { clearTimeout(timer); resolve(data); };
     w.onerror = () => { drop(); reject(new Error("Something went wrong on my side. Try saying it another way.")); };
-    w.postMessage(message);
+    w.postMessage("doc" in message ? { ...message, doc: bare(message.doc) } : message);
   });
 }
 

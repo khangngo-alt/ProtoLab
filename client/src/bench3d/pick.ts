@@ -1,8 +1,10 @@
-import type { ProjectDoc } from "@protolab/shared";
+import type { Part, ProjectDoc } from "@protolab/shared";
 import { rotate, type Netlist, type PlacedPin } from "../circuit/netlist";
 import { defOf, findDef } from "../parts/registry";
 import { stacked } from "../workbench/edit";
-import { BOARD_TOP, extent, modelOf, tipOf, type V3 } from "./models";
+import { BOARD_TOP, extent, footing, modelOf, tipOf, type V3 } from "./models";
+import { MM } from "./shapes/kinds";
+import { holdsAt, topOf } from "./shapes/panels";
 
 /** The line from the eye through the pointer. `dir` has a length of 1. */
 export interface Ray { from: V3; dir: V3 }
@@ -30,10 +32,13 @@ export function onPlane(ray: Ray, y: number): V3 | null {
   return ray.dir[1] < -1e-6 && t > 0 && t < 3000 ? [ray.from[0] + ray.dir[0] * t, y, ray.from[2] + ray.dir[2] * t] : null;
 }
 /** Where a new part goes when it's let go under the pointer, with its middle there. */
-export function landing(doc: Pick<ProjectDoc, "parts">, type: string, ray: Ray): { x: number; y: number } | null {
-  const def = defOf(type), top = onPlane(ray, BOARD_TOP);
-  const over = top && !def.isBreadboard && doc.parts.some((b) => { if (!findDef(b.type)?.isBreadboard) return false; const q = rotate(top[0] - b.x, top[2] - b.y, (360 - b.rotation) % 360), { w, h } = defOf(b.type).box; return q.x >= 0 && q.x <= w && q.y >= 0 && q.y <= h; });
-  const p = over ? top : onPlane(ray, 0); if (!p) return null;
+export function landing(doc: Pick<ProjectDoc, "parts" | "shapes">, type: string, ray: Ray): { x: number; y: number } | null {
+  const def = defOf(type), foot = footing(doc), boards = def.isBreadboard ? [] : doc.parts.filter((b) => findDef(b.type)?.isBreadboard);
+  const on = (b: Part, x: number, z: number) => { const q = rotate(x - b.x, z - b.y, (360 - b.rotation) % 360), { w, h } = defOf(b.type).box; return q.x >= 0 && q.x <= w && q.y >= 0 && q.y <= h; };
+  // The highest surface that the line really meets: a breadboard, a plate, the floor of a box, or the table.
+  const tops = [...boards.map((b) => { const y = foot.get(b.id)! + BOARD_TOP; return { y, at: (p: V3) => on(b, p[0], p[2]) }; }), ...(doc.shapes ?? []).map((s) => { const y = topOf(s); return { y: (y ?? 0) / MM, at: (p: V3) => y !== null && holdsAt(s, p[0] * MM, p[2] * MM) !== null }; })].sort((a, b) => b.y - a.y);
+  let p = onPlane(ray, 0); for (const t of tops) { const q = onPlane(ray, t.y); if (q && t.at(q)) { p = q; break; } }
+  if (!p) return null;
   const e = extent(modelOf({ id: "", type, x: 0, y: 0, rotation: 0, props: def.defaults })), standing = def.pluggable && def.pins.every((q) => q.y === def.pins[0].y);
   // A standing part is held by its legs, because those are what has to meet the holes.
   const xs = def.pins.map((q) => q.x), mid = standing ? [(Math.min(...xs) + Math.max(...xs)) / 2, def.pins[0].y] : [(e.min[0] + e.max[0]) / 2, (e.min[2] + e.max[2]) / 2];

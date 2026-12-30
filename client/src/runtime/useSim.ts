@@ -6,6 +6,7 @@ import { play } from "./sound";
 import type { Snapshot } from "./simulation";
 import { trim, type Batch, type Entry } from "./signals";
 import type { FromWorker, ToWorker } from "./worker";
+import { bare } from "../bench3d/shapes/kinds";
 import { loads } from "../lib/update";
 
 const SERIAL_LIMIT = 40_000;
@@ -64,12 +65,12 @@ export const useSim = create<SimState>((set, get) => ({
     };
     worker.onerror = (e) => { if (worker === mine) { get().stop(); set({ error: { message: `The simulator stopped unexpectedly: ${e.message}`, line: 1 } }); } };
     set({ status: "running", snapshot: null, serial: "", plot: emptyPlot, signals: noSignals, error: null });
-    post({ type: "start", doc });
+    post({ type: "start", doc: bare(doc) });
     if (watching) post({ type: "signals", on: true });
     for (const [part, state] of Object.entries(get().act)) post({ type: "interact", part, state });
   },
   stop() { worker?.terminate(); worker = null; play({}); set({ status: "idle", snapshot: null }); },
-  updateDoc: (doc) => post({ type: "doc", doc }),
+  updateDoc: (doc) => post({ type: "doc", doc: bare(doc) }),
   interact(part, state) { set((s) => ({ act: { ...s.act, [part]: { ...s.act[part], ...state } } })); post({ type: "interact", part, state }); },
   send: (text) => post({ type: "serial", text }),
   clearSerial: () => set({ serial: "", plot: emptyPlot }),
