@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { useAuth } from "../auth/useAuth";
+import { guestStore, useAuth } from "../auth/useAuth";
 import type { Move } from "../circuit/coach";
 import { pinNames } from "../circuit/pinNames";
 import { buildNetlist } from "../circuit/netlist";
@@ -35,7 +35,7 @@ import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Language } from "../parts/types";
 import { matchCode, speak } from "../lib/starter";
 import { addPart, freeSpot, swapBoard } from "./edit";
-import { hasUnsaved, useProject } from "./useProject";
+import { hasUnsaved, saveNow, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
 
 const LANGUAGES: Record<Language, string> = { cpp: "C++", python: "Python" };
@@ -45,7 +45,7 @@ const Handle = ({ vertical }: { vertical?: boolean }) => <Separator className={`
 
 export default function Workspace() {
   const { id = "" } = useParams();
-  const { store } = useAuth();
+  const { store, lost } = useAuth();
   const go = useNavigate();
   const { doc, name, save, id: openId, open, close, rename, edit, setCode, select, keepMine } = useProject();
   const sim = useSim();
@@ -77,13 +77,15 @@ export default function Workspace() {
     if (noCode) codePanel.current?.collapse(); else if (localStorage.getItem(HIDE_CODE) !== "1") codePanel.current?.expand();
   }, [openId, id, lab, noCode]);
 
+  /** The version that was kept as a copy, so leaving with it loses nothing. */
+  const copied = useRef<unknown>(null);
   const load = useMemo(() => async () => { try { open(await store.get(id), store); } catch (e) { setError(messageOf(e)); } }, [id, open, store]);
   useEffect(() => {
     void load();
     return () => { useSim.getState().stop(); useSim.setState({ act: {}, serial: "", plot: emptyPlot, signals: noSignals, error: null }); void close(); };
   }, [load, close]);
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (hasUnsaved()) e.preventDefault(); };
+    const warn = (e: BeforeUnloadEvent) => { if (hasUnsaved() && copied.current !== useProject.getState().doc) e.preventDefault(); };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
   }, []);
@@ -178,6 +180,15 @@ export default function Workspace() {
     } catch (e) { setFileError(messageOf(e)); }
   };
   const show = (language: Language) => { sim.stop(); useSim.setState({ error: null }); edit((d) => speak(d, language)); setFileError(""); };
+  /** Before signing in or out. Work that can't reach the account is kept in this browser as a copy. Gives back the guest project to take along. */
+  const prepare = async () => {
+    await saveNow();
+    if (store.kind === "guest") return id;
+    if (!hasUnsaved()) return undefined;
+    const now = useProject.getState(), copy = await guestStore.create(`${now.name.trim().slice(0, 65) || "Untitled project"} (recovered)`, now.doc!);
+    copied.current = now.doc;
+    return copy.id;
+  };
   const askAboutError = () => setGemini({ kind: "fix" });
   /** Puts in code from outside. The editor has to show its language first, so that its own undo can bring the old code back. */
   const useCode = (content: string, language: Language) => {
@@ -203,9 +214,10 @@ export default function Workspace() {
           <Checkpoints store={store} id={id} doc={doc} restore={(d) => { sim.stop(); replace(d); }} />
           <button className="btn btn-bare" title="Download this project as a file" onClick={() => download(fileName(name, "json"), exportProject(name.trim() || "Untitled project", doc))}><Download className="size-4" />Export</button>
           <button className="btn btn-bare" onClick={() => go("/")}>My projects</button>
-          <AccountMenu beforeLeave={close} />
+          <AccountMenu beforeLeave={close} prepare={prepare} />
         </div>
       </header>
+      {lost && <p role="alert" className="border-b border-line bg-danger/15 px-4 py-2 text-sm">You've been signed out, so new changes aren't saved. Choose <strong>Sign in again</strong> above to keep them.</p>}
       {save === "conflict" && (
         <div role="alert" className="flex flex-wrap items-center gap-3 bg-danger/15 px-4 py-2 text-sm">
           <CircleAlert className="size-4 text-danger" /><span className="mr-auto">This project was changed in another tab. Saving is off until you choose which version to keep.</span>

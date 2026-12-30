@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthPage } from "./auth/AuthPage";
+import { Privacy } from "./auth/Privacy";
 import { ACCOUNTS } from "./auth/accounts";
 import { useAuth } from "./auth/useAuth";
 import { Dashboard } from "./dashboard/Dashboard";
@@ -18,9 +19,10 @@ export function App() {
     <BrowserRouter useTransitions={false}>
       <Suspense fallback={<Loading />}>
         <Routes>
-          <Route path="/login" element={status === "user" || ACCOUNTS === "none" ? <Navigate to="/" replace /> : <AuthPage />} />
+          <Route path="/login" element={status === "user" || ACCOUNTS !== "local" ? <Navigate to="/" replace /> : <AuthPage />} />
           <Route path="/" element={<Dashboard />} />
           <Route path="/project/:id" element={<Workspace />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

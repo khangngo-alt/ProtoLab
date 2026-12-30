@@ -23,11 +23,41 @@ The public site is only files: the simulator, the Lab TA and the terminal all ru
 4. Set the build command to `npm run build:online` and the deploy command to `npx wrangler deploy`. Leave the root folder as it is.
 5. Set the production branch to `main`, turn off builds for other branches, and deploy.
 
-The address is `protolab.<your account>.workers.dev`. After that, every push to `main` updates the site. Visitors are guests: their projects stay in their own browser, and there are no accounts on the public site yet.
+The address is `protolab.<your account>.workers.dev`. After that, every push to `main` updates the site. Visitors are guests: their projects stay in their own browser.
 
-## What works today (milestones 1 to 6, and 7A)
+### Add accounts (optional)
+
+People can then sign in with Google and open their projects on any computer. It uses Supabase's free plan. Until you do this, the site works for guests as before. Button names on these sites change now and then.
+
+**1. Supabase**
+
+1. Make a free account at [supabase.com](https://supabase.com) and create a project. It asks for a database password: keep it to yourself, because ProtoLab never needs it.
+2. Open **SQL Editor**, paste all of [`supabase/migrations/20261230000000_protolab.sql`](supabase/migrations/20261230000000_protolab.sql), and press **Run** once. It should say it succeeded. If Supabase warns that a query is destructive, that's the part that takes away everyone's access before giving back only what's needed.
+3. Under **Authentication**, find **URL Configuration**. Set **Site URL** to your site's address, and add the same address with `/` at the end to **Redirect URLs**.
+4. Under **Authentication**, find the sign-in providers. Turn **Email** off, so Google is the only way in. Open **Google** and copy its **Callback URL** for the next part.
+
+**2. Google**
+
+1. Open [Google Cloud Console](https://console.cloud.google.com), create a project, and find **Google Auth Platform** (also called the OAuth consent screen).
+2. Fill in the app name, a support email that you don't mind people seeing, and **External** as the audience. For links, use your site's address and the same address with `/privacy`.
+3. Create a client of type **Web application**. Under **Authorized JavaScript origins** add your site's address. Under **Authorized redirect URIs** paste the Callback URL from Supabase.
+4. Copy the client ID and client secret into Supabase's Google provider page, turn it on and save. They go nowhere else.
+5. Under **Audience**, publish the app, so anyone can sign in.
+
+**3. Cloudflare**
+
+1. In Supabase, open **Connect** or **Settings > API Keys** and find the project URL and the **publishable** key, which starts with `sb_publishable_`.
+2. In Cloudflare, open the `protolab` project, then **Settings > Build > Build variables and secrets**. Add `VITE_SUPABASE_URL` with the project URL, and `VITE_SUPABASE_KEY` with the publishable key.
+3. Start a new build. The button **Sign in to save everywhere** appears on the site.
+
+The publishable key is meant to be public; the database rules are what protect people's projects. Never use a **secret** key here. The build stops if it finds one.
+
+**Good to know:** Supabase pauses a free project after about a week with little use. It emails you first, and you can start it again from its dashboard. Meanwhile, guests aren't affected.
+
+## What works today (milestones 1 to 6, 7A and 7B)
 
 - Opens straight into the lab as a guest, with a running circuit and a first lab for new visitors
+- Optional Google sign-in on the public site, to open projects and lab progress on any computer. The project you're in comes along, and you can delete your account and everything in it yourself
 - Download one project, or all of them in one backup file with checkpoints and lab progress. **Import project** reads both, on any computer
 
 - Five Guided Labs for beginners: Light an LED, Make it blink, Button light, Dimmer knob and Parking alarm, on any of the five boards. Each step checks what your circuit and code really do, and help goes from a hint to a drawing on the bench, or finished code you can add with one click
