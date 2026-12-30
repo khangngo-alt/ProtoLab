@@ -24,7 +24,7 @@ test("the bench and every tab pass the accessibility check", async ({ page }) =>
   await button(page, "Explain LED").click(); await expect(page.getByTestId("part-page")).toBeVisible(); await clean(page, "Explain tab"); await shot(page, "po-explain"); await button(page, "Close this page").click();
   await button(page, "Hide code").click(); await clean(page, "code hidden"); await button(page, "Show code").click();
   await button(page, "Run").click();
-  for (const t of ["Terminal", "Serial monitor", "Plotter", "Signals"]) { await page.getByRole("tab", { name: t }).click(); await clean(page, t); }
+  for (const t of ["Terminal", "Serial monitor", "Plotter", "Signals", "Shopping"]) { await page.getByRole("tab", { name: t }).click(); await clean(page, t); }
   await button(page, "Stop").click(); await button(page, "Ask Gemini").click(); await clean(page, "Gemini"); await page.keyboard.press("Escape");
   await button(page, "Checkpoints").click(); await clean(page, "checkpoints"); await page.keyboard.press("Escape");
 });

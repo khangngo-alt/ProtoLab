@@ -31,6 +31,7 @@ import { sameMove, useCoach } from "../ta/useCoach";
 import { CODE_FILES, download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
 import { Checkpoints } from "./Checkpoints";
 import { Drawer } from "./Drawer";
+import { ShoppingList } from "./ShoppingList";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
 import type { Language } from "../parts/types";
 import { matchCode, speak } from "../lib/starter";
@@ -40,8 +41,8 @@ import { hasUnsaved, saveNow, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
 
 const LANGUAGES: Record<Language, string> = { cpp: "C++", python: "Python" };
-type Tab = "lab" | "ta" | "chat" | "serial" | "plot" | "signals" | "explain";
-const TAB_NAMES: Record<Tab, string> = { lab: "Lab", ta: "Lab TA", chat: "Terminal", serial: "Serial monitor", plot: "Plotter", signals: "Signals", explain: "Explain" };
+type Tab = "lab" | "ta" | "chat" | "serial" | "plot" | "signals" | "shop" | "explain";
+const TAB_NAMES: Record<Tab, string> = { lab: "Lab", ta: "Lab TA", chat: "Terminal", serial: "Serial monitor", plot: "Plotter", signals: "Signals", shop: "Shopping list", explain: "Explain" };
 /** Arrow keys go along the tabs, so Tab itself passes the whole row in one step. */
 const tabKeys = (e: KeyboardEvent<HTMLElement>) => {
   const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")], i = all.indexOf(e.target as HTMLElement);
@@ -77,6 +78,9 @@ export default function Workspace() {
   const [planning, setPlanning] = useState<Asked | null>(null);
   /** The pin picked in the Signals tab, ringed on the bench. */
   const [marked, setMarked] = useState<string | null>(null);
+  /** The row of tabs scrolls when there isn't room for all of them, so the open one is brought into view. */
+  const tabRow = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { tabRow.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
   const codePanel = useRef<PanelImperativeHandle | null>(null);
   const [hidden, setHidden] = useState(() => localStorage.getItem(HIDE_CODE) === "1");
   const showCode = (show: boolean) => { if (show) codePanel.current?.resize("56%"); else codePanel.current?.collapse(); };
@@ -152,7 +156,7 @@ export default function Workspace() {
   const danger = now?.kind === "danger", count = (now ? 1 : 0) + later.length + live.length;
   const wrong = now && now.kind !== "next" ? now.id : null;
   // A conversation is only interrupted for something dangerous; otherwise the badge is enough.
-  useEffect(() => { if (wrong) setTab((t) => ((t === "chat" || t === "lab" || t === "explain") && !danger ? t : "ta")); }, [wrong, danger]);
+  useEffect(() => { if (wrong) setTab((t) => ((t === "chat" || t === "lab" || t === "explain" || t === "shop") && !danger ? t : "ta")); }, [wrong, danger]);
 
   const advice = useMemo(() => [...(now ? [now] : []), ...later, ...live.map((f) => ({ kind: "mistake" as const, title: f.title, message: f.message }))], [now, later, live.map((f) => f.rule).join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -246,7 +250,7 @@ export default function Workspace() {
         <Handle />
         <Panel minSize={250}><Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Panel>
         <Handle />
-        <Panel defaultSize={420} minSize={280}>
+        <Panel defaultSize={432} minSize={280}>
           <Group orientation="vertical">
             <Panel defaultSize={hidden ? 0 : "56%"} minSize={120} collapsible collapsedSize={0} panelRef={codePanel}
               onResize={(size) => { const gone = size.inPixels < 1; setHidden(gone); if (!noCode) localStorage.setItem(HIDE_CODE, gone ? "1" : "0"); }}>
@@ -273,10 +277,10 @@ export default function Workspace() {
             <Panel minSize={120}>
               <div className="flex h-full flex-col bg-panel">
                 <div className="relative flex h-9 shrink-0 overflow-x-auto overflow-y-hidden border-b border-line text-sm">
-                  <div role="tablist" aria-label="Help and tools" onKeyDown={tabKeys} className="flex">
+                  <div ref={tabRow} role="tablist" aria-label="Help and tools" onKeyDown={tabKeys} className="flex">
                   {page && <button role="tab" tabIndex={tab === "explain" ? 0 : -1} aria-selected={tab === "explain"} className={`w-[5.75rem] border-b-2 pl-2.5 text-left ${tab === "explain" ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`} onClick={() => setTab("explain")}>Explain</button>}
-                  {([...(steps ? [["lab", steps.lab.plan ? "Plan" : "Lab"]] as const : []), ["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"], ["signals", "Signals"]] as const).map(([k, label]) => (
-                    <button key={k} role="tab" tabIndex={tab === k ? 0 : -1} aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 border-b-2 px-2.5 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
+                  {([...(steps ? [["lab", steps.lab.plan ? "Plan" : "Lab"]] as const : []), ["ta", "Lab TA"], ["chat", "Terminal"], ["serial", "Serial monitor"], ["plot", "Plotter"], ["signals", "Signals"], ["shop", "Shopping"]] as const).map(([k, label]) => (
+                    <button key={k} role="tab" tabIndex={tab === k ? 0 : -1} aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 border-b-2 px-2 whitespace-nowrap ${tab === k ? "border-amber text-ink" : "border-transparent text-mute hover:text-ink"}`}>
                       {label}{k === "ta" && count > 0 && <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-xs font-semibold text-bench ${danger ? "bg-danger" : "bg-amber"}`}>{count}</span>}
                     </button>
                   ))}
@@ -286,7 +290,7 @@ export default function Workspace() {
                   {hidden && <button className="btn btn-bare my-auto mr-1 ml-auto h-7 px-2 text-xs" onClick={() => showCode(true)}><Code className="size-3.5" />Show code</button>}
                 </div>
                 {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><span className="flex shrink-0 gap-2"><button className="btn btn-quiet h-7" onClick={askAboutError}>Ask Gemini</button><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></span></p>}
-                <div role="tabpanel" aria-label={TAB_NAMES[tab]} className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} plan={setPlanning} gemini={(text) => setGemini({ kind: "change", text })} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
+                <div role="tabpanel" aria-label={TAB_NAMES[tab]} className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} plan={setPlanning} gemini={(text) => setGemini({ kind: "change", text })} /> : tab === "plot" ? <SerialPlotter /> : tab === "shop" ? <ShoppingList doc={doc} name={name} /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>

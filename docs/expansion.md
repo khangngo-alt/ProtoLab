@@ -1,0 +1,19 @@
+# ProtoLab: the expansion (E1 to E7)
+
+Milestones M1 to M7 are in [design.md](design.md). These come after them, one at a time, each tried before the next starts. BenchTwin is the main inspiration: we take ideas from it, not its artwork, wording or models.
+
+- **E1: More parts and a shopping list**, in two stages.
+  - **1A Shopping list (built).** A *Shopping* tab lists what's on the bench with a price range each, a total and a CSV file. `parts/catalog.ts` holds the prices, `lib/shopping.ts` groups and adds them up, and `workbench/ShoppingList.tsx` shows them. A part without a price fails the tests.
+  - **1B Six new parts.** AA battery pack, NPN transistor, buck converter, ULN2003 driver, stepper motor and IR receiver, with three templates: Transistor fan, Remote-controlled light and Stepper dial.
+- **E2: Schematic view.** The same circuit as a proper diagram, edited from either side.
+- **E3: 3D bench.** Parts, wires and what they do while running, in 3D.
+- **E4: CAD.** Import STL and OBJ files, build simple shapes, and fix parts to them so that motors move them.
+- **E5: Claude tutor.** Open question: AI in ProtoLab stays free, so this can't be a chat that someone pays for by use. An MCP server that students connect to their own Claude is one way.
+- **E6: Look at it on an iPhone**, at real size. Guest projects live in one browser, so a QR code needs a share link or sign-in behind it.
+- **E7: LEGO SPIKE Prime.** A hub, motors and a driving base, programmed in SPIKE's own Python. Some time after E4, because it needs 3D and moving parts.
+
+## Prices
+
+Each part has a range in US dollars, before tax and shipping. The low end is a generic part or a share of a multipack, and the high end is one from a well-known shop. They were looked up in December 2026 at Adafruit, SparkFun, PiShop, Waveshare, ELEGOO, Walmart and eBay, with Raspberry Pi's own price news for the Pi 4. Prices with no solid source for one end are marked `estimated`, and the tab puts a star on them. There are no shop links yet; `purchaseUrl` is ready for them.
+
+When you check the prices again, change `CHECKED` in `parts/catalog.ts` too.
