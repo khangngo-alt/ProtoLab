@@ -91,6 +91,7 @@ The publishable key is meant to be public; the database rules are what protect p
 - Schematic: switch the bench to a proper circuit diagram of the same project, with standard symbols. Add, wire, move and delete parts in either view, and save the diagram as a picture
 - 3D: see the same project as a model you can turn and zoom. While it runs, LEDs light up what's around them, motors turn, screens show their text, and mistakes smoke or spark. Drag parts in, click pins to wire them, and turn knobs and sliders there too
 - Shapes in 3D: plates, project boxes, wheels and arms in millimetres, with holes for screws and plugs. See which parts don't fit and cut a hole for them, bring in STL and OBJ models, and save your own shapes as STL for a 3D printer. Part sizes are approximate, so leave about 1 mm to spare
+- Moving shapes: put a wheel or an arm on a motor and it turns with it. Fix a board, a breadboard or a motor to a plate, and they move together
 - A Signals tab that shows every pin over time, like a logic analyzer: PWM, echoes, and the bytes sent over Serial and I2C. It can stop at the exact moment a pin changes
 - Snap-to-pin wiring, bendable wires, and breadboard continuity highlighting
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first

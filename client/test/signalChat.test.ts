@@ -28,13 +28,12 @@ describe("the answer", () => {
     ["I2C detective", "what is A4 doing?", /one of the two I2C wires.*0x27 and 0x68 answer\. The sketch also calls 124 addresses/],
     ["Blink", "is anything on the I2C wires?", /silent/], ["Blink", "what is pin 5 doing?", /Nothing is wired to pin 5/], ["Blink", "what is pin 40 doing?", /no pin 40/],
   ])("%s, %s", (name, text, want) => expect(ask(t(name), text)).toMatch(want));
-  test("a blink, a tone, a loose pin and a broken sketch", () => {
-    expect(ask(blinkDoc(), "what is pin 13 doing?")).toMatch(/Pin 13 \(red LED\) goes HIGH for 1 s, then LOW for 1 s, over and over\./);
-    const uno = part("uno", "arduino-uno", 0, 0);
-    expect(ask(doc([uno], [], "void setup(){ tone(8, 440); } void loop(){ digitalRead(3); }"), "what is pin 8 doing?")).toMatch(/plays a tone: it goes HIGH and LOW 440 times a second/);
-    expect(ask(doc([uno], [], "void setup(){} void loop(){ digitalRead(3); }"), "what is pin 3 doing?")).toMatch(/is floating/);
-    expect(ask(doc([uno], [], "void setup(){ oops } void loop(){}"), "what is pin 3 doing?")).toMatch(/Line 1/);
-  });
+  // Each one runs its own simulation, so together they came close to the time one test may take.
+  const uno = part("uno", "arduino-uno", 0, 0);
+  test("a blink", () => expect(ask(blinkDoc(), "what is pin 13 doing?")).toMatch(/Pin 13 \(red LED\) goes HIGH for 1 s, then LOW for 1 s, over and over\./));
+  test("a tone", () => expect(ask(doc([uno], [], "void setup(){ tone(8, 440); } void loop(){ digitalRead(3); }"), "what is pin 8 doing?")).toMatch(/plays a tone: it goes HIGH and LOW 440 times a second/));
+  test("a loose pin", () => expect(ask(doc([uno], [], "void setup(){} void loop(){ digitalRead(3); }"), "what is pin 3 doing?")).toMatch(/is floating/));
+  test("a broken sketch", () => expect(ask(doc([uno], [], "void setup(){ oops } void loop(){}"), "what is pin 3 doing?")).toMatch(/Line 1/));
   test("I2C with a wrong address, and with a wire on GND", () => {
     const L = `#include <LiquidCrystal_I2C.h>\nLiquidCrystal_I2C lcd(0x3F, 16, 2);\nvoid setup(){ lcd.init(); }\nvoid loop(){}`, parts = [part("uno", "arduino-uno", 0, 0), part("x", "lcd-i2c", 60, 0, { address: "0x27", contrast: 0.6 })];
     const wires = [wire("1", "uno.5V", "x.VCC"), wire("2", "uno.GND1", "x.GND"), wire("3", "uno.A4", "x.SDA"), wire("4", "uno.A5", "x.SCL")];

@@ -97,8 +97,25 @@ const MODELS: Record<string, (part: Part) => Model> = {
 };
 const BANDS: Record<string, string> = { black: "#1d1d1d", brown: "#7a4320", red: "#d0312d", orange: "#ec7a1c", yellow: "#f2cf1d", green: "#2f9e4f", blue: "#2a62c9", violet: "#8746b8", grey: "#8b8f94", white: "#f0f0f0", gold: "#c9a227" };
 
+/** Motors that can be stood on their edge, so that the shaft points towards you. They are made of solids only. */
+export const TIPS_OVER = new Set(["servo", "stepper"]);
+export const sideways = (part: Pick<Part, "type" | "props">) => TIPS_OVER.has(part.type) && part.props.shaft === "sideways";
+/** Its plug and leads, which bend, so they stay on the table when the motor is tipped over. */
+const loose = (s: Solid) => extent({ lie: "flat", slabs: [], solids: [s] }).max[2] > -1.5;
+const shifts = new Map<string, [up: number, out: number]>();
+/** How far a tipped motor is moved to stand on the table, over the place its drawing takes. */
+function shift(part: Pick<Part, "type">): [up: number, out: number] {
+  let s = shifts.get(part.type); if (s) return s;
+  const m = MODELS[part.type]({ ...part, id: "", x: 0, y: 0, rotation: 0, props: {} }), e = extent({ ...m, solids: m.solids.filter((s) => !loose(s)) }), b = defOf(part.type).box; shifts.set(part.type, (s = [e.max[2], b.y + b.h / 2 - (e.min[1] + e.max[1]) / 2])); return s;
+}
+/** Where a point of a part goes when it's tipped over. */
+export function lay(part: Pick<Part, "type" | "props">, [x, y, z]: V3): V3 { if (!sideways(part)) return [x, y, z]; const [up, out] = shift(part); return [x, up - z, y + out]; }
+export const laid = (part: Pick<Part, "type" | "props">, s: Solid): Solid => (!sideways(part) ? s : s.shape === "box" ? { ...s, at: lay(part, s.at), size: [s.size[0], s.size[2], s.size[1]] } : s.shape === "rod" ? { ...s, at: lay(part, s.at), axis: { x: "x", y: "z", z: "y" }[s.axis] as "x" } : { ...s, at: lay(part, s.at) });
 /** The parts of a model that stay still. What moves or lights up is in `Moving.tsx`. */
-export const modelOf = (part: Part): Model => MODELS[part.type]?.(part) ?? { lie: "flat", slabs: [], solids: [] };
+export function modelOf(part: Part): Model { const m = MODELS[part.type]?.(part) ?? { lie: "flat" as const, slabs: [], solids: [] }; if (!sideways(part)) return m;
+  // The leads run from the plug to the middle of the body, so they pass under whatever is on the shaft.
+  const back = lay(part, [0, 1.5, 0])[2]; return { ...m, solids: m.solids.map((s) => (!loose(s) ? laid(part, s) : s.shape === "rod" ? { ...s, at: [s.at[0], s.r, (back - 0.7) / 2], len: -0.7 - back } : s)) };
+}
 
 /** Where a slab ends up: its middle and its size. */
 export function slabBox(m: Model, s: Slab): { at: V3; size: V3 } {
@@ -119,7 +136,7 @@ export function extent(m: Model): { min: V3; max: V3 } {
 }
 
 /** The middle of a part, seen from above. */
-function centre(p: Part): { x: number; y: number } { const b = defOf(p.type).box, q = rotate(b.x + b.w / 2, b.y + b.h / 2, p.rotation); return { x: p.x + q.x, y: p.y + q.y }; }
+export function centre(p: Part): { x: number; y: number } { const b = defOf(p.type).box, q = rotate(b.x + b.w / 2, b.y + b.h / 2, p.rotation); return { x: p.x + q.x, y: p.y + q.y }; }
 /** How high every part stands: on the table, on a plate or in a box, or on top of a breadboard. */
 export function footing(doc: Pick<ProjectDoc, "parts" | "shapes">): Map<string, number> {
   const boards = doc.parts.filter((p) => findDef(p.type)?.isBreadboard), ground = (p: Part) => { if (!doc.shapes?.length) return 0; const { x, y } = centre(p); return surfaceAt(doc.shapes, x * MM, y * MM) / MM; };
@@ -134,7 +151,8 @@ export function footing(doc: Pick<ProjectDoc, "parts" | "shapes">): Map<string, 
 const TIPS: Record<string, number> = { "arduino-uno": 4.3, "arduino-nano": 1.6, "raspberry-pi-pico": 1.5, "esp32-devkit": 1.6, "raspberry-pi-4": 3.2, "battery-9v": 1.9, "battery-aa": 1.1, "bench-supply": 7, buck: 1, "breadboard-half": BOARD_TOP, "breadboard-full": BOARD_TOP, servo: 1, "dc-motor": 1.4, l298n: 3.4, stepper: 0.9, uln2003: 2.6, "lcd-i2c": 1.9 };
 export function tipOf(doc: Pick<ProjectDoc, "parts">, foot: Map<string, number>, pin: PlacedPin): V3 {
   const part = doc.parts.find((p) => p.id === pin.ref.part)!;
-  return [pin.x, (foot.get(part.id) ?? 0) + (TIPS[part.type] ?? 0), pin.y];
+  const up = foot.get(part.id) ?? 0, tall = TIPS[part.type] ?? 0;
+  return [pin.x, up + tall, pin.y];
 }
 /** How long the stiff end of a jumper wire is. */
 export const PLUG = 1.3;

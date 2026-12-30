@@ -1,12 +1,13 @@
 import type { Shape } from "@protolab/shared";
-import { memo, useEffect, useMemo } from "react";
-import { BufferAttribute, BufferGeometry, Matrix4, Vector3 } from "three";
+import { memo, useEffect, useMemo, type ReactNode } from "react";
+import { BufferAttribute, BufferGeometry, Matrix4, Quaternion, Vector3 } from "three";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { paint } from "../Shapes";
 import { isOwn, MM } from "./kinds";
 import { meshOf } from "./mesh";
 import type { Misfit } from "./fit";
 import { trianglesOf } from "./model";
+import type { Shaft } from "./mount";
 import { boundsOf, middle, turned, type V3 } from "./panels";
 
 /** Curved sides look round, and corners stay sharp. */
@@ -26,6 +27,12 @@ export const Shape3D = memo(function Shape3D({ shape: s }: { shape: Shape }) {
     </group>
   );
 });
+
+/** Turns what's inside around a motor's shaft, by an angle in radians. */
+export function Turning({ shaft, angle, children }: { shaft: Shaft; angle: number; children: ReactNode }) {
+  const at = shaft.at.map((n) => n / MM) as V3;
+  return <group position={at} quaternion={new Quaternion().setFromAxisAngle(new Vector3(...shaft.axis), angle)}><group position={at.map((n) => -n) as V3}>{children}</group></group>;
+}
 
 const EDGES = [0, 1, 2].flatMap((a) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([p, q]) => ({ a, p, q })));
 /** The outline of the space a shape takes up, for the one that's picked. */

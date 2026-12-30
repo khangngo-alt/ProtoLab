@@ -6,6 +6,7 @@ import { formatOhms, parseOhms } from "../parts/resistor";
 import { editWire, removeItems, rotatePart, setProp, COLOR_NAMES, WIRE_COLORS } from "./edit";
 import { distanceText } from "./art/controls";
 import { KEYS } from "../parts/remote";
+import { FixTo } from "../bench3d/shapes/FixTo";
 import { ROOM_LIGHT } from "../parts/ldr";
 import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
@@ -43,11 +44,12 @@ export function Inspector({ explain, inline, schematic }: { explain(type: string
         ? <NumberField key={id + f.key} f={f} value={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
         : (
           <label key={f.key} className="flex items-center justify-between gap-3 text-sm">{f.label}
-            <select className="field h-8" value={String(part!.props[f.key])} onChange={(e) => edit((d) => setProp(d, id, f.key, e.target.value))}>
+            <select className="field h-8" value={String(part!.props[f.key] ?? def.defaults[f.key] ?? f.choices![0])} onChange={(e) => edit((d) => setProp(d, id, f.key, e.target.value))}>
               {f.choices!.map((c) => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}
             </select>
           </label>
         ))}
+      {!schematic && <FixTo id={id} />}
     </Shell>
   );
 }

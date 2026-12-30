@@ -9,7 +9,7 @@ import type { Interaction } from "../parts/types";
 import type { Snapshot } from "../runtime/simulation";
 import type { Region } from "./face";
 import { glowOf, turnedBy, type Glow } from "./live";
-import { lensColor, type Slab, type V3 } from "./models";
+import { lay, lensColor, sideways, type Slab, type V3 } from "./models";
 import { Block, paint, Piece } from "./Shapes";
 import { reducedMotion } from "./support";
 
@@ -51,8 +51,13 @@ function Waves() {
 const bar = (at: V3, size: V3, color: string, metal?: boolean) => <Piece s={{ shape: "box", at, size, color, metal }} />;
 const LEAVES = [[-1, 7.3, 1.4], [1, 7.6, 1.2], [-1, 8, 1], [1, 8.2, 0.85]] as const;
 
-/** The pieces of a part that move or light up. */
-export function Moving({ part, snap, act, all, texture, pressed }: { part: Part; snap: Snapshot | null; act?: Interaction; all: Region | null; texture: CanvasTexture | null; pressed: boolean }) {
+/** The pieces of a part that move or light up. A motor with a shape on its shaft has no arm or propeller of its own. */
+export function Moving(props: MovingProps & { taken?: boolean }) {
+  if (props.taken) return null;
+  return sideways(props.part) ? <group position={lay(props.part, [0, 0, 0])} rotation={[Math.PI / 2, 0, 0]}><Pieces {...props} /></group> : <Pieces {...props} />;
+}
+interface MovingProps { part: Part; snap: Snapshot | null; act?: Interaction; all: Region | null; texture: CanvasTexture | null; pressed: boolean }
+function Pieces({ part, snap, act, all, texture, pressed }: MovingProps) {
   const live = snap?.live[part.id], turn = turnedBy(part, snap, act), glow = glowOf(part, snap);
   switch (part.type) {
     case "led": return <Dome x={0.5} y={1.05} r={0.95} tall={1.05} color={lensColor(part)} glow={glow} burned={!!snap?.leds[part.id]?.burned} />;

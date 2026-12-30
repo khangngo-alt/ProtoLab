@@ -79,3 +79,26 @@ test("importing works on the public site, under its security rules", async ({ pa
   const bad: string[] = []; page.on("pageerror", (e) => bad.push(e.message)); page.on("console", (m) => { if (m.type() === "error") bad.push(m.text()); }); await open(page, make([uno]), "http://localhost:5198");
   const [c] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: /^Import a model/ }).click()]); await c.setFiles({ name: "Case.stl", mimeType: "model/stl", buffer: Buffer.from(stlOf(makeShape("box", 0, 0))) }); await page.getByRole("dialog").getByRole("button", { name: "Add it" }).click(); await expect(panel(page)).toContainText("Case"); expect(bad).toEqual([]);
 });
+const ready = (page: Page) => expect(bench(page)).toHaveAttribute("data-ready", "yes", { timeout: 15_000 });
+test("the gate template opens in 3D, and its barrier lifts", async ({ page }) => {
+  await page.goto("/"); await page.getByRole("button", { name: /^Servo gate/ }).click(); await ready(page); await shot(page, "m-gate"); await expect(bench(page)).toHaveAttribute("data-turned", "0"); await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.waitForTimeout(500); await page.getByRole("button", { name: /^Press / }).press("Enter"); await expect(bench(page)).toHaveAttribute("data-turned", "-90", { timeout: 8000 }); await shot(page, "m-gate-open");
+});
+test("the wheel template turns its wheel", async ({ page }) => {
+  await page.goto("/"); await page.getByRole("button", { name: /^Motor with a wheel/ }).click(); await ready(page); await expect(misfit(page)).toHaveCount(0); await shot(page, "m-wheel"); await page.getByRole("button", { name: "Run", exact: true }).click(); await expect(bench(page)).toHaveAttribute("data-turned", /^-?[1-9]\d*$/, { timeout: 8000 });
+});
+test("a wheel is put on a motor, turned on it, and taken off", async ({ page }) => {
+  await open(page, make([uno, part("m", "dc-motor", 40, 10)])); await page.getByRole("button", { name: "Wheel", exact: true }).click(); await panel(page).getByLabel("Mounted on").selectOption({ label: "DC motor" }); await expect(misfit(page)).toContainText(/The wheel goes \d+ mm through the table/); await expect(misfit(page)).toContainText("Stand the motor on something higher");
+  const across = panel(page).getByLabel("Diameter", { exact: true }).first(); await across.fill("16"); await across.press("Enter"); await expect(misfit(page)).toHaveCount(0); await panel(page).getByRole("button", { name: "Turn" }).click(); let [s] = (await saved(page)).shapes!; expect(s).toMatchObject({ mount: { part: "m", hole: "shaft" }, spin: 90 }); await shot(page, "m-mounted");
+  const a = await new AxeBuilder({ page }).include("[data-testid=bench3d]").analyze(); expect(a.violations.map((v) => v.id)).toEqual([]);
+  await panel(page).getByLabel("Mounted on").selectOption({ label: "Nothing" }); [s] = (await saved(page)).shapes!; expect(s.mount).toBeUndefined(); expect(s.x).toBeCloseTo(41 * MM, 1);
+});
+test("a board fixed to a plate moves and turns with it, and can be let go", async ({ page }) => {
+  const doc = make([uno], [{ ...makeShape("plate", ...AT), id: "p" }]); await open(page, doc); const at = await aim(page, doc), on = at(AT[0], 3 + 2.6, AT[1]); await page.mouse.click(on.x, on.y); const part_ = page.getByRole("region", { name: "Selected item" }); await part_.getByRole("button", { name: "Fix to the plate" }).click(); await expect(part_).toContainText("Fixed to the plate");
+  await page.getByRole("button", { name: "Parts and wires list" }).click(); await page.getByRole("region", { name: "Parts and wires" }).getByRole("button", { name: "Plate" }).click(); await page.getByRole("button", { name: "Close the list" }).click(); await expect(panel(page)).toContainText("One thing moves with it");
+  const edge = at(AT[0] + 46, 3, AT[1] + 31), to = at(AT[0] + 46 + 25.4, 3, AT[1] + 31); await page.mouse.move(edge.x, edge.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 6 }); await page.waitForTimeout(100); await page.mouse.up(); let d = await saved(page); expect(d.parts[0].x).toBe(10); expect(d.shapes![0].x).toBeCloseTo(AT[0] + 25.4, 3);
+  await panel(page).getByRole("button", { name: "Turn" }).click(); d = await saved(page); expect(d.parts[0].rotation).toBe(90); expect(d.shapes![0].spin).toBe(90); await expect(misfit(page)).toHaveCount(0); await shot(page, "m-chassis"); await page.getByRole("button", { name: "Undo" }).click(); d = await saved(page); expect([d.parts[0].rotation, d.shapes![0].spin]).toEqual([0, 0]);
+});
+test("a servo can point sideways", async ({ page }) => {
+  await open(page, make([uno, part("s", "servo", 45, 14)])); await page.getByRole("button", { name: "Parts and wires list" }).click(); const list = page.getByRole("region", { name: "Parts and wires" }); await list.getByRole("button", { name: /servo/i }).first().click(); await list.getByLabel("Shaft points (in 3D)").selectOption("sideways"); expect((await saved(page)).parts[1].props.shaft).toBe("sideways"); await shot(page, "m-side");
+});

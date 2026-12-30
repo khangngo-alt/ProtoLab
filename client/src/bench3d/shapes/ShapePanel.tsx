@@ -3,9 +3,12 @@ import { Download, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { freshId } from "../../circuit/ids";
 import { download, fileName } from "../../lib/files";
-import { editShape, removeItems } from "../../workbench/edit";
+import { removeItems } from "../../workbench/edit";
 import { useProject } from "../../workbench/useProject";
 import { COLOR_WORDS, COLORS, isOwn, KINDS, SCREWS, shapeNames, type Size } from "./kinds";
+import { changeShape as editShape, mountOn, turnShape } from "./chassis";
+import { FixTo, partNames } from "./FixTo";
+import { hubOf, isMotor, settled } from "./mount";
 import { problemOf, standing } from "./panels";
 
 const neat = (n: number) => String(Math.round(n * 100) / 100);
@@ -50,6 +53,7 @@ export function ShapePanel({ inline }: { inline?: boolean }) {
     return change({ w: s.w * k, h: s.h * k, d: s.d * k, ...(s.holdAt !== undefined && { holdAt: Math.min(2000, s.holdAt * k) }) });
   };
   const stands = standing(s), hold = s.kind === "model";
+  const names = partNames(doc), taken = new Set(settled(doc).flatMap((o) => (o.mount && o.id !== s.id ? [o.mount.part] : []))), motors = doc.parts.filter((p) => isMotor(p.type) && !taken.has(p.id)), on = s.mount && names.has(s.mount.part) ? s.mount : null;
   const box = s.kind === "box", lid = s.lid ?? "on", sides = own ? own.sides.filter((x) => x !== "top" || !box || lid !== "none") : [];
   const words = (x: Side) => (box && x === "top" ? "Lid" : SIDE_WORDS[x]);
   const addHole = () => {
@@ -67,18 +71,23 @@ export function ShapePanel({ inline }: { inline?: boolean }) {
   return (
     <section aria-label="Selected shape" className={`grid grid-cols-[minmax(0,1fr)] content-start gap-2 text-sm ${inline ? "px-2 pb-2" : "absolute bottom-3 left-3 z-10 max-h-[calc(100%-7rem)] w-72 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border border-line bg-panel p-3 shadow-xl"}`}>
       <header className="flex items-center justify-between gap-2"><h2 className="truncate font-semibold">{name}</h2>
-        <div className="-mr-1 flex"><button className="btn btn-bare px-2" title="Turn (R)" aria-label="Turn" onClick={() => edit((d) => editShape(d, s.id, { spin: ((s.spin + 90) % 360) as Shape["spin"] }))}><RotateCw className="size-4" /></button><button className="btn btn-bare px-2" title="Delete" aria-label="Delete" onClick={() => { edit((d) => removeItems(d, [s.id])); select(null); }}><Trash2 className="size-4" /></button></div>
+        <div className="-mr-1 flex"><button className="btn btn-bare px-2" title="Turn (R)" aria-label="Turn" onClick={() => edit((d) => turnShape(d, s.id))}><RotateCw className="size-4" /></button><button className="btn btn-bare px-2" title="Delete" aria-label="Delete" onClick={() => { edit((d) => removeItems(d, [s.id])); select(null); }}><Trash2 className="size-4" /></button></div>
       </header>
       {own ? own.fields.map((f) => <Length key={s.id + f.key} label={f.label} value={s[f.key]} min={0} save={(n) => resize(f.key, n!)} />)
         : (["w", "d", "h"] as const).map((k) => <Length key={s.id + k} label={{ w: "Width", d: "Depth", h: "Height" }[k]} value={s[k]} save={(n) => resize(k, n!)} />)}
       {!own && <p className="text-xs text-mute">Changing one size changes the others with it.</p>}
       <div className="flex justify-between py-0.5" role="group" aria-label="Colour">{COLORS.map((c, i) => <button key={c} aria-label={COLOR_WORDS[i]} aria-pressed={s.color === c} onClick={() => edit((d) => editShape(d, s.id, { color: c }))} className={`size-6 rounded-full border border-line ${s.color === c ? "ring-2 ring-amber ring-offset-2 ring-offset-panel" : ""}`} style={{ background: c }} />)}</div>
-      <Length key={`${s.id}up`} label="Height above the table" value={s.up} min={0} save={(n) => change({ up: n! })} />
+      {(motors.length > 0 || on) && <Pick label="Mounted on" value={on?.part ?? ""} options={[["", "Nothing"], ...motors.map((p) => [p.id, names.get(p.id)!] as const)]} set={(v) => edit((d) => mountOn(d, s.id, v || null))} />}
+      {on && s.holes.length > 0 && <Pick label="Shaft goes through" value={hubOf(s)?.id ?? ""} options={[["", "The middle"], ...s.holes.map((h, i) => [h.id, `Hole ${i + 1}`] as const)]} set={(v) => edit((d) => editShape(d, s.id, { mount: { part: on.part, ...(v && { hole: v }) } }))} />}
+      {on && <p className="text-xs text-mute">It turns with the motor while the project runs. Turn (R) changes how it sits on the shaft.</p>}
+      {!on && <><Length key={`${s.id}up`} label="Height above the table" value={s.up} min={0} save={(n) => change({ up: n! })} />
       <Pick label="Lies on its" value={s.down} options={(["bottom", "top", "front", "back", "left", "right"] as const).map((x) => [x, SIDE_WORDS[x].toLowerCase()] as const)} set={(v) => attempt({ down: v as Side })} />
       {s.down !== "bottom" || s.spin % 180 ? <p className="text-xs text-mute">On the bench it's now {neat(stands[0])} wide, {neat(stands[2])} deep and {neat(stands[1])} mm high.</p> : null}
+      </>}
       {box && <Pick label="Lid" value={lid} options={[["on", "On"], ["hidden", "Hidden, to see inside"], ["none", "No lid"]]} set={(v) => attempt({ lid: v as "on" })} />}
-      {hold ? <Length key={`${s.id}hold`} label="Parts stand at" value={s.holdAt} min={0} empty hint="How high above its lowest point. Leave it empty if parts don't stand on it." save={(n) => change({ holdAt: n })} />
+      {!on && <>{hold ? <Length key={`${s.id}hold`} label="Parts stand at" value={s.holdAt} min={0} empty hint="How high above its lowest point. Leave it empty if parts don't stand on it." save={(n) => change({ holdAt: n })} />
         : <label className="flex items-center gap-2"><input type="checkbox" className="accent-amber" checked={s.holds !== false} onChange={(e) => edit((d) => editShape(d, s.id, { holds: e.target.checked }))} />Parts stand {box ? "in" : "on"} it</label>}
+      <FixTo id={s.id} /></>}
       {own ? (
         <div role="group" aria-label="Holes" className="grid gap-2 border-t border-line pt-2">
           <div className="flex items-center justify-between"><h3 className="font-medium">Holes</h3><button className="btn btn-quiet h-7 px-2" disabled={s.holes.length >= 60} onClick={addHole}><Plus className="size-3.5" />Add a hole</button></div>

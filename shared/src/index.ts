@@ -43,6 +43,10 @@ export const ShapeSchema = z.object({
   lid: z.enum(["on", "hidden", "none"]).optional(),
   /** Whether parts above it stand on it. An imported model says how high above its lowest point. */
   holds: z.boolean().optional(), holdAt: z.number().finite().min(0).max(2000).optional(),
+  /** The motor whose shaft it's on, and the hole the shaft goes through, or else its middle. Where it is follows from that, and `spin` turns it on the shaft. */
+  mount: z.object({ part: id, hole: id.optional() }).optional(),
+  /** Parts and shapes fixed to it, which move with it. */
+  carries: z.array(id).max(600).optional(),
   /** An imported model: its corners as 16-bit steps across its size, and its triangles, both in base64. */
   mesh: z.object({ points: z.string().max(400_000), faces: z.string().max(400_000) }).optional(),
 });

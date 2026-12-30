@@ -38,6 +38,7 @@ import { matchCode, speak } from "../lib/starter";
 import { addPart, addShape, freeSpot, swapBoard } from "./edit";
 import { MAX_SHAPES, type Shape } from "@protolab/shared";
 import { makeShape, MM, type OwnKind } from "../bench3d/shapes/kinds";
+import { settled } from "../bench3d/shapes/mount";
 import { boundsOf } from "../bench3d/shapes/panels";
 import { ImportWindow, MODEL_FILES } from "../bench3d/shapes/ImportWindow";
 import { makeModel, noRoom } from "../bench3d/shapes/model";
@@ -201,7 +202,7 @@ export default function Workspace() {
   const putShape = (s: Shape) => { if (seen !== "3d") look("3d"); edit((d) => addShape(d, s)); select(s.id); };
   /** Beside everything that's there, level with its middle. */
   const beside = (w: number) => {
-    const b = bounds(doc), all = (doc.shapes ?? []).map(boundsOf); if (!doc.parts.length && !all.length) return { x: 0, z: 0 };
+    const b = bounds(doc), all = settled(doc).map(boundsOf); if (!doc.parts.length && !all.length) return { x: 0, z: 0 };
     return { x: Math.ceil(Math.max(...(doc.parts.length ? [(b.x + b.w) * MM] : []), ...all.map((a) => a.max[0])) + 12 + w / 2), z: Math.round(doc.parts.length ? (b.y + b.h / 2) * MM : (all[0].min[2] + all[0].max[2]) / 2) };
   };
   const makeOne = (kind: OwnKind) => { if (full()) return; const s = makeShape(kind, 0, 0); putShape({ ...s, ...beside(s.w) }); };

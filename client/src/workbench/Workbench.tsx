@@ -256,7 +256,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
       <svg role="group" aria-label="The bench. To work on it without a mouse, open the parts and wires list." className="size-full touch-none select-none" style={{ cursor: moving ? "grabbing" : overEnd && !draft && !placing ? "grab" : hover || draft || placing ? "crosshair" : overPart ? "grab" : "default" }}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { if (drag.current?.kind === "draw") setDraft(null); release(); }} onPointerLeave={() => setHover(null)}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          {!!doc.shapes?.length && <Footprints shapes={doc.shapes} />}
+          {!!doc.shapes?.length && <Footprints doc={doc} />}
           <Scene doc={still} net={net} snap={snapshot} running={running} pressed={pressed} act={act} selected={selected} fault={fault} hint={hint} />
           {ghost && <Ghost doc={doc} next={ghost} />}
           {holes.length > 1 && holes.map((h) => <rect key={h.index} x={h.x * U - 3.6} y={h.y * U - 3.6} width="7.2" height="7.2" rx="1.6" fill="#f5b83d" fillOpacity=".55" stroke="#b97a00" strokeWidth=".8" pointerEvents="none" />)}

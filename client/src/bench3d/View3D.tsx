@@ -26,12 +26,14 @@ import { cameraFor, FOV, room, VIEWS, type Room } from "./camera";
 import { around, useFace, type Region } from "./face";
 import { Bends, Hands, isBig, PinMarks, ProbeTip, Ring, type Look, type Under } from "./Hands";
 import { landing, onPlane, pinOnRay, tipsOf, turnFrom } from "./pick";
-import { LAMPS, lamps, yaw } from "./live";
+import { LAMPS, lamps, turnedBy, yaw } from "./live";
 import { BOARD_TOP, extent, footing, modelOf, tipOf, wireLine, type V3 } from "./models";
 import { Moving, TILTS } from "./Moving";
+import { moveShape, stepOf, turnShape } from "./shapes/chassis";
 import { misfits } from "./shapes/fit";
+import { settled, shaftOf } from "./shapes/mount";
 import { isOwnKind, makeShape, MM } from "./shapes/kinds";
-import { Clashes, Outline3D, Shape3D } from "./shapes/Shape3D";
+import { Clashes, Outline3D, Shape3D, Turning } from "./shapes/Shape3D";
 import { ShapePanel } from "./shapes/ShapePanel";
 import { Body } from "./Shapes";
 import { choppy, ENOUGH } from "./pace";
@@ -99,15 +101,15 @@ function Frame({ part, foot, color }: { part: Part; foot: number; color: string 
   return <group position={[part.x, foot, part.y]} rotation={[0, yaw(part), 0]}>{[[(x0 + x1) / 2, z0, x1 - x0 + t, t], [(x0 + x1) / 2, z1, x1 - x0 + t, t], [x0, (z0 + z1) / 2, t, z1 - z0], [x1, (z0 + z1) / 2, t, z1 - z0]].map(([x, z, w, h], i) => <mesh key={i} position={[x, y, z]}><boxGeometry args={[w, 0.16, h]} />{paint}</mesh>)}</group>;
 }
 
-interface PartProps { part: Part; foot: number; snap: Snapshot | null; running: boolean; act?: Interaction; pressed: boolean; ready(id: string): void; /** Part of a suggestion, so the pointer looks past it. */ ghost?: boolean }
-const Part3D = memo(function Part3D({ part, foot, snap, running, act, pressed, ready, ghost }: PartProps) {
+interface PartProps { part: Part; foot: number; snap: Snapshot | null; running: boolean; act?: Interaction; pressed: boolean; ready(id: string): void; /** Part of a suggestion, so the pointer looks past it. */ ghost?: boolean; /** Something is on its shaft. */ taken?: boolean }
+const Part3D = memo(function Part3D({ part, foot, snap, running, act, pressed, ready, ghost, taken }: PartProps) {
   const all = useMemo<Region | null>(() => { const s = part.type === "mpu6050" ? [TILTS] : modelOf(part).slabs; return s.length ? around(s.map((b) => b.region)) : null; }, [part]);
   const done = useCallback(() => ready(part.id), [ready, part.id]), texture = useFace(part, all, snap, running, done);
   useEffect(() => { if (!all) done(); }, [all, done]);
   return (
     <group position={[part.x, foot, part.y]} rotation={[0, yaw(part), 0]} dispose={null} userData={ghost ? {} : { part: part.id }}>
       <Body part={part} all={all} texture={texture} />
-      <Moving part={part} snap={snap} act={act} all={all} texture={texture} pressed={pressed} />
+      <Moving taken={taken} part={part} snap={snap} act={act} all={all} texture={texture} pressed={pressed} />
     </group>
   );
 });
@@ -185,7 +187,7 @@ export default function View3D({ importModel, full, net, fault, hint, fail, swap
     const chips = doc.parts.filter((p) => defOf(p.type).fields.some((f) => f.live && LIVE.has(f.kind))).map((p) => ({ id: p.id, p: above(p, foot.get(p.id)!) }));
     return { foot, fresh: room(doc), lines, spots, chips, tips: tipsOf(doc, net, foot) };
   }, [doc.parts, doc.wires, doc.shapes, net]);
-  const shapes = doc.shapes ?? [], wrong = useMemo(() => misfits(doc), [doc.parts, doc.shapes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shapes = settled(doc), taken = new Set(shapes.flatMap((s) => s.mount?.part ?? [])), wrong = useMemo(() => misfits(doc), [doc.parts, doc.shapes]); // eslint-disable-line react-hooks/exhaustive-deps
   // The table and the light keep still while something is being moved.
   const lastSpace = useRef(fresh); if (!busy) lastSpace.current = fresh; const space = lastSpace.current;
   const board = boardPart(doc), liveNets = new Set<number>();
@@ -232,7 +234,7 @@ export default function View3D({ importModel, full, net, fault, hint, fail, swap
     if (running && under.part?.piece === "press") { take({ ...base, kind: "press" }); press(under.part.id); return; }
     if (under.wire?.end && !(under.part && under.part.far < under.wire.far)) { take({ ...base, kind: "end", at: { wire: under.wire.id, end: under.wire.end } }); return; }
     const held = under.shape && shapes.find((s) => s.id === under.shape!.id);
-    if (held && !under.bend) { if (selected === held.id) take({ ...base, kind: "shape", id: held.id, y: under.shape!.at[1], from: under.shape!.at, x0: held.x, z0: held.z }); return; }
+    if (held && !under.bend) { if (selected === held.id && !held.mount) take({ ...base, kind: "shape", id: held.id, y: under.shape!.at[1], from: under.shape!.at, x0: held.x, z0: held.z }); return; }
     if (aim || !under.part || (under.wire && under.wire.far < under.part.far)) return;
     const part = doc.parts.find((p) => p.id === under.part!.id)!;
     if (isBig(part) && selected !== part.id) return;
@@ -249,12 +251,12 @@ export default function View3D({ importModel, full, net, fault, hint, fail, swap
     if (d?.kind === "turn") { edit((now) => setProp(now, d.id, "turn", Math.round(turnFrom(d.turn, x - d.sx, y - d.sy) * 1000) / 1000), false); return; }
     cancelAnimationFrame(waiting.current); waiting.current = requestAnimationFrame(() => {
       const u = see(x, y); if (!u || drag.current !== d) return;
-      if (d?.kind === "shape") { const p = onPlane(u.ray, d.y); if (p) edit((now) => editShape(now, d.id, { x: Math.round(d.x0 + (p[0] - d.from[0]) * MM), z: Math.round(d.z0 + (p[2] - d.from[2]) * MM) }), false); return; }
+      if (d?.kind === "shape") { const p = onPlane(u.ray, d.y); if (p) edit((now) => moveShape(now, d.id, Math.round(d.x0 + (p[0] - d.from[0]) * MM), Math.round(d.z0 + (p[2] - d.from[2]) * MM)), false); return; }
       if (d?.kind === "part") { const p = onPlane(u.ray, d.y); if (p) edit((now) => movePart(now, d.id, d.x0 + p[0] - d.from[0], d.y0 + p[2] - d.from[2]), false); return; }
       if (d?.kind === "bend") { const p = onPlane(u.ray, d.y), { index, fresh } = d; if (p) { edit((now) => editWire(now, d.wire, { bends: withBend(now.wires.find((w) => w.id === d.wire)!.bends, index, fresh, { x: p[0], y: p[2] }) }), false); d.fresh = false; } return; }
       const pin = u.bend && !from && !placing ? null : aimAt(u), r = box.current!.getBoundingClientRect();
       if (d || from) setTip(pin ? tipOfPin(pin) : onPlane(u.ray, BOARD_TOP));
-      const nearWire = u.wire && !(u.part && u.part.far < u.wire.far), part = u.part && doc.parts.find((p) => p.id === u.part!.id), on = u.bend && !from && !placing ? "grab" : u.shape ? (selected === u.shape.id ? "grab" : "pointer") : running && u.part?.piece === "press" ? "pointer" : nearWire && !from && !placing ? (u.wire!.end ? "grab" : "pointer") : pin ? null : u.part?.piece === "dial" ? "turn" : u.part?.piece === "slide" ? "pointer" : part && (!isBig(part) || selected === part.id) ? "grab" : null;
+      const nearWire = u.wire && !(u.part && u.part.far < u.wire.far), part = u.part && doc.parts.find((p) => p.id === u.part!.id), on = u.bend && !from && !placing ? "grab" : u.shape ? (selected === u.shape.id && !shapes.find((s) => s.id === u.shape!.id)?.mount ? "grab" : "pointer") : running && u.part?.piece === "press" ? "pointer" : nearWire && !from && !placing ? (u.wire!.end ? "grab" : "pointer") : pin ? null : u.part?.piece === "dial" ? "turn" : u.part?.piece === "slide" ? "pointer" : part && (!isBig(part) || selected === part.id) ? "grab" : null;
       setHover((h) => (h.pin?.index === pin?.index && h.on === on && (!pin || h.pin) ? h : { pin, on, x: x - r.left, y: y - r.top }));
     });
   };
@@ -285,9 +287,9 @@ export default function View3D({ importModel, full, net, fault, hint, fail, swap
       if (!id) return;
       if (k === "delete" || k === "backspace") { e.preventDefault(); edit((d) => removeItems(d, [id])); select(null); return; }
       if (shape) {
-        if (k === "r") edit((d) => editShape(d, id, { spin: ((shape.spin + 90) % 360) as typeof shape.spin }));
-        const by = e.shiftKey ? 10 : 1, go = { arrowleft: [-by, 0], arrowright: [by, 0], arrowup: [0, -by], arrowdown: [0, by] }[k];
-        if (go) { e.preventDefault(); eye.current?.stay(); edit((d) => editShape(d, id, { x: shape.x + go[0], z: shape.z + go[1] })); }
+        if (k === "r") edit((d) => turnShape(d, id));
+        const by = stepOf(at!, id, e.shiftKey), go = { arrowleft: [-by, 0], arrowright: [by, 0], arrowup: [0, -by], arrowdown: [0, by] }[k];
+        if (go) { e.preventDefault(); eye.current?.stay(); edit((d) => moveShape(d, id, shape.x + go[0], shape.z + go[1])); }
         return;
       }
       if (!part) return;
@@ -338,7 +340,7 @@ export default function View3D({ importModel, full, net, fault, hint, fail, swap
   const note = from ? "Click another pin to connect. Esc cancels." : loose ? "Let go on a pin or hole to plug it in. Esc cancels." : null;
   const flip = !!box.current && hover.x > box.current.clientWidth - 270, low = hover.y < 150;
   return (
-    <div ref={box} data-testid="bench3d" data-misfits={wrong.length || undefined} className="@container relative h-full overflow-hidden bg-bench" data-ready={doc.parts.every((p) => ready.has(p.id)) ? "yes" : "no"}
+    <div ref={box} data-testid="bench3d" data-turned={shapes.flatMap((s) => { const p = s.mount && doc.parts.find((x) => x.id === s.mount!.part); return p ? [Math.round((turnedBy(p, snapshot, act[p.id]) * 180) / Math.PI)] : []; }).join(" ") || undefined} data-misfits={wrong.length || undefined} className="@container relative h-full overflow-hidden bg-bench" data-ready={doc.parts.every((p) => ready.has(p.id)) ? "yes" : "no"}
       data-lit={lamps(doc, snapshot).map((l) => l.id).join(" ")} data-smoke={smoke.join(" ")} data-sparks={sparks.join(" ")} data-plain={plain || undefined} data-shown={change ? `${change.parts.length} ${change.wires.length} ${change.gone.length}` : undefined}
       onDragOver={over} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGhost(null); }} onDrop={drop}>
       <div role="application" tabIndex={0} aria-label={`The bench in 3D: ${kinds.map((t) => defOf(t).name).join(", ") || "empty"}${shapes.length ? `, and ${shapes.length} ${shapes.length === 1 ? "shape" : "shapes"}` : ""}. Arrow keys turn it, plus and minus zoom. To build without a mouse, open the parts and wires list.`} className="size-full touch-none focus-visible:-outline-offset-2" style={{ cursor: busy || loose ? "grabbing" : from || placing ? "crosshair" : hover.on === "turn" ? "ew-resize" : hover.on ?? (hover.pin ? "crosshair" : "default") }}
@@ -347,8 +349,11 @@ export default function View3D({ importModel, full, net, fault, hint, fail, swap
           <Canvas flat shadows frameloop="demand" dpr={plain ? 1 : [1, 2]} camera={{ fov: FOV, near: 1, far: 3000 }} gl={{ antialias: true }} onCreated={({ gl, camera }) => { (camera as PerspectiveCamera).updateProjectionMatrix(); gl.domElement.addEventListener("webglcontextlost", (e) => { if (gl.domElement.isConnected) { e.preventDefault(); fail(); } }); }}>
             <color attach="background" args={["#171c22"]} />
             <Rig space={space} eye={eye} say={say} slow={slow} /><Hands look={look} /><Sun space={space} shadows={!plain} /><Mat space={space} /><Lamps doc={doc} foot={foot} snap={snapshot} /><Track at={track} tell={tell} />
-            {doc.parts.map((p) => <Part3D key={p.id} part={p} foot={foot.get(p.id)!} snap={snapshot} running={running} act={act[p.id]} pressed={held === p.id} ready={isReady} />)}
-            {shapes.map((s) => <Shape3D key={s.id} shape={s} />)}{shapes.filter((s) => s.id === selected).map((s) => <Outline3D key={s.id} shape={s} />)}<Clashes all={wrong} />
+            {doc.parts.map((p) => <Part3D key={p.id} part={p} foot={foot.get(p.id)!} snap={snapshot} running={running} act={act[p.id]} pressed={held === p.id} ready={isReady} taken={taken.has(p.id)} />)}
+            {shapes.map((s) => {
+              const own = <><Shape3D shape={s} />{s.id === selected && <Outline3D shape={s} />}</>, motor = s.mount && doc.parts.find((p) => p.id === s.mount!.part), shaft = motor && shaftOf(motor, foot.get(motor.id)!);
+              return motor && shaft ? <Turning key={s.id} shaft={shaft} angle={turnedBy(motor, snapshot, act[motor.id])}>{own}</Turning> : <group key={s.id}>{own}</group>;
+            })}<Clashes all={wrong} />
             {doc.parts.map((p) => { const bad = fault.parts.has(p.id); return bad || hint.parts.has(p.id) || selected === p.id ? <Frame key={p.id} part={p} foot={foot.get(p.id)!} color={bad ? "#ff6b6b" : "#f5b83d"} /> : null; })}
             {lines.map(({ wire, net: n, line }) => (wire.id === loose?.wire ? null : <Cable key={wire.id} id={wire.id} line={line} color={wire.color} live={liveNets.has(n)} mark={fault.wires.has(wire.id) || sparks.includes(wire.id) ? "fault" : hint.wires.has(wire.id) || selected === wire.id ? "hint" : null} />))}
             {start && tip && <Cable line={wireLine(tipOfPin(start), tip, [])} color="#f5b83d" live={false} mark="hint" />}
@@ -385,7 +390,7 @@ export default function View3D({ importModel, full, net, fault, hint, fail, swap
       {wrong.length > 0 && !busy && (
         <section aria-label="What doesn't fit" className="absolute top-14 right-3 z-10 grid max-h-[45%] w-64 max-w-[calc(100%-1.5rem)] gap-2 overflow-y-auto rounded-lg border border-danger bg-panel p-3 text-sm shadow-xl">
           <h2 className="font-semibold text-danger">Doesn't fit</h2>
-          {wrong.slice(0, 4).map((m) => <div key={m.key}><p>{m.text}</p>{m.fixed ? <button className="btn btn-quiet mt-1 h-7 px-2" onClick={() => edit((d) => editShape(d, m.shape, { holes: m.fixed!.holes }))}>Cut a hole for it</button> : <p className="text-xs text-mute">Move it, or change the size or height of the shape.</p>}</div>)}
+          {wrong.slice(0, 4).map((m) => <div key={m.key}><p>{m.text}</p>{m.fixed ? <button className="btn btn-quiet mt-1 h-7 px-2" onClick={() => edit((d) => editShape(d, m.shape, { holes: m.fixed!.holes }))}>Cut a hole for it</button> : <p className="text-xs text-mute">{m.help ?? "Move it, or change the size or height of the shape."}</p>}</div>)}
           {wrong.length > 4 && <p className="text-xs text-mute">And {wrong.length - 4} more.</p>}
         </section>
       )}
