@@ -89,7 +89,7 @@ The publishable key is meant to be public; the database rules are what protect p
 - Knobs, switches, sensors, buzzers, displays, servos, motors, an Arduino Nano, LCD and OLED screens, and a tilt sensor, with their usual Arduino libraries
 - AA battery packs, a transistor, a buck converter, a stepper motor with its driver, and a remote control you press on the screen
 - Schematic: switch the bench to a proper circuit diagram of the same project, with standard symbols. Add, wire, move and delete parts in either view, and save the diagram as a picture
-- 3D: see the same project as a model you can turn and zoom. While it runs, LEDs light up what's around them, motors turn, screens show their text, and mistakes smoke or spark. Building still happens in the other two views
+- 3D: see the same project as a model you can turn and zoom. While it runs, LEDs light up what's around them, motors turn, screens show their text, and mistakes smoke or spark. Drag parts in, click pins to wire them, and turn knobs and sliders there too
 - A Signals tab that shows every pin over time, like a logic analyzer: PWM, echoes, and the bytes sent over Serial and I2C. It can stop at the exact moment a pin changes
 - Snap-to-pin wiring, bendable wires, and breadboard continuity highlighting
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first

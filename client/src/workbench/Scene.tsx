@@ -249,16 +249,21 @@ export function Scene({ doc, net, snap, running, pressed, act, selected, fault, 
   );
 }
 
-/** Previews a suggestion: whatever differs between the two versions, drawn as a dashed ghost with its landing spots marked. */
-export function Ghost({ doc, next }: { doc: ProjectDoc; next: ProjectDoc }) {
+/** What a suggestion would change, and the pins where its parts and wires would go. */
+export function differences(doc: ProjectDoc, next: ProjectDoc) {
   const net = buildNetlist(next);
   const parts = next.parts.filter((p) => !same(p, doc.parts.find((o) => o.id === p.id)));
   const wires = next.wires.filter((w) => !same(w, doc.wires.find((o) => o.id === w.id)));
-  const gone = doc.wires.filter((w) => !next.wires.some((n) => n.id === w.id)), was = buildNetlist(doc);
+  const gone = doc.wires.filter((w) => !next.wires.some((n) => n.id === w.id));
   const spots = [
     ...parts.flatMap((p) => defOf(p.type).pins.map((d) => net.pin(p.id, d.name)!)),
     ...wires.flatMap((w) => { const old = doc.wires.find((o) => o.id === w.id); return (["from", "to"] as const).filter((e) => !old || !same(w[e], old[e])).map((e) => net.pin(w[e].part, w[e].pin)!); }),
   ];
+  return { net, parts, wires, gone, spots };
+}
+/** Previews a suggestion: whatever differs between the two versions, drawn as a dashed ghost with its landing spots marked. */
+export function Ghost({ doc, next }: { doc: ProjectDoc; next: ProjectDoc }) {
+  const { net, parts, wires, gone, spots } = differences(doc, next), was = buildNetlist(doc);
   const line = (n: Netlist, w: ProjectDoc["wires"][number]) => wirePath([n.pin(w.from.part, w.from.pin)!, ...w.bends, n.pin(w.to.part, w.to.pin)!].map((p) => ({ x: p.x * U, y: p.y * U })));
   return (
     <g pointerEvents="none" data-testid="ghost">

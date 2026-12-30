@@ -26,7 +26,7 @@ export function Inspector({ explain, inline, schematic }: { explain(type: string
             className={`size-6 rounded-full border border-line ${wire.color === c ? "ring-2 ring-amber ring-offset-2 ring-offset-panel" : ""}`} style={{ background: c }} />
         ))}
       </div>
-      {!inline && <p className="text-xs text-mute">Drag an end to move it. Drag a dashed circle to bend it.</p>}
+      {!inline && <p className="text-xs text-mute">Drag an end to move it. Drag a circle to bend it.</p>}
     </Shell>
   );
   const def = defOf(part!.type);
@@ -57,7 +57,7 @@ const Shell = ({ inline, title, actions, children }: { inline?: boolean; title: 
     {children}
   </section>
 );
-function PressField({ f, id }: { f: PropField; id: string }) {
+export function PressField({ f, id }: { f: PropField; id: string }) {
   const { status, interact } = useSim();
   return <button className="btn btn-quiet h-8 justify-center" disabled={status !== "running"} onClick={() => interact(id, { [f.key]: true })}>{f.label}</button>;
 }
@@ -70,7 +70,7 @@ export function RemoteKeys({ id }: { id: string }) {
     </div>
   );
 }
-function RangeField({ f, id }: { f: PropField; id: string }) {
+export function RangeField({ f, id }: { f: PropField; id: string }) {
   const { doc, edit, checkpoint } = useProject(), { act, interact } = useSim();
   const saved = Number(doc!.parts.find((p) => p.id === id)?.props[f.key] ?? 0.5), value = f.live ? Number(act[id]?.[f.key] ?? f.start ?? ROOM_LIGHT) : saved;
   const text = f.key === "cm" ? distanceText(value) : f.unit ? `${value}${f.unit}` : `${Math.round(value * 100)}%`;
