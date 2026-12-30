@@ -10,6 +10,7 @@ import type { FromChat, ToChat } from "./chat.worker";
 import type { Plan } from "./plan";
 import type { ChatMemory } from "./respond";
 import type { Sketch } from "./write";
+import { loads } from "../../lib/update";
 
 export interface Line { id: number; who: "you" | "ta"; text: string; /** A part with a page to open. */ page?: string; /** A project to plan. */ plan?: Partial<Idea>; /** What the student asked for, when it was too much for the TA. */ stuck?: string; offer?: { sketch: Sketch; plan: Plan; language: Language; /** The bench it was tested on. */ parts: ProjectDoc["parts"]; wires: ProjectDoc["wires"] } }
 interface ChatState { lines: Line[]; busy: boolean; sent: string[]; open(project: string): void; say(text: string): void; use(line: Line): void }
@@ -22,7 +23,7 @@ let known: Set<string>;
 const ours = () => (known ??= new Set(TEMPLATES.flatMap((t) => t.doc().files.map((f) => f.content))));
 
 function ask(message: ToChat): Promise<FromChat> {
-  worker ??= new Worker(new URL("./chat.worker.ts", import.meta.url), { type: "module" });
+  worker ??= loads(new Worker(new URL("./chat.worker.ts", import.meta.url), { type: "module" }));
   const w = worker;
   return new Promise((resolve, reject) => {
     const drop = () => { clearTimeout(timer); w.terminate(); if (worker === w) worker = null; };

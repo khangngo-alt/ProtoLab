@@ -7,6 +7,7 @@ import type { FromChat, ToChat } from "../ta/chat/chat.worker";
 import { withCode } from "../ta/chat/prove";
 import { findCode, type Found } from "./answer";
 import type { Tried } from "./try";
+import { loads } from "../lib/update";
 
 export type Checked = Exclude<Found, { kind: "code" }> | { kind: "board" } | ({ code: string; language: Language; more: number } & (Tried | { kind: "slow" }));
 const TIMEOUT_MS = 15_000;
@@ -17,7 +18,7 @@ export function checkReply(reply: string, doc: ProjectDoc, done: (c: Checked) =>
   if (!board) { done({ kind: "board" }); return () => {}; }
   const found = findCode(reply, boardSpec(board.type)!.languages, specOf(doc).language);
   if (found.kind !== "code") { done(found); return () => {}; }
-  const { code, language, more } = found, worker = new Worker(new URL("../ta/chat/chat.worker.ts", import.meta.url), { type: "module" });
+  const { code, language, more } = found, worker = loads(new Worker(new URL("../ta/chat/chat.worker.ts", import.meta.url), { type: "module" }));
   const stop = () => { clearTimeout(timer); worker.terminate(); }, end = (r: Tried | { kind: "slow" }) => { stop(); done({ code, language, more, ...r }); };
   const timer = setTimeout(() => end({ kind: "slow" }), TIMEOUT_MS);
   worker.onmessage = ({ data }: MessageEvent<FromChat>) => { if (data.type === "tried") end(data.result); };

@@ -13,7 +13,6 @@ const wires = (page: Page) => page.locator("[data-wire]");
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await page.getByRole("button", { name: /^Blink/ }).click();
   await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible();
   await expect(wires(page)).toHaveCount(2);

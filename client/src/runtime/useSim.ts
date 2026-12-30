@@ -6,6 +6,7 @@ import { play } from "./sound";
 import type { Snapshot } from "./simulation";
 import { trim, type Batch, type Entry } from "./signals";
 import type { FromWorker, ToWorker } from "./worker";
+import { loads } from "../lib/update";
 
 const SERIAL_LIMIT = 40_000;
 /** The history of every pin. The lists grow in place, and each update comes in a new wrapper so that the page notices. */
@@ -48,7 +49,7 @@ export const useSim = create<SimState>((set, get) => ({
   status: "idle", snapshot: null, serial: "", plot: emptyPlot, signals: noSignals, act: {}, error: null,
   start(doc) {
     get().stop();
-    worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    worker = loads(new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }));
     const mine = worker;
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (worker !== mine) return;

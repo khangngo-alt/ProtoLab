@@ -1,0 +1,12 @@
+// The public site: only files, no server of our own. See "Put it online" in the README.
+{
+  "name": "protolab",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./client/dist",
+    // A link such as /project/123 opens the app, which finds the project itself.
+    "not_found_handling": "single-page-application"
+  }
+}

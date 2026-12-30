@@ -95,7 +95,6 @@ test("a new student wires Blink, sees the resistor warning, and finds everything
 
 test("a short circuit pauses the simulation and can be undone", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await newProject(page);
   await click(page, ...V5); await click(page, 16, 20);
   await expect(page.locator("[data-rule=short-circuit]")).toBeVisible();
@@ -109,7 +108,6 @@ test("a short circuit pauses the simulation and can be undone", async ({ page })
 
 test("pressing a button on the bench changes what the code reads, and code errors show their line", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await newProject(page);
   await place(page, "Pushbutton", hole(20, "e")[0] + 1, -26 + 10.5);
   await click(page, 18 + 5, 1); await click(page, ...hole(20, "a"));      // pin 2
@@ -137,13 +135,12 @@ test("pressing a button on the bench changes what the code reads, and code error
 
 test("guest work survives a reload and moves into a new account", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await newProject(page);
   await page.getByLabel("Project name").fill("Guest circuit");
   await expect(page.getByTestId("save-status")).toHaveText("Saved in this browser");
   await page.reload();
   await expect(page.getByLabel("Project name")).toHaveValue("Guest circuit");
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByRole("button", { name: "Sign in to save everywhere" }).click();
   await register(page);
   await page.getByRole("button", { name: "Move to my account" }).click();
   await expect(page.getByRole("link", { name: /Guest circuit/ })).toBeVisible();
@@ -166,7 +163,6 @@ test("a second tab can't silently overwrite the first", async ({ page, context }
 
 test("the TA coaches a misplaced wire: point, show, fix by hand, confirm", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await newProject(page);
   await buildBlink(page);
   const ta = page.getByTestId("ta-panel"), reply = page.getByTestId("ta-reply");
@@ -193,7 +189,6 @@ test("the TA coaches a misplaced wire: point, show, fix by hand, confirm", async
 
 test("the TA compares the code with the wiring", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
   await newProject(page);
   await buildBlink(page);
   await page.getByRole("button", { name: "Undo" }).click(); await page.getByRole("button", { name: "Undo" }).click();

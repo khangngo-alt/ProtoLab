@@ -4,7 +4,7 @@ import { demoDoc } from "../lib/starter";
 import { Simulation, type Snapshot } from "../runtime/simulation";
 import { Scene, U } from "../workbench/Scene";
 
-/** The sign-in page's circuit. It runs on the same simulator as the lab, not a recording. */
+/** The welcome's circuit. It runs on the same simulator as the lab, not a recording. */
 export function LiveDemo() {
   const [resistor, setResistor] = useState(true);
   const doc = useMemo(() => demoDoc(resistor), [resistor]);
