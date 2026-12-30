@@ -69,3 +69,21 @@ test("boards turn the view until they are picked, and the list works in 3D", asy
   await page.getByRole("button", { name: "Top", exact: true }).click(); const top = await aim(page, doc, "top"), m = top.on("uno", 15, 1, 11); await click(page, m); await expect(page.getByRole("region", { name: "Selected item" })).toContainText("Arduino Uno"); await drag(page, m, top.on("uno", 20, 1, 15)); expect((await saved(page)).parts[0]).toMatchObject({ x: 5, y: 4 });
   await page.getByRole("button", { name: "Parts and wires list" }).click(); await expect(bench(page)).toContainText("Arduino Uno");
 });
+test("a wire can be bent, and a bend taken out", async ({ page }) => {
+  const doc = make([part("bb", "breadboard-half", 0, 0), part("uno", "arduino-uno", 0, 24)], [wire("w", "bb.a3", "uno.D13")]); await open(page, doc); const { at } = await aim(page, doc);
+  const { bendSpots } = await import("../src/bench3d/bends"), { wireLine } = await import("../src/bench3d/models"), foot = footing(doc), net = buildNetlist(doc), ends = [tipOf(doc, foot, net.pin("bb", "a3")!), tipOf(doc, foot, net.pin("uno", "D13")!)] as const;
+  const spots = (bends: Wire["bends"]) => bendSpots(wireLine(...ends, bends), bends.length), mid = spots([])[0].at; await click(page, at(mid)); await expect(page.getByRole("region", { name: "Selected item" })).toContainText("Wire"); await drag(page, at(mid), at([mid[0] + 9, mid[1], mid[2]]));
+  let { bends } = (await saved(page)).wires[0]; expect(bends).toHaveLength(1); expect(bends[0].x).toBeCloseTo(mid[0] + 9, 0); expect(bends[0].y).toBeCloseTo(mid[2], 0); await shot(page, "b3-bent");
+  const there = at(spots(bends).find((s) => !s.fresh)!.at); await page.mouse.dblclick(there.x, there.y); bends = (await saved(page)).wires[0].bends; expect(bends).toEqual([]); await page.getByRole("button", { name: "Undo" }).click(); expect((await saved(page)).wires[0].bends).toHaveLength(1); await page.getByRole("button", { name: "Undo" }).click(); expect((await saved(page)).wires[0].bends).toEqual([]);
+});
+test("the multimeter measures in 3D, and nothing covers it in either view", async ({ page }) => {
+  const doc = make([part("uno", "arduino-uno", 0, 0)]); await open(page, doc); const { pin } = await aim(page, doc);
+  await page.getByRole("button", { name: "Multimeter" }).click(); await click(page, pin("uno", "5V")); await click(page, pin("uno", "GND1")); await expect(page.getByTestId("meter")).toHaveText("5.00 V"); expect((await saved(page)).wires).toHaveLength(0); await shot(page, "b3-meter");
+  await page.getByRole("button", { name: "Close multimeter" }).click(); await expect(page.getByTestId("meter")).toHaveCount(0);
+  await view(page, "Breadboard"); await page.getByRole("button", { name: "Multimeter" }).click(); await page.getByRole("button", { name: "Close multimeter" }).click(); await expect(page.getByTestId("meter")).toHaveCount(0);
+});
+test("Show me where draws the suggestion in 3D", async ({ page }) => {
+  const doc = make([part("bat", "battery-9v", 0, 0), part("led", "led", 12, 4, { color: "red" })], [wire("1", "bat.+", "led.A"), wire("2", "bat.-", "led.K")]); await open(page, doc);
+  await page.getByRole("tab", { name: "Lab TA" }).click(); await page.getByRole("button", { name: "Show me where" }).click(); await expect(bench(page)).toHaveAttribute("data-shown", /\d+ \d+ \d+/); await expect(bench(page)).toBeVisible(); const [parts, wires] = (await bench(page).getAttribute("data-shown"))!.split(" ").map(Number); expect(parts + wires).toBeGreaterThan(0); await page.waitForTimeout(400); await shot(page, "b3-ghost");
+  await page.getByRole("button", { name: "Hide", exact: true }).click(); await expect(bench(page)).not.toHaveAttribute("data-shown", /./); expect((await saved(page)).parts).toHaveLength(2);
+});

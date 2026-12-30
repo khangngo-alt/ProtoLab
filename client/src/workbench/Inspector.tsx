@@ -11,7 +11,7 @@ import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
 
 /** The settings of whatever is selected. Floats over the bench, or sits `inline` in the parts and wires list. */
-export function Inspector({ explain, inline, schematic, in3d }: { explain(type: string): void; inline?: boolean; /** Wires are bent only on the breadboard view. */ in3d?: boolean; /** In the schematic, turning a symbol leaves the part on the bench as it is, and the other symbols stay put. */ schematic?: { turn(id: string): void; remove(id: string): void } }) {
+export function Inspector({ explain, inline, schematic }: { explain(type: string): void; inline?: boolean; /** In the schematic, turning a symbol leaves the part on the bench as it is, and the other symbols stay put. */ schematic?: { turn(id: string): void; remove(id: string): void } }) {
   const { doc, selected, edit, select } = useProject();
   const part = doc?.parts.find((p) => p.id === selected), wire = doc?.wires.find((w) => w.id === selected);
   if (!part && !wire) return null;
@@ -26,7 +26,7 @@ export function Inspector({ explain, inline, schematic, in3d }: { explain(type: 
             className={`size-6 rounded-full border border-line ${wire.color === c ? "ring-2 ring-amber ring-offset-2 ring-offset-panel" : ""}`} style={{ background: c }} />
         ))}
       </div>
-      {!inline && <p className="text-xs text-mute">{in3d ? "Drag one of its plugs to move it." : "Drag an end to move it. Drag a dashed circle to bend it."}</p>}
+      {!inline && <p className="text-xs text-mute">Drag an end to move it. Drag a circle to bend it.</p>}
     </Shell>
   );
   const def = defOf(part!.type);

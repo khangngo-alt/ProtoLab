@@ -1,11 +1,12 @@
 import { memo, useEffect, useMemo } from "react";
-import { BackSide, CatmullRomCurve3, TubeGeometry, Vector3 } from "three";
+import { BackSide, TubeGeometry } from "three";
+import { wirePath3 } from "./bends";
 import { PLUG, type V3 } from "./models";
 import { Piece } from "./Shapes";
 
 /** A jumper wire: a stiff plug at both ends and a soft curve between them. */
 export const Cable = memo(function Cable({ id, line, color, mark, live }: { /** Left out while the wire is still being placed, so the pointer looks past it. */ id?: string; line: V3[]; color: string; mark: "fault" | "hint" | null; live: boolean }) {
-  const key = line.join(), [tube, reach, rim] = useMemo(() => { const path = new CatmullRomCurve3(line.slice(1, -1).map((p) => new Vector3(...p)), false, "centripetal"); return [new TubeGeometry(path, 12 + line.length * 8, mark ? 0.27 : 0.2, 10), new TubeGeometry(path, 24, 0.55, 5), new TubeGeometry(path, 12 + line.length * 8, 0.4, 10)]; }, [key, !!mark]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = line.join(), [tube, reach, rim] = useMemo(() => { const path = wirePath3(line); return [new TubeGeometry(path, 12 + line.length * 8, mark ? 0.27 : 0.2, 10), new TubeGeometry(path, 24, 0.55, 5), new TubeGeometry(path, 12 + line.length * 8, 0.4, 10)]; }, [key, !!mark]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { tube.dispose(); reach.dispose(); rim.dispose(); }, [tube, reach, rim]);
   const shown = mark === "fault" ? "#ff4a4a" : color, shine = mark === "fault" ? "#ff2a2a" : color;
   return (
