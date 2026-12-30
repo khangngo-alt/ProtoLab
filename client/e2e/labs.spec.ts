@@ -81,6 +81,10 @@ test("losing a wire while the board runs reopens the code steps too, and moving 
   await showMe(page, "pin"); await follow(page); await ticked(page, "pin");
   await write(page, "a.py", "from machine import Pin\nimport time\nled = Pin(15, Pin.OUT)\nwhile True:\n    led.toggle()\n    time.sleep(1)\n"); await run(page); await ticked(page, "blink");
   const flips = await page.evaluate(() => { const w = window as unknown as { flips: number }; w.flips = 0; new MutationObserver((all) => { w.flips += all.length; }).observe(document.querySelector("[data-step=pin]")!, { attributes: true, attributeFilter: ["data-done"] }); return w.flips; }); expect(flips).toBe(0);
+  // The black wire's end goes from j24 to h24, the same row, and is held in the air for a moment on the way.
+  const a = await at(page, ...hole(24, "j")), b = await at(page, ...hole(24, "h")), away = await at(page, ...hole(28, "c"));
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(away.x, away.y, { steps: 6 }); await page.waitForTimeout(400); await page.mouse.move(b.x, b.y, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(1500);
+  await expect(page.locator("[data-wire]")).toHaveCount(2); await shot(page, "lab-moved"); expect(await page.evaluate(() => (window as unknown as { flips: number }).flips)).toBe(0);
   await page.locator("[data-wire]").last().click({ force: true }); await page.keyboard.press("Delete"); await ticked(page, "pin", false); await ticked(page, "on", false); await ticked(page, "blink", false); await expect(step(page, "pin").getByTestId("lab-back")).toContainText("Nothing joins the resistor to GP15."); await shot(page, "lab-back-running");
   await showMe(page, "pin"); await follow(page); await ticked(page, "pin"); await ticked(page, "blink"); expect(await page.evaluate(() => (window as unknown as { flips: number }).flips)).toBe(2);
 });
