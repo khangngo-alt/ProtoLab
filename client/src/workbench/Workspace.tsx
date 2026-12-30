@@ -1,6 +1,6 @@
 import { boardOf, type ProjectDoc } from "@protolab/shared";
 import { CircleAlert, Code, Download, EyeOff, FileUp, MessageCircleQuestion, Play, Square, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -42,8 +42,13 @@ import { Workbench } from "./Workbench";
 import { diagram } from "../schematic/diagram";
 import { keepPlaces } from "../schematic/edit";
 import { SchematicView } from "../schematic/SchematicView";
+import { canShow3d } from "../bench3d/support";
+
+/** Three.js is large, so it loads only when someone opens the 3D view. */
+const View3D = lazy(() => import("../bench3d/View3D"));
 
 const LANGUAGES: Record<Language, string> = { cpp: "C++", python: "Python" };
+type View = "bench" | "schematic" | "3d";
 type Tab = "lab" | "ta" | "chat" | "serial" | "plot" | "signals" | "shop" | "explain";
 const TAB_NAMES: Record<Tab, string> = { lab: "Lab", ta: "Lab TA", chat: "Terminal", serial: "Serial monitor", plot: "Plotter", signals: "Signals", shop: "Shopping list", explain: "Explain" };
 /** Arrow keys go along the tabs, so Tab itself passes the whole row in one step. */
@@ -152,12 +157,14 @@ export default function Workspace() {
     const m = sameMove(w.from, w.move, view.advice);
     if (m) replace(m.doc);
   });
-  /** The same project as a breadboard or as a schematic. It is in the address, so that reloading keeps it. */
-  const [query, setQuery] = useSearchParams(), schematic = query.get("view") === "schematic";
-  const look = (as: "bench" | "schematic") => { select(null); setQuery(as === "schematic" ? { view: as } : {}, { replace: true, state: here.state }); };
+  /** The same project as a breadboard, a schematic or in 3D. It is in the address, so that reloading keeps it. */
+  const [query, setQuery] = useSearchParams(), asked = query.get("view"), seen: View = asked === "schematic" ? asked : asked === "3d" && canShow3d() ? asked : "bench", schematic = seen === "schematic";
+  const look = (as: View) => { select(null); setQuery(as === "bench" ? {} : { view: as }, { replace: true, state: here.state }); };
+  const flat = () => { look("bench"); setNote("This browser can't show 3D here, so you're on the breadboard. Turning on graphics acceleration in the browser's settings may help."); };
+  useEffect(() => { if (asked === "3d" && !canShow3d()) flat(); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const [shown, setShown] = useState<Move | null>(null);
   // A suggestion is drawn on the breadboard, because that's where its wires go.
-  useEffect(() => { if (shown && schematic) look("bench"); }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (shown && seen !== "bench") look("bench"); }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setShown(null), [doc]);
 
   const replace = (next: ProjectDoc) => edit(() => next);
@@ -258,9 +265,11 @@ export default function Workspace() {
         <Handle />
         <Panel minSize={250}>
           <div className="relative h-full">
-            {schematic ? <SchematicView key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} /> : <Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} />}
+            {schematic ? <SchematicView key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} />
+              : seen === "3d" ? <Suspense fallback={<p role="status" className="grid h-full place-items-center text-mute">Opening the 3D view…</p>}><View3D key={id} net={net} fault={fault} hint={hint} fail={flat} /></Suspense>
+              : <Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} />}
             <div role="radiogroup" aria-label="View" className="absolute top-3 right-3 z-10 flex rounded-md border border-line bg-panel p-0.5 text-sm">
-              {([["bench", "Breadboard"], ["schematic", "Schematic"]] as const).map(([k, label]) => <button key={k} role="radio" aria-checked={schematic === (k === "schematic")} onClick={() => look(k)} className={`h-7 rounded px-2.5 ${schematic === (k === "schematic") ? "bg-raised text-ink" : "text-mute hover:text-ink"}`}>{label}</button>)}
+              {([["bench", "Breadboard"], ["schematic", "Schematic"], ["3d", "3D"]] as const).map(([k, label]) => <button key={k} role="radio" aria-checked={seen === k} onClick={() => look(k)} className={`h-7 rounded px-2.5 ${seen === k ? "bg-raised text-ink" : "text-mute hover:text-ink"}`}>{label}</button>)}
             </div>
           </div>
         </Panel>

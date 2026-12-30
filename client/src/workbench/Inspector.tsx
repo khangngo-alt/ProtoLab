@@ -62,7 +62,7 @@ function PressField({ f, id }: { f: PropField; id: string }) {
   return <button className="btn btn-quiet h-8 justify-center" disabled={status !== "running"} onClick={() => interact(id, { [f.key]: true })}>{f.label}</button>;
 }
 /** The remote's buttons, for the keyboard and for screen readers. */
-function RemoteKeys({ id }: { id: string }) {
+export function RemoteKeys({ id }: { id: string }) {
   const { status, interact } = useSim();
   return (
     <div role="group" aria-label="Remote" className="grid grid-cols-7 gap-1">

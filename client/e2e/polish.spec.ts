@@ -27,6 +27,7 @@ test("the bench and every tab pass the accessibility check", async ({ page }) =>
   for (const t of ["Terminal", "Serial monitor", "Plotter", "Signals", "Shopping"]) { await page.getByRole("tab", { name: t }).click(); await clean(page, t); }
   await button(page, "Stop").click(); await button(page, "Ask Gemini").click(); await clean(page, "Gemini"); await page.keyboard.press("Escape");
   await button(page, "Checkpoints").click(); await clean(page, "checkpoints"); await page.keyboard.press("Escape");
+  await page.getByRole("radio", { name: "3D" }).click(); await expect(page.getByTestId("bench3d")).toHaveAttribute("data-ready", "yes", { timeout: 15_000 }); await clean(page, "3D view");
 });
 
 test("the sign-in window and privacy page pass the accessibility check", async ({ page }) => {
