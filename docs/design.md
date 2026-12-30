@@ -7,7 +7,8 @@ Beginner engineering students learn hardware by making mistakes, and mistakes co
 The local folder and `github.com/khangngo-alt/ProtoLab` are both empty, so everything here is new.
 
 **Your decisions**
-- **AI tutor:** runs inside the student's browser, with no API key. The rule-based TA always works without it.
+- **AI help:** completely free, with no API key and no built-in AI model. A "Copy for Gemini" button gives students a ready-made question about their own project. The rule-based TA always works without it.
+- **No account needed:** visitors land straight in the lab as guests. Signing in is optional, for having projects on several devices.
 - **Delivery:** a working slice first. I stop there for you to try it, then expand.
 - **Git:** commit locally, push a branch at each milestone.
 
@@ -30,7 +31,7 @@ client/src/
   runtime/    C++ and Python front ends, VM, hardware libraries (Web Worker)
   workbench/  SVG canvas, wires, breadboard, multimeter
   editor/     Monaco, serial monitor, plotter, signals
-  ta/         TA panel, knowledge base, browser AI
+  ta/         TA panel, knowledge base, Copy for Gemini
   labs/  planner/  auth/  dashboard/  storage/
 ```
 
@@ -61,13 +62,10 @@ client/src/
 
 1. **Rule checks (always on).** Each finding has a severity, affected pins and wires, measured values, a plain explanation and, where safe, a one-click fix. Covers shorts, LED overcurrent, 5V into 3.3V pins, pin current limits, floating inputs, missing common ground, reversed polarity, and code using a pin that isn't wired. Shorts pause the simulation.
 2. **Explain This (always on).** Written content per part and pin: purpose, why it goes there, uses, pinout, starter code.
-3. **AI tutor (opt-in).** WebLLM (`@mlc-ai/web-llm`) in its own worker.
-   - "Enable AI tutor" shows the exact download size, then progress, cancel and delete-model controls.
-   - Each question is sent with the student's netlist, solved values, current findings, code, lab step and matching knowledge-base entries.
-   - The rule checks are the authority. The AI explains; it cannot edit the circuit or dismiss a warning. Answers are labelled as possibly wrong.
-   - Questions and circuits never leave the computer; only the model files are downloaded.
-   - Without WebGPU or enough memory, the chat box searches the knowledge base instead.
-   - Choose the model by testing candidates on about 30 fixed electronics questions on your M4, not by reputation.
+3. **Copy for Gemini (M6).** A button that copies a ready-made question to paste into Gemini or any other AI.
+   - It holds the board, parts, wiring, code, what the TA has found, and what the student wants to do.
+   - The student sees the text before copying it. ProtoLab sends nothing itself, and names and email addresses are never included.
+   - The answer comes back as code the student pastes in. The rule checks and the simulator still judge it like any other code.
 
 ## Milestones
 
@@ -97,9 +95,9 @@ Each ends with passing tests, a check in a real browser, and a pushed branch.
 
 **M5: Teaching.** Explain This for every part, the five Guided Labs with steps verified against the actual circuit and code and saved per user, and the Project Planner (goal to parts list, wiring plan and steps). The planner uses written blueprints plus keyword matching, and says so when a goal has no match.
 
-**M6: Browser AI tutor.** As described above.
+**M6: Copy for Gemini.** As described above. This replaces the built-in browser AI.
 
-**M7: Supabase option and polish.** Supabase implementation, SQL migration with row-level security, env switch; accessibility and performance pass; README with the supported code subset. Testing Supabase live needs a project from you; without one I will report it as untested.
+**M7: Going online, Supabase and polish.** Open straight into the lab as a guest, with a small "Sign in to save everywhere" button in place of the sign-in page. Put the site on a free host (Cloudflare Pages suggested). Say plainly that guest projects live in one browser, and make exporting them easy. Supabase implementation, SQL migration with row-level security, env switch; accessibility and performance pass; README with the supported code subset. Testing Supabase live needs a project from you; without one I will report it as untested.
 
 ## Git
 
@@ -114,5 +112,5 @@ Each ends with passing tests, a check in a real browser, and a pushed branch.
 - **API:** auth, one user cannot read another's project, revision conflicts, snapshot restore.
 - **Lab fixtures:** each lab's reference solution must run and pass its own steps; each starter must not.
 - **End to end (Playwright, installed Chrome):** the M1 "done when" flow, guest-to-account import, auto-save, and each lab.
-- **AI tutor:** the fixed question set, a run with the network off after download, and the no-WebGPU fallback.
+- **Copy for Gemini:** the copied text matches the circuit and code for every template, on every board, and holds no personal details.
 - **By hand:** `npm install && npm run dev` from a fresh clone, plus screenshots reviewed at each milestone.
