@@ -1,12 +1,27 @@
-import { LogOut } from "lucide-react";
+import { CircleUser, LogOut } from "lucide-react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Account } from "../auth/Account";
 import { ACCOUNTS } from "../auth/accounts";
+import { SignIn } from "../auth/SignIn";
 import { useAuth } from "../auth/useAuth";
 
-export function AccountMenu({ beforeLeave }: { beforeLeave?: () => Promise<void> }) {
-  const { user, signOut } = useAuth();
+interface Props { beforeLeave?: () => Promise<void>; /** Saves open work before going to Google, and gives back the guest project to take along. */ prepare?: () => Promise<string | undefined> }
+export function AccountMenu({ beforeLeave, prepare }: Props) {
+  const { user, lost, signOut } = useAuth(), /** Which window is open. After logging out, the account window mustn't turn into the other one. */ [open, setOpen] = useState<"in" | "account" | null>(null), closeIt = () => setOpen(null);
   const go = useNavigate();
   if (ACCOUNTS === "none") return null;
+  if (ACCOUNTS === "supabase") {
+    const out = !user || lost;
+    return (
+      <>
+        {out ? <button className="btn btn-quiet" onClick={() => setOpen("in")}>{lost ? "Sign in again" : "Sign in to save everywhere"}</button>
+          : <button className="btn btn-bare px-2" title={user.email} aria-label="Your account" onClick={() => setOpen("account")}><CircleUser className="size-4.5" /></button>}
+        {open === "in" && out && <SignIn prepare={prepare} close={closeIt} />}
+        {open === "account" && !out && <Account prepare={prepare} close={closeIt} />}
+      </>
+    );
+  }
   if (!user) return <button className="btn btn-quiet" onClick={async () => { await beforeLeave?.(); go("/login"); }}>Sign in to save everywhere</button>;
   return (
     <div className="flex items-center gap-1 text-sm text-mute">

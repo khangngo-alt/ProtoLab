@@ -2,6 +2,7 @@ import type { LabProgress, ProjectDoc, ProjectSummary } from "@protolab/shared";
 import { Copy, Download, FileUp, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ACCOUNTS } from "../auth/accounts";
 import { guestStore, useAuth } from "../auth/useAuth";
 import { AccountMenu } from "../lib/AccountMenu";
 import { download, exportBackup, exportProject, fileName, parseBackup, parseProject, pickFile } from "../lib/files";
@@ -28,7 +29,7 @@ function ago(iso: string) {
 }
 
 export function Dashboard() {
-  const { store, status } = useAuth();
+  const { store, status, trouble, lost } = useAuth();
   const go = useNavigate();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [guest, setGuest] = useState<ProjectSummary[]>([]);
@@ -40,7 +41,7 @@ export function Dashboard() {
   const load = useCallback(async () => {
     try {
       const left = store.kind === "account" ? await guestStore.list() : [];
-      if (store.kind === "account" && !left.length && Object.keys(await guestStore.labs()).length) { await mergeLabs(store, await guestStore.labs(), new Map()); guestStore.forgetLabs(); }
+      if (store.kind === "account" && !left.length && Object.keys(await guestStore.labs()).length) { await mergeLabs(store, await guestStore.labs(), new Map()); await guestStore.forgetLabs(); }
       setProjects(await store.list()); setLabs(await store.labs());
       setGuest(left);
     } catch (e) { setError(messageOf(e)); }
@@ -74,7 +75,7 @@ export function Dashboard() {
       await guestStore.remove(id);
     }
     await mergeLabs(store, await guestStore.labs(), moved);
-    guestStore.forgetLabs();
+    await guestStore.forgetLabs();
     await load();
   });
   const save = (p: ProjectSummary) => act(async () => { const { name, doc } = await store.get(p.id); download(fileName(name, "json"), exportProject(name, doc)); });
@@ -90,6 +91,11 @@ export function Dashboard() {
   return (
     <div className="mx-auto max-w-6xl px-6 py-6">
       <header className="flex items-center justify-between"><Logo /><AccountMenu /></header>
+      {trouble && !lost && (
+        <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-raised px-4 py-3 text-sm">
+          <p>{trouble.text}</p>{trouble.again === "retry" && <button className="btn btn-main" onClick={() => location.reload()}>Try again</button>}
+        </div>
+      )}
       {isNew && <Welcome busy={busy} start={() => void act(async () => { go(`/project/${await startLab(store, "light", "arduino-uno")}`); })} />}
       <PlanBox busy={busy} error={error} open={(idea, board, how) => void act(async () => { go(`/project/${await openPlan(store, idea, board, how)}`); })} tryIt={tryIt} />
       <div className="mt-10 flex flex-wrap items-end justify-between gap-4">
@@ -102,7 +108,7 @@ export function Dashboard() {
       </div>
       {asGuest && some && <p className="mt-2 max-w-prose text-sm text-mute">Your projects are kept in this browser only. Clearing your browser data deletes them, and Safari can delete them if you don't visit for about a week. Download the ones you want to keep.</p>}
       {note && <p role="status" className="mt-4 text-sm text-live">{note}</p>}
-      {error && <p role="alert" className="mt-4 text-sm text-danger">{error}</p>}
+      {error && <p role="alert" className="mt-4 text-sm text-danger">{error}{!projects && <button className="btn btn-quiet ml-3 text-ink" onClick={() => { setError(""); void load(); }}>Try again</button>}</p>}
       {guest.length > 0 && (
         <div className="mt-6 flex items-center justify-between gap-4 rounded-lg bg-raised px-4 py-3 text-sm">
           <p>{guest.length === 1 ? "One guest project is" : `${guest.length} guest projects are`} still stored only in this browser.</p>
@@ -136,6 +142,7 @@ export function Dashboard() {
           </section>
         ))}
       </section>
+      {ACCOUNTS !== "local" && <footer className="border-t border-line py-6 text-sm text-mute"><Link className="hover:text-ink hover:underline" to="/privacy">Privacy</Link></footer>}
     </div>
   );
 }
