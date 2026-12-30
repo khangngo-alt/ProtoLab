@@ -1,5 +1,5 @@
 import { boardOf, type ProjectDoc } from "@protolab/shared";
-import { CircleAlert, Code, Download, EyeOff, FileUp, Play, Square, X } from "lucide-react";
+import { CircleAlert, Code, Download, EyeOff, FileUp, MessageCircleQuestion, Play, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
@@ -21,6 +21,7 @@ import { PartPage } from "../explain/PartPage";
 import { LabPanel } from "../labs/LabPanel";
 import { startLab } from "../labs/open";
 import { useLab } from "../labs/useLab";
+import { GeminiWindow, type Opening } from "../gemini/GeminiWindow";
 import type { Idea } from "../planner/ideas";
 import { openPlan } from "../planner/open";
 import { PlanPage, type Asked } from "../planner/PlanPage";
@@ -58,6 +59,9 @@ export default function Workspace() {
   useEffect(() => { setPage(from ? { type: from, back: "ta" } : null); setTab((t) => (from ? "explain" : t === "explain" ? "ta" : t)); setOpening(false); }, [id, from]);
   const explain = (type: string) => { setPage({ type, back: tab === "explain" ? page?.back ?? "ta" : tab }); setTab("explain"); };
   const closePage = () => { setTab((t) => (t === "explain" ? page?.back ?? "ta" : t)); setPage(null); };
+  /** The Gemini window, and whether a question is out there waiting for its answer. */
+  const [gemini, setGemini] = useState<Opening | null>(null), [awaiting, setAwaiting] = useState(false);
+  useEffect(() => { setGemini(null); setAwaiting(false); }, [id]);
   const [planning, setPlanning] = useState<Asked | null>(null);
   /** The pin picked in the Signals tab, ringed on the bench. */
   const [marked, setMarked] = useState<string | null>(null);
@@ -135,6 +139,8 @@ export default function Workspace() {
   // A conversation is only interrupted for something dangerous; otherwise the badge is enough.
   useEffect(() => { if (wrong) setTab((t) => ((t === "chat" || t === "lab" || t === "explain") && !danger ? t : "ta")); }, [wrong, danger]);
 
+  const advice = useMemo(() => [...(now ? [now] : []), ...later, ...live.map((f) => ({ kind: "mistake" as const, title: f.title, message: f.message }))], [now, later, live.map((f) => f.rule).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (error) return <div className="grid h-full place-items-center"><div className="text-center"><p role="alert">{error}</p><Link className="btn btn-quiet mt-4" to="/">My projects</Link></div></div>;
   if (!doc || !net || openId !== id) return <p className="grid h-full place-items-center text-mute">Loading…</p>;
 
@@ -172,6 +178,14 @@ export default function Workspace() {
     } catch (e) { setFileError(messageOf(e)); }
   };
   const show = (language: Language) => { sim.stop(); useSim.setState({ error: null }); edit((d) => speak(d, language)); setFileError(""); };
+  const askAboutError = () => setGemini({ kind: "fix" });
+  /** Puts in code from outside. The editor has to show its language first, so that its own undo can bring the old code back. */
+  const useCode = (content: string, language: Language) => {
+    const was = doc.files[0], old = doc.files.find((f) => f.language === language);
+    sim.stop(); if (language !== was.language) flushSync(() => show(language));
+    useSim.setState({ error: null }); setCode(content); setAwaiting(false);
+    return () => { useSim.getState().stop(); useSim.setState({ error: null }); if (old) setCode(old.content); if (language !== was.language) show(was.language); };
+  };
   const file = doc.files[0], { ext, accept } = CODE_FILES[file.language], languages = boardSpec(boardPart(doc)?.type)?.languages ?? [file.language];
   const status = { saved: store.kind === "guest" ? "Saved in this browser" : "Saved to your account", unsaved: "Unsaved changes", saving: "Saving…", error: "Couldn't save. Retrying…", conflict: "Not saved" }[save];
 
@@ -185,6 +199,7 @@ export default function Workspace() {
           {running
             ? <button className="btn btn-quiet w-32 justify-center" onClick={sim.stop}><Square className="size-3.5 fill-current" />Stop</button>
             : <button className="btn btn-main w-32 justify-center" onClick={() => { if (tab === "ta" && !now) setTab("serial"); sim.start(doc); }}><Play className="size-3.5 fill-current" />Run</button>}
+          <button className="btn btn-bare" title="Take a question about this project to Gemini" onClick={() => setGemini(awaiting ? { tab: "paste" } : {})}><MessageCircleQuestion className="size-4" />Ask Gemini</button>
           <Checkpoints store={store} id={id} doc={doc} restore={(d) => { sim.stop(); replace(d); }} />
           <button className="btn btn-bare" title="Download this project as a file" onClick={() => download(fileName(name, "json"), exportProject(name.trim() || "Untitled project", doc))}><Download className="size-4" />Export</button>
           <button className="btn btn-bare" onClick={() => go("/")}>My projects</button>
@@ -224,7 +239,7 @@ export default function Workspace() {
                 </div>
                 {fileError && <p role="alert" className="flex items-center justify-between bg-danger/15 px-3 py-2 text-sm">{fileError}<button className="btn btn-bare h-6 px-2" onClick={() => setFileError("")}>Dismiss</button></p>}
                 <div className="min-h-0 flex-1"><CodeEditor key={file.language} language={file.language} value={file.content} onChange={setCode} error={sim.error} /></div>
-                {sim.error && <p role="alert" data-testid="code-error" className="border-t border-line bg-danger/15 px-3 py-2 text-sm"><span className="font-medium text-danger">Line {sim.error.line}.</span> {sim.error.message}</p>}
+                {sim.error && <p role="alert" data-testid="code-error" className="border-t border-line bg-danger/15 px-3 py-2 text-sm"><span className="font-medium text-danger">Line {sim.error.line}.</span> {sim.error.message} <button className="ml-1 text-amber hover:underline" onClick={askAboutError}>Ask Gemini</button></p>}
               </div>
             </Panel>
             <Handle vertical />
@@ -242,13 +257,14 @@ export default function Workspace() {
                   ))}
                   {hidden && <button className="btn btn-bare my-auto mr-1 ml-auto h-7 px-2 text-xs" onClick={() => showCode(true)}><Code className="size-3.5" />Show code</button>}
                 </div>
-                {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></p>}
-                <div role="tabpanel" className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} plan={setPlanning} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
+                {hidden && sim.error && <p role="alert" data-testid="code-error-bar" className="flex items-center justify-between gap-3 bg-danger/15 px-3 py-2 text-sm"><span>The code has a mistake on line {sim.error.line}. {sim.error.message}</span><span className="flex shrink-0 gap-2"><button className="btn btn-quiet h-7" onClick={askAboutError}>Ask Gemini</button><button className="btn btn-quiet h-7" onClick={() => showCode(true)}>Show code</button></span></p>}
+                <div role="tabpanel" className="min-h-0 flex-1">{tab === "explain" && page ? <div key={page.type} className="h-full overflow-y-auto"><PartPage type={page.type} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} here={page.type === from} leaving onTry={() => void tryIt(page.type)} /></div> : tab === "lab" && steps ? <LabPanel key={id} view={steps} doc={doc} running={running} shown={shown} onShow={setShown} onCode={(code) => { sim.stop(); useSim.setState({ error: null }); setCode(code); setFileError(""); if (hidden) showCode(true); }} onNext={(next) => void nextLab(next)} onLeave={() => go("/")} explain={explain} /> : tab === "ta" || tab === "lab" || tab === "explain" ? <TaPanel view={view} live={live} doc={doc} paused={paused} shown={shown} onShow={setShown} onApply={apply} /> : tab === "chat" ? <TerminalPanel key={id} project={id} explain={explain} plan={setPlanning} gemini={(text) => setGemini({ kind: "change", text })} /> : tab === "plot" ? <SerialPlotter /> : tab === "signals" ? <SignalPanel names={names} marked={marked} mark={setMarked} /> : <SerialMonitor />}</div>
               </div>
             </Panel>
           </Group>
         </Panel>
       </Group>
+      {gemini && <GeminiWindow start={gemini} doc={doc} error={sim.error} advice={advice} onCopied={() => setAwaiting(true)} use={useCode} run={() => sim.start(useProject.getState().doc!)} close={() => setGemini(null)} />}
       {planning && <PlanPage asked={planning} board={boardOf(doc) ?? "arduino-uno"} language={file.language} busy={opening} leaving open={(idea, how) => void openPlanned(idea, how)} tryIt={(type) => { setPlanning(null); void tryIt(type); }} close={() => setPlanning(null)} />}
     </div>
   );
