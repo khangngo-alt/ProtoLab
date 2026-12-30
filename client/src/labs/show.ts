@@ -1,10 +1,12 @@
 import type { Part, PinRef, ProjectDoc } from "@protolab/shared";
 import { coach } from "../circuit/coach";
 import { freshId } from "../circuit/fixes";
+import { checkCircuit } from "../circuit/rules";
 import { buildNetlist, placePin, type Netlist, type PlacedPin } from "../circuit/netlist";
+import { newProjectDoc } from "../lib/starter";
 import { boardPart, defOf, findDef } from "../parts/registry";
 import { addWire, editWire, setProp } from "../workbench/edit";
-import type { Goal } from "./labs";
+import { stepsOf, type Goal } from "./labs";
 import { need, type Need } from "./wiring";
 
 interface Box { left: number; right: number; top: number; bottom: number }
@@ -30,15 +32,27 @@ type Spot = { x: number; y: number };
 const along = (a: Spot, b: Spot): Spot[] => { const n = Math.max(1, Math.round(Math.hypot(a.x - b.x, a.y - b.y))); return Array.from({ length: n + 1 }, (_, i) => ({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n })); };
 const wirePoints = (doc: ProjectDoc, net: Netlist): Spot[] => doc.wires.flatMap((w) => { const all = [net.pin(w.from.part, w.from.pin), ...w.bends, net.pin(w.to.part, w.to.pin)].filter((p) => p !== undefined && p !== null); return all.slice(1).flatMap((p, i) => along(all[i], p)); });
 
-/** Finds rows for a part where its legs touch only what they should. */
+/** How many of the lab's wiring steps hold, or -1 for something dangerous. */
+const worth = (doc: ProjectDoc) => (checkCircuit(doc).some((f) => f.severity === "danger") ? -1 : stepsOf(doc).filter((s) => "on" in s.goal && !need(s.goal, doc)).length);
+/** How many of the likeliest places to try for a part that goes back between wires that are still there. */
+const TRIES = 8;
+
+/** Finds rows for a part where its legs touch only what they should. After a part was deleted, that is where its old wires still end. */
 function put(doc: ProjectDoc, n: Extract<Need, { place: string }>): ProjectDoc | null {
   const rest = n.move ? { ...doc, parts: doc.parts.filter((p) => p.id !== n.move) } : doc, net = buildNetlist(rest), def = defOf(n.place), { all, open } = holes(rest, net);
   const old = doc.parts.find((p) => p.id === n.move), id = n.move ?? freshId(n.place);
   const busy = new Set(net.pins.filter((p) => !isBreadboard(rest, p.ref.part)).map((p) => p.strip));
   for (const w of rest.wires) for (const r of [w.from, w.to]) { const p = net.pin(r.part, r.pin); if (p) busy.add(p.strip); }
   const others = rest.parts.filter((p) => !findDef(p.type)?.isBreadboard).map(boxOf), wires = wirePoints(rest, net);
+  // A row is left hanging when one wire or one leg waits there alone.
+  const onRow = new Map<number, number>(), count = (strip: number, by: number) => onRow.set(strip, (onRow.get(strip) ?? 0) + by);
+  for (const p of net.pins) if (!isBreadboard(rest, p.ref.part)) count(p.strip, findDef(rest.parts.find((x) => x.id === p.ref.part)!.type)?.board ? 100 : 1);
+  for (const w of rest.wires) for (const r of [w.from, w.to]) { const p = net.pin(r.part, r.pin); if (p && isBreadboard(rest, r.part)) count(p.strip, 1); }
+  /** Rows that hold only resistors and wires. A resistor may rejoin those too, as in the pair that lowers Echo's voltage. */
+  const plain = (strip: number) => n.place === "resistor" && !net.pins.some((p) => p.strip === strip && !isBreadboard(rest, p.ref.part) && rest.parts.find((x) => x.id === p.ref.part)!.type !== "resistor");
   const target = n.at && net.pins.filter((p) => p.net === n.at!.net), high = def.type === "hc-sr04" || def.type === "potentiometer";
   let best: { part: Part; cost: number } | null = null;
+  const fits = new Map<string, { part: Part; cost: number; touching: number }>();
   for (const rotation of def.pins.length === 2 && n.at ? [0, 90, 180, 270] as const : [0] as const) for (const h of all.values()) {
     if (/^[tb][np]/.test(h.ref.pin)) continue;
     const first = placePin({ id, type: n.place, x: 0, y: 0, rotation, props: {} }, def.pins[0]);
@@ -47,17 +61,26 @@ function put(doc: ProjectDoc, n: Extract<Need, { place: string }>): ProjectDoc |
     if (legs.some(({ hole }) => !hole || !open(hole) || /^[tb][np]/.test(hole.ref.pin))) continue;
     const together = (a: string, b: string) => def.joined.some((g) => g.includes(a) && g.includes(b));
     if (legs.some((a, i) => legs.some((b, j) => j > i && a.hole!.strip === b.hole!.strip && !together(a.d.name, b.d.name)))) continue;
-    if (legs.some(({ d, hole }) => (n.at?.leg === d.name ? hole!.net !== n.at.net : busy.has(hole!.strip)))) continue;
+    if (legs.some(({ d, hole }) => (n.at?.leg === d.name ? hole!.net !== n.at.net : false))) continue;
+    const free = legs.filter(({ d }) => n.at?.leg !== d.name).map(({ hole }) => hole!.strip), touching = free.filter((s) => busy.has(s)).length;
+    if (touching && (!free.some((s) => onRow.get(s) === 1 || (busy.has(s) && plain(s))) || free.some((s) => (onRow.get(s) ?? 0) >= 100))) continue;
     const box = boxOf(part), covers = wires.filter((w) => w.x > box.left && w.x < box.right && w.y > box.top && w.y < box.bottom).length;
     const near = target ? Math.min(...legs.map(({ hole }) => Math.min(...target.map((t) => Math.hypot(t.x - hole!.x, t.y - hole!.y))))) : 0;
     // New circuits read best from left to right with a little air between parts. Sensors and knobs go at the top, where their bodies have room.
     const upper = /^[a-e]/.test(h.ref.pin), row = h.ref.pin[0], wide = { ...box, left: box.left - 1, right: box.right + 1 };
     const cost = others.reduce((s, o) => s + overlap(box, o) * 40 + overlap(wide, o) * 4, 0) + covers * 20 + near * 3 + (high === upper ? 0 : 25) + (row === (high ? "b" : "g") ? 0 : 2) + (rotation === 0 ? 0 : 6) + Math.abs(h.x - 8) * 0.15;
-    if (!best || cost < best.cost) best = { part, cost };
+    if (touching) {
+      const key = legs.map(({ hole }) => hole!.strip).join(), was = fits.get(key);
+      if (!was || cost < was.cost) fits.set(key, { part, cost, touching });
+    } else if (!best || cost < best.cost) best = { part, cost };
   }
-  if (!best) return null;
-  const { part } = best;
-  return { ...doc, parts: n.move ? doc.parts.map((p) => (p.id === n.move ? part : p)) : [...doc.parts, part] };
+  const placed = (part: Part): ProjectDoc => ({ ...doc, parts: n.move ? doc.parts.map((p) => (p.id === n.move ? part : p)) : [...doc.parts, part] });
+  let out = best && placed(best.part), top = out ? worth(out) : worth(doc);
+  for (const { part } of [...fits.values()].sort((a, b) => b.touching - a.touching || a.cost - b.cost).slice(0, TRIES)) {
+    const d = placed(part), w = worth(d);
+    if (w > top) [out, top] = [d, w];
+  }
+  return out;
 }
 
 /** Joins two connections with the shortest wire that is easy to reach. */
@@ -90,15 +113,21 @@ function link(doc: ProjectDoc, [a, b]: [PinRef, PinRef], instead?: string): Proj
 const FIRST = new Set(["led-reversed", "light-stuck"]);
 /** The bench with the next part or wire in place, or null when there is nothing to draw. */
 export function show(goal: Goal, doc: ProjectDoc): ProjectDoc | null {
-  if (!boardPart(doc)) return null;
+  const board = boardPart(doc);
+  if (!board) return null;
+  if (!doc.parts.some((p) => findDef(p.type)?.isBreadboard)) {
+    const fresh = newProjectDoc(board.type).parts.find((p) => findDef(p.type)?.isBreadboard);
+    return fresh ? { ...doc, parts: [fresh, ...doc.parts] } : null;
+  }
+  const n = "on" in goal ? need(goal, doc) : null, mine = n && draw(doc, n);
   const wrong = coach(doc).find((a) => a.kind === "danger" || FIRST.has(a.rule));
+  // A missing wire can be the whole danger. Then the lab's own next step beats general advice.
+  if (mine && wrong?.kind === "danger" && worth(mine) >= 0) return mine;
   const move = wrong?.moves.find((m) => m.doc.parts !== doc.parts || m.doc.wires !== doc.wires);
   if (move) return move.doc;
-  if ("run" in goal) {
-    if (goal.run !== "dimmer") return null;
-    const r = doc.parts.find((p) => p.type === "resistor");
-    return r ? setProp(doc, r.id, "ohms", 1000) : null;
-  }
-  const n = need(goal, doc);
-  return !n ? null : "place" in n ? put(doc, n) : "join" in n ? link(doc, n.join, n.instead) : { ...doc, parts: doc.parts.map((p) => (p.id === n.set ? { ...p, props: { ...p.props, ...n.props } } : p)) };
+  if (!("run" in goal)) return mine;
+  const r = goal.run === "dimmer" && doc.parts.find((p) => p.type === "resistor");
+  return r ? setProp(doc, r.id, "ohms", 1000) : null;
 }
+const draw = (doc: ProjectDoc, n: Need): ProjectDoc | null =>
+  "place" in n ? put(doc, n) : "join" in n ? link(doc, n.join, n.instead) : { ...doc, parts: doc.parts.map((p) => (p.id === n.set ? { ...p, props: { ...p.props, ...n.props } } : p)) };

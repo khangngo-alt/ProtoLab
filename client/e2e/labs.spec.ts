@@ -67,3 +67,20 @@ test("progress made as a guest moves into a new account", async ({ page }) => {
   await page.getByLabel("Email").fill(`lab${crypto.randomUUID()}@example.com`); await page.getByLabel("Password").fill("correct horse"); await page.getByRole("button", { name: "Create account" }).click();
   await page.getByRole("button", { name: "Move to my account" }).click(); await expect(page.locator("[data-lab=button]")).toContainText("1 of 5 steps"); await page.getByRole("button", { name: "Continue Button light" }).click(); await ready(page); await ticked(page, "button");
 });
+
+test("deleting something takes the lab back to that step, and undo or the help brings it forward", async ({ page }) => {
+  await guest(page); await start(page, "Light an LED", "Arduino Uno R3"); await place(page, "LED", hole(14, "g")[0] + 0.5, hole(14, "g")[1] - 1.15); await ticked(page, "led");
+  await place(page, "Resistor", hole(10, "i")[0] + 2, hole(10, "i")[1]); await ticked(page, "resistor"); await expect(page.getByTestId("lab-panel")).toContainText("2 of 6 steps");
+  await page.locator("[data-type=led]").click({ force: true }); await page.keyboard.press("Delete"); await ticked(page, "led", false); await ticked(page, "resistor", false);
+  await expect(step(page, "led").getByTestId("lab-back")).toContainText("The LED is missing. Put it back, or undo your last change."); await shot(page, "lab-back");
+  await page.getByRole("button", { name: /^Undo/ }).click(); await ticked(page, "led"); await ticked(page, "resistor"); await expect(page.getByTestId("lab-back")).toHaveCount(0);
+});
+
+test("losing a wire while the board runs reopens the code steps too, and moving one doesn't flicker", async ({ page }) => {
+  await guest(page); await start(page, "Make it blink", "Raspberry Pi Pico"); await showMe(page, "pin"); await page.locator("[data-wire]").first().click({ force: true }); await page.keyboard.press("Delete");
+  await showMe(page, "pin"); await follow(page); await ticked(page, "pin");
+  await write(page, "a.py", "from machine import Pin\nimport time\nled = Pin(15, Pin.OUT)\nwhile True:\n    led.toggle()\n    time.sleep(1)\n"); await run(page); await ticked(page, "blink");
+  const flips = await page.evaluate(() => { const w = window as unknown as { flips: number }; w.flips = 0; new MutationObserver((all) => { w.flips += all.length; }).observe(document.querySelector("[data-step=pin]")!, { attributes: true, attributeFilter: ["data-done"] }); return w.flips; }); expect(flips).toBe(0);
+  await page.locator("[data-wire]").last().click({ force: true }); await page.keyboard.press("Delete"); await ticked(page, "pin", false); await ticked(page, "on", false); await ticked(page, "blink", false); await expect(step(page, "pin").getByTestId("lab-back")).toContainText("Nothing joins the resistor to GP15."); await shot(page, "lab-back-running");
+  await showMe(page, "pin"); await follow(page); await ticked(page, "pin"); await ticked(page, "blink"); expect(await page.evaluate(() => (window as unknown as { flips: number }).flips)).toBe(2);
+});

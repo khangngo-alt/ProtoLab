@@ -5,7 +5,7 @@ import { matchCode, speak } from "../lib/starter";
 import type { ProjectStore } from "../storage/types";
 
 /** Ticks in a Guided Lab belong to one board. Another board has steps of its own, so they are all checked again. */
-const sameBoard = (next: ProjectDoc, was: ProjectDoc): ProjectDoc => (next.lab?.done.length && boardOf(next) && boardOf(was) && boardOf(next) !== boardOf(was) ? { ...next, lab: { ...next.lab, done: [] } } : next);
+const sameBoard = (next: ProjectDoc, was: ProjectDoc): ProjectDoc => ((next.lab?.done.length || next.lab?.finished) && boardOf(next) && boardOf(was) && boardOf(next) !== boardOf(was) ? { ...next, lab: { id: next.lab.id, done: [] } } : next);
 const HISTORY = 100;
 type Saved = { name: string; doc: ProjectDoc };
 interface ProjectState {
@@ -19,8 +19,8 @@ interface ProjectState {
   /** Marks the state before a drag as one undo step. */
   checkpoint(): void;
   setCode(content: string): void;
-  /** Ticks steps of a Guided Lab. It isn't something to undo. */
-  tick(steps: string[]): void;
+  /** Says which steps of a Guided Lab hold now. It isn't something to undo. A finished lab stays finished. */
+  setSteps(done: string[], finished?: boolean): void;
   undo(): void; redo(): void;
   select(id: string | null): void;
   keepMine(): void;
@@ -70,10 +70,10 @@ export const useProject = create<ProjectState>((set, get) => {
       set({ doc: { ...doc, files: [{ ...doc.files[0], content }, ...doc.files.slice(1)] } });
       changed();
     },
-    tick(steps) {
-      const { doc } = get(), fresh = steps.filter((x) => !doc?.lab?.done.includes(x));
-      if (!doc?.lab || !fresh.length) return;
-      set({ doc: { ...doc, lab: { ...doc.lab, done: [...doc.lab.done, ...fresh] } } });
+    setSteps(done, finished = false) {
+      const { doc } = get(), lab = doc?.lab;
+      if (!doc || !lab || (done.length === lab.done.length && done.every((x) => lab.done.includes(x)) && (lab.finished || !finished))) return;
+      set({ doc: { ...doc, lab: { ...lab, done, ...(finished && { finished }) } } });
       changed();
     },
     undo: () => travel("past", "future"),

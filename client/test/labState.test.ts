@@ -26,14 +26,18 @@ describe("ticks", () => {
   const open = (d: ProjectDoc) => s().open({ id: "p", name: "P", doc: d, revision: 0, updatedAt: "", board: null, preview: { parts: [], wires: [] } }, store);
   beforeEach(() => open(bareLab("light", "arduino-uno")));
   test("stay through edits, undo and redo, and aren't a step to undo", () => {
-    s().edit((d) => ({ ...d, wires: [...d.wires] })); s().tick(["led"]); s().tick(["led", "resistor"]); expect(doc().lab!.done).toEqual(["led", "resistor"]); expect(s().past).toHaveLength(1);
+    s().edit((d) => ({ ...d, wires: [...d.wires] })); s().setSteps(["led"]); s().setSteps(["led", "resistor"]); expect(doc().lab!.done).toEqual(["led", "resistor"]); expect(s().past).toHaveLength(1);
     s().undo(); expect(doc().lab!.done).toEqual(["led", "resistor"]); s().redo(); expect(doc().lab!.done).toEqual(["led", "resistor"]);
   });
   test("start again on another board, and don't come back by undoing", () => {
-    s().tick(["led"]); s().edit((d) => swapBoard(d, "raspberry-pi-pico").doc); expect(doc().lab).toEqual({ id: "light", done: [] }); s().tick(["led"]); s().undo(); expect(doc().lab!.done).toEqual([]);
+    s().setSteps(["led"]); s().edit((d) => swapBoard(d, "raspberry-pi-pico").doc); expect(doc().lab).toEqual({ id: "light", done: [] }); s().setSteps(["led"]); s().undo(); expect(doc().lab!.done).toEqual([]);
   });
-  test("mean nothing outside a lab", () => { const { lab: _lab, ...plain } = bareLab("light", "arduino-uno"); open(plain); const was = doc(); s().tick(["led"]); expect(doc()).toBe(was); });
-  test("are part of an exported project", () => { s().tick(["led"]); expect(parseProject(exportProject("P", doc())).doc.lab).toEqual({ id: "light", done: ["led"] }); });
+  test("can be taken back, while a finished lab stays finished until the board changes", () => {
+    s().setSteps(["led", "resistor"], true); s().setSteps(["led"]); expect(doc().lab).toEqual({ id: "light", done: ["led"], finished: true }); const was = doc(); s().setSteps(["led"], false); expect(doc()).toBe(was);
+    s().setSteps([]); s().edit((d) => swapBoard(d, "raspberry-pi-pico").doc); expect(doc().lab).toEqual({ id: "light", done: [] });
+  });
+  test("mean nothing outside a lab", () => { const { lab: _lab, ...plain } = bareLab("light", "arduino-uno"); open(plain); const was = doc(); s().setSteps(["led"]); expect(doc()).toBe(was); });
+  test("are part of an exported project", () => { s().setSteps(["led"]); expect(parseProject(exportProject("P", doc())).doc.lab).toEqual({ id: "light", done: ["led"] }); });
 });
 
 describe("a guest's progress", () => {

@@ -7,18 +7,19 @@ import { stepsOf, type Goal } from "./labs";
 import { LIT_A, need, resting } from "./wiring";
 
 /** `saw` tells the student what happened when it isn't right yet. */
-export interface Result { ok: boolean; saw?: string }
+export interface Result { ok: boolean; saw?: string; /** The code stopped or never settled, so this says nothing about what it does. */ unsure?: boolean }
 const yes: Result = { ok: true }, no = (saw?: string): Result => ({ ok: false, ...(saw && { saw }) });
 const LIT = 0.02, STEP = 10;
 /** Real time a check may take. Code can be written that gives the simulator endless work. */
-const PATIENCE_MS = 4000;
+const PATIENCE_MS = 4000, LESS_PATIENCE_MS = 1500;
+let patience = PATIENCE_MS;
 class TooSlow extends Error {}
 class Broken extends Error {}
 
 /** Runs the student's project out of sight and watches it. */
 class Watch {
   private readonly sim: Simulation;
-  private readonly until = performance.now() + PATIENCE_MS;
+  private readonly until = performance.now() + patience;
   readonly leds: string[];
   private text = "";
   constructor(doc: ProjectDoc) { this.sim = new Simulation(doc); this.leds = doc.parts.filter((p) => p.type === "led").map((p) => p.id); }
@@ -60,7 +61,7 @@ function behaves(run: Extract<Goal, { run: string }>["run"], doc: ProjectDoc): R
       if (amps < LIT_A) return no(run === "dimmer" ? "Now the LED is too dim to see. Try 1k." : "The board is on, but no current is flowing through the LED.");
       return run === "lit" || amps < 0.0045 ? yes : no("The LED is as bright as before.");
     }
-    case "turnsOn": { if (!onPin(doc)) return no(UNWIRED); const w = new Watch(doc); let lit = false; w.go(2000, () => { lit ||= w.lit; }); return lit ? yes : no(`The code ran, but the LED never came on. ${CODE_PIN}`); }
+    case "turnsOn": { if (!onPin(doc)) return no(UNWIRED); const w = new Watch(doc); let lit = false; for (let t = 0; t < 2000 && !lit; t += STEP) w.go(STEP, () => { lit ||= w.lit; }); return lit ? yes : no(`The code ran, but the LED never came on. ${CODE_PIN}`); }
     case "blinks": case "blinksFast": {
       if (!onPin(doc)) return no(UNWIRED);
       const b = blinking(new Watch(doc));
@@ -114,20 +115,36 @@ export function checkGoal(goal: Goal, doc: ProjectDoc): Result {
   if ("on" in goal) return need(goal, doc) ? no() : yes;
   try { return behaves(goal.run, doc); }
   catch (e) {
-    if (e instanceof Broken) return no(e.message);
-    if (e instanceof TooSlow) return no("Your code keeps the board so busy that I couldn't check it. Add a short wait to the loop.");
+    if (e instanceof Broken) return { ...no(e.message), unsure: true };
+    if (e instanceof TooSlow) return { ...no("Your code keeps the board so busy that I couldn't check it. Add a short wait to the loop."), unsure: true };
     throw e;
   }
 }
-/** Checks what isn't ticked yet. Steps with code are only checked while the student has the board running, in order, until one fails. */
+/** Whether the code file has no instructions left in it. */
+export const isBlank = (code: string, language: string) =>
+  !(language === "python" ? code.replace(/#.*/g, "") : code.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").replace(/void\s+(setup|loop)\s*\(\s*\)\s*\{\s*\}/g, "")).trim();
+
+/**
+ * Every step that holds right now. Wiring is read off the bench. Steps that need Run hold up to the furthest one the program really does,
+ * since a later step may undo an earlier one, and only while all the wiring before them holds. With nothing running, they stay as they were.
+ */
 export function checkLab(doc: ProjectDoc, running: boolean): { done: string[]; saw?: { step: string; text: string } } {
-  const ticked = new Set(doc.lab?.done), done: string[] = []; let saw: { step: string; text: string } | undefined;
-  const open = stepsOf(doc).filter((s) => !ticked.has(s.id));
-  for (const s of open) if ("on" in s.goal && checkGoal(s.goal, doc).ok) done.push(s.id);
-  if (running) for (const s of open) {
-    if (!("run" in s.goal)) { if (!done.includes(s.id)) break; continue; }
-    const r = checkGoal(s.goal, doc);
-    if (r.ok) done.push(s.id); else { if (r.saw) saw = { step: s.id, text: r.saw }; break; }
-  }
-  return { done, ...(saw && { saw }) };
+  const steps = stepsOf(doc), ticked = new Set(doc.lab?.done), wired = new Set(steps.filter((s) => "on" in s.goal && checkGoal(s.goal, doc).ok).map((s) => s.id));
+  const runs = steps.filter((s) => "run" in s.goal), done = (held: string[]) => steps.filter((s) => wired.has(s.id) || held.includes(s.id)).map((s) => s.id);
+  // Whoever finished is free to change the code. The lab even asks for it.
+  if (steps.length && (doc.lab?.finished || steps.every((s) => ticked.has(s.id)))) return { done: done(runs.map((s) => s.id)) };
+  const gap = steps.findIndex((s) => "on" in s.goal && !wired.has(s.id)), able = gap < 0 ? runs : runs.filter((s) => steps.indexOf(s) < gap);
+  const { content, language } = doc.files[0], blank = steps.some((s) => s.code) && isBlank(content, language), before = blank ? [] : able.filter((s) => ticked.has(s.id));
+  if (!running || !able.length) return { done: done(before.map((s) => s.id)) };
+  let far = able.length - 1, unsure = -1, saw: { step: string; text: string } | undefined;
+  try {
+    for (; far >= 0; far--) {
+      const s = able[far], r = checkGoal(s.goal, doc);
+      if (r.ok) break;
+      saw = r.saw ? { step: s.id, text: r.saw } : undefined;
+      if (r.unsure) { patience = LESS_PATIENCE_MS; if (before.includes(s)) unsure = Math.max(unsure, far); }
+    }
+  } finally { patience = PATIENCE_MS; }
+  if (unsure > far) { far = unsure; if (saw && able[far + 1]) saw = { ...saw, step: able[far + 1].id }; }
+  return { done: done(able.slice(0, far + 1).map((s) => s.id)), ...(saw && { saw }) };
 }

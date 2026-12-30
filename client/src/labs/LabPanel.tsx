@@ -1,22 +1,25 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { ArrowRight, Check, Code, Eye, Lightbulb } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Move } from "../circuit/coach";
 import { hasBoard, kitOf } from "./boards";
 import { LABS, labNumber, type Step } from "./labs";
+import { missing } from "./missing";
 import { show } from "./show";
 import type { LabView } from "./useLab";
 
 interface Props { view: LabView; doc: ProjectDoc; running: boolean; shown: Move | null; onShow(m: Move | null): void; onNext(lab: string): void; onLeave(): void }
 /** The Lab tab: one open step at a time, with help that gets clearer each time it is asked for. */
 export function LabPanel({ view, doc, running, shown, onShow, onNext, onLeave }: Props) {
-  const { lab, steps, done, saw, checking } = view, n = labNumber(lab.id), count = steps.filter((s) => done.has(s.id)).length, finished = count === steps.length;
+  const { lab, steps, done, saw, checking, reopened, finished } = view, n = labNumber(lab.id), count = steps.filter((s) => done.has(s.id)).length;
   const current = steps.find((s) => !done.has(s.id))?.id ?? null;
   const [picked, setPicked] = useState<string | null>(null);
   /** How many times help was asked for, by step. */
   const [help, setHelp] = useState<Record<string, number>>({});
   // Whatever was opened to read again closes when the lab moves on.
   useEffect(() => setPicked(null), [current]);
+  const back = current !== null && reopened.has(current), list = useRef<HTMLOListElement>(null);
+  useEffect(() => { if (back) list.current?.querySelector(`[data-step="${current}"]`)?.scrollIntoView({ block: "nearest" }); }, [back, current]);
   const open = picked ?? current, end = useRef<HTMLElement>(null);
   useEffect(() => { if (finished) end.current?.scrollIntoView({ block: "nearest" }); }, [finished]);
   if (!hasBoard(doc)) return <p className="p-4 text-sm">This lab needs a board. Add one from the parts list, and its steps will show up here.</p>;
@@ -39,7 +42,7 @@ export function LabPanel({ view, doc, running, shown, onShow, onNext, onLeave }:
           </div>
         </section>
       )}
-      <ol className="border-t border-line" aria-live="polite">
+      <ol ref={list} className="border-t border-line" aria-live="polite">
         {steps.map((s, i) => {
           const ok = done.has(s.id), is = open === s.id;
           return (
@@ -48,7 +51,7 @@ export function LabPanel({ view, doc, running, shown, onShow, onNext, onLeave }:
                 <span className={`grid size-5 shrink-0 place-items-center rounded-full text-xs ${ok ? "bg-live text-bench" : s.id === current ? "bg-amber font-semibold text-bench" : "border border-line text-mute"}`}>{ok ? <Check className="size-3.5" aria-label="Done" /> : i + 1}</span>
                 <span className={ok ? "text-mute" : s.id === current ? "font-medium" : "text-mute"}>{s.title}</span>
               </button></h3>
-              {is && <Open s={s} ok={ok} doc={doc} level={help[s.id] ?? 0} more={(l) => setHelp({ ...help, [s.id]: l })} saw={saw?.step === s.id ? saw.text : undefined} checking={checking && s.id === current && "run" in s.goal} running={running} shown={shown} onShow={onShow} />}
+              {is && <Open s={s} ok={ok} back={reopened.has(s.id)} doc={doc} level={help[s.id] ?? 0} more={(l) => setHelp({ ...help, [s.id]: l })} saw={saw?.step === s.id ? saw.text : undefined} checking={checking && s.id === current && "run" in s.goal} running={running} shown={shown} onShow={onShow} />}
             </li>
           );
         })}
@@ -57,13 +60,15 @@ export function LabPanel({ view, doc, running, shown, onShow, onNext, onLeave }:
   );
 }
 
-function Open({ s, ok, doc, level, more, saw, checking, running, shown, onShow }: { s: Step; ok: boolean; doc: ProjectDoc; level: number; more(level: number): void; saw?: string; checking: boolean; running: boolean; shown: Move | null; onShow(m: Move | null): void }) {
+function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, onShow }: { s: Step; ok: boolean; back: boolean; doc: ProjectDoc; level: number; more(level: number): void; saw?: string; checking: boolean; running: boolean; shown: Move | null; onShow(m: Move | null): void }) {
   const [stuck, setStuck] = useState(false);
   useEffect(() => setStuck(false), [doc]);
+  const gone = useMemo(() => (back && !ok ? missing(s.goal, doc) : ""), [back, ok, s.goal, doc]);
   const draws = "on" in s.goal || s.goal.run === "dimmer", showing = shown?.label === s.id;
   const point = () => { if (showing) return onShow(null); const next = show(s.goal, doc); if (next) onShow({ label: s.id, doc: next }); else setStuck(true); };
   return (
     <div className="px-4 pb-3.5 pl-11.5 text-sm">
+      {!ok && back && !saw && !checking && <p data-testid="lab-back" className="mb-2.5 rounded-md bg-amber/12 px-3 py-2 text-amber">{"on" in s.goal ? `This step was done, but something has changed. ${gone} Put it back, or undo your last change.` : "This worked until something changed. Press Run to check it again."}</p>}
       <p>{s.how}</p>
       <p className="mt-1.5 text-mute">{s.why}</p>
       {!ok && saw && <p data-testid="lab-saw" className="mt-2.5 rounded-md bg-amber/12 px-3 py-2 text-amber">{saw}</p>}

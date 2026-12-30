@@ -97,7 +97,7 @@ describe("ticking a whole lab", () => {
   test("wiring ticks straight away, code only while the board runs, and one failure stops the rest", () => {
     const d = finished("blink"), slow = code(d, stepsOf(d)[2].code!);
     expect(checkLab(slow, false).done).toEqual(["pin"]); const r = checkLab(slow, true); expect(r.done).toEqual(["pin", "on", "blink"]); expect(r.saw).toMatchObject({ step: "fast" });
-    expect(checkLab({ ...slow, lab: { id: "blink", done: ["pin", "on"] } }, true).done).toEqual(["blink"]);
+    expect(checkLab({ ...slow, lab: { id: "blink", done: ["pin", "on"] } }, true).done).toEqual(["pin", "on", "blink"]);
   });
   test("an unknown lab, or none, has no steps", () => { expect(checkLab({ ...finished("light"), lab: { id: "gone", done: [] } }, true)).toEqual({ done: [] }); });
   test("without a board nothing is ticked and nothing breaks", () => { const d = finished("light"), bare = { ...d, parts: d.parts.filter((p) => p.type !== "arduino-uno"), wires: [] }; expect(checkLab(bare, true).done).toEqual([]); expect(show({ on: "power" }, bare)).toBeNull(); });
