@@ -9,9 +9,11 @@ import { Logo, messageOf } from "../lib/Logo";
 import { newProjectDoc } from "../lib/starter";
 import { LEVELS, TEMPLATES } from "../lib/templates";
 import { findDef } from "../parts/registry";
+import { openExample } from "../explain/open";
 import { startLab } from "../labs/open";
 import { Labs } from "./Labs";
 import { NewProject } from "./NewProject";
+import { PartsLibrary } from "./PartsLibrary";
 import { Preview } from "./Preview";
 
 function ago(iso: string) {
@@ -100,6 +102,7 @@ export function Dashboard() {
         {projects?.map((p) => <Tile key={p.id} p={p} busy={busy} rename={rename} duplicate={duplicate} remove={remove} />)}
       </ul>
       <Labs progress={labs} projects={projects ?? []} busy={busy} start={(lab, board) => void act(async () => { go(`/project/${await startLab(store, lab, board)}`); })} resume={(p) => go(`/project/${p}`)} />
+      <PartsLibrary busy={busy} tryIt={(type, board) => void act(async () => { go(`/project/${await openExample(store, type, board)}`, { state: { explain: type } }); })} />
       <section className="mt-14 border-t border-line pt-8 pb-12">
         <h2 className="text-lg font-semibold">Start from a template</h2>
         <p className="mt-1 max-w-prose text-sm text-mute">Each one is finished and works. The level says how hard it is to wire by yourself, so to test what you know, start with an empty bench and build one from memory.</p>

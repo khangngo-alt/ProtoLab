@@ -1,4 +1,4 @@
-import { RotateCw, Trash2 } from "lucide-react";
+import { Info, RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PropField } from "../parts/types";
 import { defOf } from "../parts/registry";
@@ -9,7 +9,7 @@ import { ROOM_LIGHT } from "../parts/ldr";
 import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
 
-export function Inspector() {
+export function Inspector({ explain }: { explain(type: string): void }) {
   const { doc, selected, edit, select } = useProject();
   const part = doc?.parts.find((p) => p.id === selected), wire = doc?.wires.find((w) => w.id === selected);
   if (!part && !wire) return null;
@@ -30,6 +30,7 @@ export function Inspector() {
   return (
     <Shell title={def.name} actions={<><button className="btn btn-bare px-2" title="Rotate (R)" aria-label="Rotate" onClick={() => edit((d) => rotatePart(d, id))}><RotateCw className="size-4" /></button>{remove}</>}>
       <p className="text-xs text-mute">{def.summary}</p>
+      <button className="btn btn-quiet h-8 justify-center" onClick={() => explain(def.type)}><Info className="size-4" />Explain this</button>
       {def.fields.map((f) => f.kind === "ohms"
         ? <OhmsField key={id + f.key} label={f.label} ohms={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
         : f.kind === "press" ? <PressField key={id + f.key} f={f} id={id} />

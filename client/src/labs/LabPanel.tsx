@@ -2,6 +2,7 @@ import type { ProjectDoc } from "@protolab/shared";
 import { ArrowRight, Check, ClipboardPaste, Code, Copy, Eye, Lightbulb } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Move } from "../circuit/coach";
+import { defOf } from "../parts/registry";
 import { hasBoard, kitOf } from "./boards";
 import { LABS, labNumber, type Step } from "./labs";
 import { missing } from "./missing";
@@ -9,9 +10,9 @@ import { show } from "./show";
 import type { LabView } from "./useLab";
 import { codeFor } from "./wired";
 
-interface Props { view: LabView; doc: ProjectDoc; running: boolean; shown: Move | null; onShow(m: Move | null): void; /** Puts this program in the editor. */ onCode(code: string): void; onNext(lab: string): void; onLeave(): void }
+interface Props { view: LabView; doc: ProjectDoc; running: boolean; shown: Move | null; onShow(m: Move | null): void; /** Puts this program in the editor. */ onCode(code: string): void; onNext(lab: string): void; onLeave(): void; /** Opens a part's page. */ explain(type: string): void }
 /** The Lab tab: one open step at a time, with help that gets clearer each time it is asked for. */
-export function LabPanel({ view, doc, running, shown, onShow, onCode, onNext, onLeave }: Props) {
+export function LabPanel({ view, doc, running, shown, onShow, onCode, onNext, onLeave, explain }: Props) {
   const { lab, steps, done, saw, checking, reopened, finished } = view, n = labNumber(lab.id), count = steps.filter((s) => done.has(s.id)).length;
   const current = steps.find((s) => !done.has(s.id))?.id ?? null;
   const [picked, setPicked] = useState<string | null>(null);
@@ -52,7 +53,7 @@ export function LabPanel({ view, doc, running, shown, onShow, onCode, onNext, on
                 <span className={`grid size-5 shrink-0 place-items-center rounded-full text-xs ${ok ? "bg-live text-bench" : s.id === current ? "bg-amber font-semibold text-bench" : "border border-line text-mute"}`}>{ok ? <Check className="size-3.5" aria-label="Done" /> : i + 1}</span>
                 <span className={ok ? "text-mute" : s.id === current ? "font-medium" : "text-mute"}>{s.title}</span>
               </button></h3>
-              {is && <Open s={s} ok={ok} back={reopened.has(s.id)} doc={doc} level={help[s.id] ?? 0} more={(l) => setHelp({ ...help, [s.id]: l })} saw={saw?.step === s.id ? saw.text : undefined} checking={checking && s.id === current && "run" in s.goal} running={running} shown={shown} onShow={onShow} onCode={onCode} />}
+              {is && <Open s={s} ok={ok} back={reopened.has(s.id)} doc={doc} level={help[s.id] ?? 0} more={(l) => setHelp({ ...help, [s.id]: l })} saw={saw?.step === s.id ? saw.text : undefined} checking={checking && s.id === current && "run" in s.goal} running={running} shown={shown} onShow={onShow} onCode={onCode} explain={explain} />}
             </li>
           );
         })}
@@ -61,10 +62,14 @@ export function LabPanel({ view, doc, running, shown, onShow, onCode, onNext, on
   );
 }
 
-function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, onShow, onCode }: { s: Step; ok: boolean; back: boolean; doc: ProjectDoc; level: number; more(level: number): void; saw?: string; checking: boolean; running: boolean; shown: Move | null; onShow(m: Move | null): void; onCode(code: string): void }) {
+/** The part each of these steps adds, for its "What is this?" link. */
+const ADDS: Partial<Record<string, string>> = { led: "led", join: "resistor", button: "pushbutton", knob: "potentiometer", chip: "mcp3008", sonar: "hc-sr04", sound: "buzzer-passive" };
+const a = (name: string) => `${/^([aeio]|LED)/i.test(name) ? "an" : "a"} ${name}`;
+function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, onShow, onCode, explain }: { s: Step; explain(type: string): void; ok: boolean; back: boolean; doc: ProjectDoc; level: number; more(level: number): void; saw?: string; checking: boolean; running: boolean; shown: Move | null; onShow(m: Move | null): void; onCode(code: string): void }) {
   const [stuck, setStuck] = useState(false);
   useEffect(() => setStuck(false), [doc]);
   const gone = useMemo(() => (back && !ok ? missing(s.goal, doc) : ""), [back, ok, s.goal, doc]);
+  const part = "on" in s.goal ? ADDS[s.goal.on] : undefined;
   const draws = "on" in s.goal || s.goal.run === "dimmer", showing = shown?.label === s.id;
   const point = () => { if (showing) return onShow(null); const next = show(s.goal, doc); if (next) onShow({ label: s.id, doc: next }); else setStuck(true); };
   return (
@@ -72,6 +77,7 @@ function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, on
       {!ok && back && !saw && !checking && <p data-testid="lab-back" className="mb-2.5 rounded-md bg-amber/12 px-3 py-2 text-amber">{"on" in s.goal ? `This step was done, but something has changed. ${gone} Put it back, or undo your last change.` : "This worked until something changed. Press Run to check it again."}</p>}
       <p>{s.how}</p>
       <p className="mt-1.5 text-mute">{s.why}</p>
+      {part && <button className="mt-1.5 text-amber hover:underline" onClick={() => explain(part)}>What is {a(defOf(part).spoken ?? defOf(part).name.toLowerCase())}?</button>}
       {!ok && saw && <p data-testid="lab-saw" className="mt-2.5 rounded-md bg-amber/12 px-3 py-2 text-amber">{saw}</p>}
       {!ok && checking && !saw && <p className="mt-2.5 text-mute">Watching what your code does…</p>}
       {s.hints.slice(0, level).map((h, i) => <p key={h} data-hint={i + 1} className="mt-2.5 flex gap-2"><Lightbulb className="mt-0.5 size-4 shrink-0 text-amber" /><span>{h}</span></p>)}

@@ -34,7 +34,7 @@ const showLabel = (p: PlacedPin) => p.def.label ?? p.def.name;
 
 /** Parts that respond to being held down while the project runs. */
 const PRESSED = new Set(["pushbutton", "touch-pad"]);
-export function Workbench({ net, fault, hint, ghost, marked, swap }: { net: Netlist; /** Puts another board in place of the one on the bench. */ swap(type: string): void; fault: Marks; hint: Marks; ghost: ProjectDoc | null; marked: string | null }) {
+export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { explain(type: string): void; net: Netlist; /** Puts another board in place of the one on the bench. */ swap(type: string): void; fault: Marks; hint: Marks; ghost: ProjectDoc | null; marked: string | null }) {
   const { doc: maybeDoc, selected, select, edit, checkpoint, undo, redo, past, future } = useProject();
   const doc = maybeDoc!;
   const { status, snapshot, act, interact } = useSim();
@@ -271,7 +271,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap }: { net: Netl
       )}
       {draft && <p className="absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-amber px-3 py-1.5 text-sm font-medium text-bench">Click another pin to connect. Click empty space to bend the wire. Esc cancels.</p>}
       {moving && <p className="absolute top-3 left-1/2 -translate-x-1/2 rounded-md bg-amber px-3 py-1.5 text-sm font-medium text-bench">Let go on a pin or hole to plug it in. Esc cancels.</p>}
-      <Inspector />
+      <Inspector explain={explain} />
       {meter && <Meter doc={doc} net={net} probes={probes} placing={placing} pressed={pressed} place={setPlacing} close={toggleMeter} />}
       <div className="absolute right-3 bottom-3 flex rounded-md border border-line bg-panel p-0.5">
         <button className={`btn px-2 ${meter ? "bg-raised text-amber" : "btn-bare"}`} aria-pressed={meter} onClick={toggleMeter}><Gauge className="size-4" />Multimeter</button>
