@@ -34,7 +34,14 @@ export const ProjectDocSchema = z.object({
   parts: z.array(PartSchema).max(500),
   wires: z.array(WireSchema).max(2000),
   files: z.array(CodeFileSchema).min(1).max(20),
+  /** Set when the project is a Guided Lab: which one, and the steps already ticked. */
+  lab: z.object({ id: z.string().min(1).max(40), done: z.array(z.string().max(40)).max(40) }).optional(),
 });
+
+/** How far someone got in one Guided Lab. `project` is the one they last worked in. */
+export const LabProgressSchema = z.object({ project: id, done: z.number().int().min(0).max(40), total: z.number().int().min(1).max(40), finished: z.boolean() });
+export type LabProgress = z.infer<typeof LabProgressSchema>;
+export const LabIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
 export type PinRef = z.infer<typeof PinRefSchema>;
 export type Part = z.infer<typeof PartSchema>;
