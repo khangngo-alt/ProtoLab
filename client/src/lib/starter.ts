@@ -1,4 +1,5 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
+import { labStart } from "../labs/code";
 import { boardPart, boardSpec } from "../parts/registry";
 import type { Board, Language } from "../parts/types";
 
@@ -59,6 +60,13 @@ const part = (id: string, type: string, x: number, y: number, props: Part["props
 const file = (content: string): ProjectDoc["files"] => [{ name: "sketch.ino", language: "cpp", content }];
 export const starter = (board: Board, language = board.language): ProjectDoc["files"][number] => ({ name: language === "python" ? "main.py" : "sketch.ino", language, content: STARTERS[board.chip][language]! });
 
+const LAB_ORDER = ["light", "blink", "button", "knob", "parking"];
+/** The first program for this project in this language. A Guided Lab gets its own, because a finished blink would give the answer away. */
+export const firstFile = (doc: Pick<ProjectDoc, "lab">, board: Board, language: Language): ProjectDoc["files"][number] => {
+  const file = starter(board, language), n = LAB_ORDER.indexOf(doc.lab?.id ?? "") + 1;
+  return n ? { ...file, content: labStart(n, language) } : file;
+};
+
 /** Small boards start out pushed into the breadboard, across its gap. */
 const START: Record<string, [id: string, x: number, y: number]> = { "arduino-uno": ["uno", 0, 0], "arduino-nano": ["nano", -1, -18], "raspberry-pi-pico": ["pico", -1, -19], "esp32-devkit": ["esp32", -1, -20], "raspberry-pi-4": ["pi", 0, 0] };
 export function newProjectDoc(board = "arduino-uno"): ProjectDoc {
@@ -80,7 +88,7 @@ export function speak(doc: ProjectDoc, language: Language): ProjectDoc {
   const board = boardSpec(boardPart(doc)?.type);
   if (!board?.languages.includes(language) || doc.files[0].language === language) return doc;
   const kept = doc.files.find((f) => f.language === language);
-  return matchCode({ ...doc, files: [kept ?? starter(board, language), ...doc.files.filter((f) => f !== kept)] });
+  return matchCode({ ...doc, files: [kept ?? firstFile(doc, board, language), ...doc.files.filter((f) => f !== kept)] });
 }
 
 const wire = (id: string, from: string, to: string, color: string, bends: Wire["bends"]): Wire => {

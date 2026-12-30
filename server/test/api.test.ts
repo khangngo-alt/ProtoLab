@@ -142,3 +142,24 @@ describe("checkpoints", () => {
     expect((await agent.post(`/api/projects/${id}/checkpoints`).send({ name: "one more", doc }).expect(400)).body.error).toMatch(/20/);
   });
 });
+
+describe("lab progress", () => {
+  const p = { project: "p1", done: 2, total: 6, finished: false };
+  test("is kept per person, and nobody sees or changes another's", async () => {
+    const a = await signedIn(), b = await signedIn();
+    await a.agent.put("/api/labs/light").send(p).expect(204); expect((await a.agent.get("/api/labs").expect(200)).body).toEqual({ light: p }); expect((await b.agent.get("/api/labs")).body).toEqual({});
+    await b.agent.put("/api/labs/light").send({ ...p, done: 5 }).expect(204); expect((await a.agent.get("/api/labs")).body.light.done).toBe(2);
+    await request(app).get("/api/labs").expect(401); await request(app).put("/api/labs/light").send(p).expect(401);
+  });
+  test("a finished lab stays finished when it is started again", async () => {
+    const { agent } = await signedIn(); await agent.put("/api/labs/blink").send({ ...p, done: 6, finished: true }).expect(204); await agent.put("/api/labs/blink").send({ ...p, project: "p2", done: 0 }).expect(204);
+    expect((await agent.get("/api/labs")).body.blink).toEqual({ ...p, project: "p2", done: 0, finished: true });
+  });
+  test("nonsense is turned away", async () => {
+    const { agent } = await signedIn(); await agent.put("/api/labs/light").send({ ...p, done: -1 }).expect(400); await agent.put("/api/labs/light").send({}).expect(400); await agent.put("/api/labs/No%20Such").send(p).expect(400);
+  });
+  test("a project remembers its lab", async () => {
+    const { agent } = await signedIn(), lab = { id: "light", done: ["led"] }, made = await agent.post("/api/projects").send({ name: "Lab 1", doc: { ...doc, lab } }).expect(201);
+    expect((await agent.get(`/api/projects/${made.body.id}`)).body.doc.lab).toEqual(lab);
+  });
+});

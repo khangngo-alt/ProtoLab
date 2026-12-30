@@ -1,4 +1,4 @@
-import type { Checkpoint, Project, ProjectDoc, ProjectSummary, User } from "@protolab/shared";
+import type { Checkpoint, LabProgress, Project, ProjectDoc, ProjectSummary, User } from "@protolab/shared";
 import { ConflictError, type ProjectChange, type ProjectStore } from "./types";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -25,6 +25,8 @@ export class ApiStore implements ProjectStore {
   addCheckpoint = (id: string, name: string, doc: ProjectDoc) => call<Checkpoint>("POST", this.at(id), { name, doc });
   getCheckpoint = (id: string, c: string) => call<ProjectDoc>("GET", this.at(id, c));
   removeCheckpoint = (id: string, c: string) => call<void>("DELETE", this.at(id, c));
+  labs = () => call<Record<string, LabProgress>>("GET", "/labs");
+  saveLab = (lab: string, progress: LabProgress) => call<void>("PUT", `/labs/${encodeURIComponent(lab)}`, progress);
 }
 export const authApi = {
   me: () => call<{ user: User | null }>("GET", "/auth/me").then((r) => r.user),

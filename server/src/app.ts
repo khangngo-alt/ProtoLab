@@ -1,4 +1,4 @@
-import { CreateCheckpointSchema, CreateProjectSchema, CredentialsSchema, MAX_CHECKPOINTS, UpdateProjectSchema, boardOf, type Checkpoint, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
+import { CreateCheckpointSchema, CreateProjectSchema, CredentialsSchema, LabIdSchema, LabProgressSchema, MAX_CHECKPOINTS, UpdateProjectSchema, boardOf, type Checkpoint, type LabProgress, type Project, type ProjectDoc, type ProjectSummary } from "@protolab/shared";
 import bcrypt from "bcryptjs";
 import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -66,13 +66,14 @@ export function createApp({ db, jwtSecret, authLimit = 20, hashRounds = 12, secu
   auth.get("/me", async (req, res) => { res.json({ user: await sessionUser(req) }); });
   app.use("/api/auth", auth);
 
-  const projects = express.Router();
-  projects.use(async (req, res, next) => {
+  const signedIn = async (req: Request, res: Response, next: NextFunction) => {
     const user = await sessionUser(req);
     if (!user) throw new HttpError(401, "Log in to continue.");
     res.locals.userId = user.id;
     next();
-  });
+  };
+  const projects = express.Router();
+  projects.use(signedIn);
   type Row = { id: string; name: string; board: string | null; revision: number; updatedAt: Date; doc: string };
   const summary = (p: Row): ProjectSummary => {
     const { parts, wires } = JSON.parse(p.doc) as ProjectDoc;
@@ -134,6 +135,24 @@ export function createApp({ db, jwtSecret, authLimit = 20, hashRounds = 12, secu
     res.status(204).end();
   });
   app.use("/api/projects", projects);
+
+  const labs = express.Router();
+  labs.use(signedIn);
+  labs.get("/", async (_req, res) => {
+    const rows = await db.labProgress.findMany({ where: { userId: res.locals.userId } });
+    res.json(Object.fromEntries(rows.map((r) => [r.labId, JSON.parse(r.steps) as LabProgress])));
+  });
+  labs.put("/:lab", async (req, res) => {
+    const labId = LabIdSchema.parse(req.params.lab), progress = LabProgressSchema.parse(req.body), key = { userId: res.locals.userId as string, labId };
+    // Doing a lab again doesn't undo having finished it.
+    await db.$transaction(async (tx) => {
+      const was = await tx.labProgress.findUnique({ where: { userId_labId: key } });
+      const steps = JSON.stringify({ ...progress, finished: progress.finished || (!!was && (JSON.parse(was.steps) as LabProgress).finished) });
+      await tx.labProgress.upsert({ where: { userId_labId: key }, create: { ...key, steps }, update: { steps } });
+    });
+    res.status(204).end();
+  });
+  app.use("/api/labs", labs);
 
   app.use("/api", () => { throw new HttpError(404, "Not found"); });
   app.use((e: unknown, _req: Request, res: Response, _next: NextFunction) => {
