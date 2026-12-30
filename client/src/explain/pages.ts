@@ -308,7 +308,6 @@ export const PAGES: Record<string, Page> = {
   },
 };
 /** The page for a part. Every part has one. */
-export const pageOf = (type: string): Page | undefined => PAGES[type];
 /** The board this part's example uses when the student has `board`, or null when it uses none. */
 export function exampleBoard(type: string, board: string): string | null {
   if ([UNO, NANO, PICO, ESP, PI].includes(type)) return type;

@@ -11,8 +11,7 @@ import { ask } from "../../src/planner/steps";
 import { speak } from "../../src/lib/starter";
 import { setProp } from "../../src/workbench/edit";
 import { respond } from "../../src/ta/chat/respond";
-import { ideasOn } from "../../src/planner/ideas";
-import { PAIRS } from "./shared";
+import { PAIRS, ideasOn } from "./shared";
 
 const idea = (id: string): Idea => ideaOf(`plan-${id}`)!;
 const done = (id: string, board = "arduino-uno"): ProjectDoc => ({ ...finished(idea(id), board), lab: { id: `plan-${id}`, done: [] } });

@@ -58,9 +58,11 @@ export function Dashboard() {
     try { await job(); } catch (e) { setError(messageOf(e)); } finally { setBusy(false); }
   };
   const create = (name: string, doc: ProjectDoc) => act(async () => { const p = await store.create(name, doc); go(`/project/${p.id}${doc.shapes?.length ? "?view=3d" : ""}`); });
-  const importFile = () => act(async () => {
-    const f = await pickFile(".json,application/json");
-    if (!f) return;
+  const importFile = async () => {
+    // The page stays usable while the file is being chosen, so that nothing is stuck if the browser never answers.
+    const f = await pickFile(".json,application/json"); if (f) await act(() => bringIn(f));
+  };
+  const bringIn = async (f: File) => {
     const text = await f.text(), backup = parseBackup(text);
     if (backup) {
       try { await restore(store, backup); } finally { await load(); }
@@ -71,7 +73,7 @@ export function Dashboard() {
     const { name, doc } = parseProject(text);
     const p = await store.create(name, doc);
     go(`/project/${p.id}`);
-  });
+  };
   const importGuest = () => act(async () => {
     // Each local copy is removed only once its upload has succeeded.
     const moved = new Map<string, string>();

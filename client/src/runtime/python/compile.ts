@@ -1,5 +1,5 @@
 import { CodeError } from "../errors";
-import { flt, type V, Bytes } from "./objects";
+import { flt, Bytes } from "./objects";
 import { parse, type Arg, type Expr, type Param, type Stmt } from "./parser";
 
 /** One step for the machine. What `a` and `b` mean depends on `op`. */
@@ -336,4 +336,3 @@ export function compilePython(src: string, known: Known = { exports: () => [] })
   return { main, globals: [...globals.keys()], tree };
 }
 /** A constant as the machine holds it. */
-export type Const = V;

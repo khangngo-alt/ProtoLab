@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { PerspectiveCamera, Vector3 } from "three";
 import { cameraFor, FOV, room, VIEWS } from "../src/bench3d/camera";
 import { makeShape, MM } from "../src/bench3d/shapes/kinds";
+import { shaftOf } from "../src/bench3d/shapes/mount";
 import { stlOf } from "../src/bench3d/shapes/stl";
 
 const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : undefined);
@@ -88,10 +89,10 @@ test("the wheel template turns its wheel", async ({ page }) => {
   await page.goto("/"); await page.getByRole("button", { name: /^Motor with a wheel/ }).click(); await ready(page); await expect(misfit(page)).toHaveCount(0); await shot(page, "m-wheel"); await page.getByRole("button", { name: "Run", exact: true }).click(); await expect(bench(page)).toHaveAttribute("data-turned", /^-?[1-9]\d*$/, { timeout: 8000 });
 });
 test("a wheel is put on a motor, turned on it, and taken off", async ({ page }) => {
-  await open(page, make([uno, part("m", "dc-motor", 40, 10)])); await page.getByRole("button", { name: "Wheel", exact: true }).click(); await panel(page).getByLabel("Mounted on").selectOption({ label: "DC motor" }); await expect(misfit(page)).toContainText(/The wheel goes \d+ mm through the table/); await expect(misfit(page)).toContainText("Stand the motor on something higher");
+  await open(page, make([uno, part("m", "dc-motor", 40, 10)])); await page.getByRole("button", { name: "Wheel", exact: true }).click(); await panel(page).getByLabel("Attached to").selectOption({ label: "DC motor" }); await expect(misfit(page)).toContainText(/The wheel goes \d+ mm through the table/); await expect(misfit(page).getByRole("button", { name: "Raise the motor" })).toBeVisible();
   const across = panel(page).getByLabel("Diameter", { exact: true }).first(); await across.fill("16"); await across.press("Enter"); await expect(misfit(page)).toHaveCount(0); await panel(page).getByRole("button", { name: "Turn" }).click(); let [s] = (await saved(page)).shapes!; expect(s).toMatchObject({ mount: { part: "m", hole: "shaft" }, spin: 90 }); await shot(page, "m-mounted");
   const a = await new AxeBuilder({ page }).include("[data-testid=bench3d]").analyze(); expect(a.violations.map((v) => v.id)).toEqual([]);
-  await panel(page).getByLabel("Mounted on").selectOption({ label: "Nothing" }); [s] = (await saved(page)).shapes!; expect(s.mount).toBeUndefined(); expect(s.x).toBeCloseTo(41 * MM, 1);
+  await panel(page).getByLabel("Attached to").selectOption({ label: "Nothing" }); [s] = (await saved(page)).shapes!; expect(s.mount).toBeUndefined(); expect(s.x).toBeCloseTo(41 * MM, 1);
 });
 test("a board fixed to a plate moves and turns with it, and can be let go", async ({ page }) => {
   const doc = make([uno], [{ ...makeShape("plate", ...AT), id: "p" }]); await open(page, doc); const at = await aim(page, doc), on = at(AT[0], 3 + 2.6, AT[1]); await page.mouse.click(on.x, on.y); const part_ = page.getByRole("region", { name: "Selected item" }); await part_.getByRole("button", { name: "Fix to the plate" }).click(); await expect(part_).toContainText("Fixed to the plate");
@@ -101,4 +102,29 @@ test("a board fixed to a plate moves and turns with it, and can be let go", asyn
 });
 test("a servo can point sideways", async ({ page }) => {
   await open(page, make([uno, part("s", "servo", 45, 14)])); await page.getByRole("button", { name: "Parts and wires list" }).click(); const list = page.getByRole("region", { name: "Parts and wires" }); await list.getByRole("button", { name: /servo/i }).first().click(); await list.getByLabel("Shaft points (in 3D)").selectOption("sideways"); expect((await saved(page)).parts[1].props.shaft).toBe("sideways"); await shot(page, "m-side");
+});
+/** Presses at one place on the screen and lets go at another. `during` runs just before letting go. */
+const haul = async (page: Page, a: { x: number; y: number }, b: { x: number; y: number }, during?: () => Promise<unknown>) => { await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 }); await page.mouse.move(b.x, b.y, { steps: 6 }); await page.waitForTimeout(120); await during?.(); await page.mouse.up(); };
+test("an arrow lifts a shape, and so do the keys", async ({ page }) => {
+  const doc = make([uno], [{ ...makeShape("block", 110, 20), id: "b" }]); await open(page, doc); const at = await aim(page, doc), on = at(110, 20, 20); await page.mouse.click(on.x, on.y); await expect(panel(page)).toContainText("Drag the arrow above it to lift it"); await shot(page, "l-arrow");
+  const from = at(110, 20 + 5.6 * MM, 20), to = at(110, 20 + 5.6 * MM + 30, 20); await haul(page, from, to, async () => { await expect(page.getByText(/^\d+ mm above the table$/)).toBeVisible(); await shot(page, "l-lifting"); });
+  let [s] = (await saved(page)).shapes!; expect(Math.abs(s.up - 30)).toBeLessThanOrEqual(2); expect([s.x, s.z]).toEqual([110, 20]); await page.getByRole("button", { name: "Undo" }).click(); [s] = (await saved(page)).shapes!; expect(s.up).toBe(0);
+  await page.mouse.click(on.x, on.y); await expect(panel(page)).toBeVisible(); for (const k of ["u", "u", "Shift+U", "d"]) await page.keyboard.press(k); [s] = (await saved(page)).shapes!; expect(s.up).toBe(11); for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+D"); [s] = (await saved(page)).shapes!; expect(s.up).toBe(0);
+});
+test("an arm is dragged onto a servo, turns with it, and is pulled off again", async ({ page }) => {
+  const servo = part("s", "servo", 45, 14), doc = make([uno, servo], [{ ...makeShape("arm", 130, 75), id: "a" }]); await open(page, doc); const at = await aim(page, doc), hub = shaftOf(servo, 0)!.at, shaft = at(...hub), mid = at(130, 4, 75);
+  await page.mouse.click(mid.x, mid.y); await haul(page, mid, shaft, async () => { await expect(page.getByText("Let go to attach it to the servo motor.")).toBeVisible(); await shot(page, "l-snap"); });
+  let [s] = (await saved(page)).shapes!; expect(s.mount?.part).toBe("s"); expect(s.mount?.hole).toBeTruthy(); await expect(panel(page).getByLabel("Attached to")).toHaveValue("s"); await shot(page, "l-attached");
+  await haul(page, at(hub[0], hub[1] + 4, hub[2]), at(130, 0, 80)); [s] = (await saved(page)).shapes!; expect(s.mount).toBeUndefined(); expect(s.up).toBe(0); expect(Math.abs(s.x - 130)).toBeLessThan(4); expect(Math.abs(s.z - 80)).toBeLessThan(4);
+  await page.getByRole("button", { name: "Undo" }).click(); [s] = (await saved(page)).shapes!; expect(s.mount?.part).toBe("s");
+});
+test("a servo's own settings attach an arm and raise it on a block", async ({ page }) => {
+  await open(page, make([uno, part("m", "dc-motor", 45, 14)])); const list = page.getByRole("button", { name: "Parts and wires list" }), rows = page.getByRole("region", { name: "Parts and wires" }), close = page.getByRole("button", { name: "Close the list" });
+  await list.click(); await rows.getByRole("button", { name: "DC motor" }).click(); await close.click(); await page.getByRole("region", { name: "Selected item" }).getByRole("button", { name: "Wheel" }).click(); await expect(panel(page).getByLabel("Attached to")).toHaveValue("m");
+  await misfit(page).getByRole("button", { name: "Raise the motor" }).click(); await expect(misfit(page)).toHaveCount(0); let d = await saved(page); expect(d.shapes!.map((s) => s.kind)).toEqual(["wheel", "block"]); expect(d.shapes![1].carries).toEqual(["m"]); await shot(page, "l-raised");
+  await list.click(); await rows.getByRole("button", { name: "Arduino Uno R3" }).click(); await close.click(); await page.getByRole("button", { name: "Raise it on a block" }).click(); await expect(panel(page)).toContainText("One thing moves with it"); d = await saved(page); expect(d.shapes![2].carries).toEqual(["uno"]);
+});
+test("the page stays usable while a file is being chosen", async ({ page }) => {
+  await page.goto("/"); const button = page.getByRole("button", { name: "Import project" }), [c] = await Promise.all([page.waitForEvent("filechooser"), button.click()]); await expect(button).toBeEnabled(); await expect(page.getByRole("button", { name: "New project" })).toBeEnabled();
+  await c.setFiles({ name: "x.json", mimeType: "application/json", buffer: Buffer.from("nonsense") }); await expect(page.getByText(/isn't a ProtoLab project/)).toBeVisible();
 });

@@ -6,7 +6,7 @@ import { formatOhms, parseOhms } from "../parts/resistor";
 import { editWire, removeItems, rotatePart, setProp, COLOR_NAMES, WIRE_COLORS } from "./edit";
 import { distanceText } from "./art/controls";
 import { KEYS } from "../parts/remote";
-import { FixTo } from "../bench3d/shapes/FixTo";
+import { FixTo, OnShaft, Raise } from "../bench3d/shapes/FixTo";
 import { ROOM_LIGHT } from "../parts/ldr";
 import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
@@ -49,7 +49,7 @@ export function Inspector({ explain, inline, schematic }: { explain(type: string
             </select>
           </label>
         ))}
-      {!schematic && <FixTo id={id} />}
+      {!schematic && <><OnShaft id={id} /><Raise id={id} /><FixTo id={id} /></>}
     </Shell>
   );
 }

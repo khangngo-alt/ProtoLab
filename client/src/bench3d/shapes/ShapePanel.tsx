@@ -73,13 +73,15 @@ export function ShapePanel({ inline }: { inline?: boolean }) {
       <header className="flex items-center justify-between gap-2"><h2 className="truncate font-semibold">{name}</h2>
         <div className="-mr-1 flex"><button className="btn btn-bare px-2" title="Turn (R)" aria-label="Turn" onClick={() => edit((d) => turnShape(d, s.id))}><RotateCw className="size-4" /></button><button className="btn btn-bare px-2" title="Delete" aria-label="Delete" onClick={() => { edit((d) => removeItems(d, [s.id])); select(null); }}><Trash2 className="size-4" /></button></div>
       </header>
+      {!inline && !on && <p className="text-xs text-mute">Drag it to move it. Drag the arrow above it to lift it, or press U and D.</p>}
       {own ? own.fields.map((f) => <Length key={s.id + f.key} label={f.label} value={s[f.key]} min={0} save={(n) => resize(f.key, n!)} />)
         : (["w", "d", "h"] as const).map((k) => <Length key={s.id + k} label={{ w: "Width", d: "Depth", h: "Height" }[k]} value={s[k]} save={(n) => resize(k, n!)} />)}
       {!own && <p className="text-xs text-mute">Changing one size changes the others with it.</p>}
       <div className="flex justify-between py-0.5" role="group" aria-label="Colour">{COLORS.map((c, i) => <button key={c} aria-label={COLOR_WORDS[i]} aria-pressed={s.color === c} onClick={() => edit((d) => editShape(d, s.id, { color: c }))} className={`size-6 rounded-full border border-line ${s.color === c ? "ring-2 ring-amber ring-offset-2 ring-offset-panel" : ""}`} style={{ background: c }} />)}</div>
-      {(motors.length > 0 || on) && <Pick label="Mounted on" value={on?.part ?? ""} options={[["", "Nothing"], ...motors.map((p) => [p.id, names.get(p.id)!] as const)]} set={(v) => edit((d) => mountOn(d, s.id, v || null))} />}
+      {(motors.length > 0 || on) && <Pick label="Attached to" value={on?.part ?? ""} options={[["", "Nothing"], ...motors.map((p) => [p.id, names.get(p.id)!] as const)]} set={(v) => edit((d) => mountOn(d, s.id, v || null))} />}
+      {!motors.length && !on && (s.kind === "arm" || s.kind === "wheel") && <p className="text-xs text-mute">To make it turn, add a servo or a motor and drag this onto its shaft.</p>}
       {on && s.holes.length > 0 && <Pick label="Shaft goes through" value={hubOf(s)?.id ?? ""} options={[["", "The middle"], ...s.holes.map((h, i) => [h.id, `Hole ${i + 1}`] as const)]} set={(v) => edit((d) => editShape(d, s.id, { mount: { part: on.part, ...(v && { hole: v }) } }))} />}
-      {on && <p className="text-xs text-mute">It turns with the motor while the project runs. Turn (R) changes how it sits on the shaft.</p>}
+      {on && <p className="text-xs text-mute">It turns with the motor while the project runs. Turn (R) changes how it sits on the shaft. Drag it away to take it off.</p>}
       {!on && <><Length key={`${s.id}up`} label="Height above the table" value={s.up} min={0} save={(n) => change({ up: n! })} />
       <Pick label="Lies on its" value={s.down} options={(["bottom", "top", "front", "back", "left", "right"] as const).map((x) => [x, SIDE_WORDS[x].toLowerCase()] as const)} set={(v) => attempt({ down: v as Side })} />
       {s.down !== "bottom" || s.spin % 180 ? <p className="text-xs text-mute">On the bench it's now {neat(stands[0])} wide, {neat(stands[2])} deep and {neat(stands[1])} mm high.</p> : null}

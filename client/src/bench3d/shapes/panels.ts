@@ -66,7 +66,6 @@ export function panelsOf(s: Shape): Panel[] {
     return { ...p, holes };
   });
 }
-export const SIDE_NAMES: Record<Side, string> = { bottom: "bottom", top: "top", front: "front", back: "back", left: "left side", right: "right side" };
 /** Why a shape can't be made this way, in words. Nothing if it can. */
 export function problemOf(s: Shape): string | null {
   if (!isOwn(s)) return null;

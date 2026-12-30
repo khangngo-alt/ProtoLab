@@ -4,11 +4,12 @@ import { CatmullRomCurve3, Vector3 } from "three";
 import { describe, expect, test } from "vitest";
 import { turnedBy } from "../../../src/bench3d/live";
 import { extent, footing, modelOf, tipOf, wireLine } from "../../../src/bench3d/models";
-import { changeShape, fixTo, mountOn, moveShape, riders, stepOf, turnShape, under } from "../../../src/bench3d/shapes/chassis";
+import { canRaise, changeShape, fixTo, layDown, mountOn, moveShape, raise, riders, stepOf, turnShape, under } from "../../../src/bench3d/shapes/chassis";
 import { misfits } from "../../../src/bench3d/shapes/fit";
 import { makeShape, MM } from "../../../src/bench3d/shapes/kinds";
-import { settled, shaftOf } from "../../../src/bench3d/shapes/mount";
+import { freeShafts, holeSpots, settled, shaftOf } from "../../../src/bench3d/shapes/mount";
 import { boundsOf, panelsOf, place, spotOf, turned, type V3 } from "../../../src/bench3d/shapes/panels";
+import { onUpright, passes } from "../../../src/bench3d/pick";
 import { buildNetlist } from "../../../src/circuit/netlist";
 import { TEMPLATES } from "../../../src/lib/templates";
 import { defOf } from "../../../src/parts/registry";
@@ -72,6 +73,22 @@ describe("a chassis", () => {
   });
   test("a file that says two shapes carry each other doesn't loop", () => { const d = bench([], [shape("plate", "a", { carries: ["b"] }), shape("plate", "b", { carries: ["a"] })]); expect(moveShape(d, "a", 5, 0).shapes!.map((s) => s.x)).toEqual([5, 5]); });
   test("a motor on it takes its wheel along", () => { const d = fixTo(mountOn(bench([part("m", "dc-motor", 0, 0)], [shape("plate", "p", { x: 2.54, z: -10, up: 30 }), shape("wheel", "w")]), "w", "m"), "m", "p"), n = moveShape(d, "p", 2.54 + 25.4, -10); expect(settled(n)[1].x - settled(d)[1].x).toBeCloseTo(25.4); });
+});
+describe("lifting and attaching", () => {
+  test.each([0, 90, 180, 270] as const)("a part turned %i is raised on a block that fits under it, and then the block grows", (rotation) => {
+    for (const type of ["servo", "stepper", "dc-motor", "arduino-uno", "battery-aa"]) {
+      const d = raise(bench([{ ...part("m", type, 7, 9), rotation }], []), "m", 20), [b] = d.shapes!; expect(footing(d).get("m")).toBeCloseTo(20 / MM); expect(b.carries).toEqual(["m"]); expect(misfits(d)).toEqual([]);
+      const higher = raise(d, "m", 5); expect(higher.shapes).toHaveLength(1); expect(footing(higher).get("m")).toBeCloseTo(25 / MM); expect(footing(changeShape(higher, "m", { up: 3 })).get("m")).toBeCloseTo(25 / MM); expect(footing(changeShape(higher, b.id, { up: 3 })).get("m")).toBeCloseTo(28 / MM);
+    }
+  });
+  test("a block on a chassis goes with the chassis", () => { const d = raise(fixTo(bench([part("m", "servo", 0, 0)], [shape("plate", "p", { x: 2, z: -15 })]), "m", "p"), "m", 20); expect([...riders(d, "p").parts]).toEqual(["m"]); expect(riders(d, "p").shapes.size).toBe(1); expect(footing(d).get("m")).toBeCloseTo(23 / MM); });
+  test("the warning says how much is enough", () => { const d = mountOn(bench([part("m", "dc-motor", 0, 0)], [shape("wheel", "w")]), "w", "m"), [m] = misfits(d); expect(misfits(raise(d, "m", m.raise!))).toEqual([]); });
+  test("what's plugged in stays in its breadboard", () => { const d = bench([part("bb", "breadboard-half", 0, 25), part("r", "resistor", 5, 31)], []); expect(canRaise(d, "r")).toBe(false); expect(raise(d, "r", 20)).toBe(d); expect(canRaise(d, "bb")).toBe(true); });
+  test("only free motors can be aimed at, and any hole can go on the shaft", () => {
+    const d = bench([part("m", "servo", 0, 0), part("n", "stepper", 40, 0), part("u", "arduino-uno", 0, 50)], [shape("arm", "a", { x: 50 })]); expect(freeShafts(d).map((f) => f.id)).toEqual(["m", "n"]); expect(holeSpots(d.shapes![0]).map((h) => Math.round(h.at[0] * MM))).toEqual([27, 73]);
+    const on = mountOn(d, "a", "m", "b"); expect(on.shapes![0].mount).toEqual({ part: "m", hole: "b" }); expect(freeShafts(on).map((f) => f.id)).toEqual(["n"]); const off = layDown(on, "a", 10, 20).shapes![0]; expect(off).toMatchObject({ x: 10, z: 20, up: 0, down: "bottom" }); expect(off.mount).toBeUndefined();
+  });
+  test("the pointer's height above a spot", () => { const d = Math.SQRT1_2; expect(onUpright({ from: [0, 10, 10], dir: [0, -d, -d] }, 0, 0)).toBeCloseTo(0); expect(onUpright({ from: [3, 10, 10], dir: [0, -d, -d] }, 0, 5)).toBeCloseTo(5); expect(onUpright({ from: [0, 10, 0], dir: [0, -1, 0] }, 0, 0)).toBeNull(); expect(passes({ from: [0, 10, 0], dir: [0, -1, 0] }, [3, 0, 4])).toBeCloseTo(5); });
 });
 describe("templates", () => {
   const make = (name: string) => TEMPLATES.find((t) => t.name === name)!.doc();

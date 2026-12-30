@@ -82,7 +82,7 @@ function cut(s: Shape, p: Panel, spots: Spot[]): Shape | null {
 }
 
 const WALLS: Record<Side, string> = { front: "the front of ", back: "the back of ", left: "the left side of ", right: "the right side of ", bottom: "the bottom of ", top: "the lid of " };
-export interface Misfit { key: string; part: string; shape: string; text: string; /** What to do about it, if it isn't the usual advice. */ help?: string; marks: { min: V3; max: V3 }[]; /** The shape with a hole cut for the part. */ fixed: Shape | null }
+export interface Misfit { key: string; part: string; shape: string; text: string; /** What to do about it, if it isn't the usual advice. */ help?: string; /** How much higher the motor has to be, in millimetres. */ raise?: number; marks: { min: V3; max: V3 }[]; /** The shape with a hole cut for the part. */ fixed: Shape | null }
 
 const overlaps = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }) => a.min.every((n, i) => n < b.max[i] - TOUCH && a.max[i] > b.min[i] + TOUCH);
 /** Whether a triangle reaches into a box. A plane that separates them can only lie along a face of either one, or along a pair of edges. */
@@ -110,7 +110,7 @@ function through(s: Shape, pieces: Piece[], own: { min: V3; max: V3 }): { min: V
 export function misfits(doc: Pick<ProjectDoc, "parts" | "shapes">): Misfit[] {
   if (!doc.shapes?.length) return [];
   const all = settled(doc), on = mounted(doc), names = shapeNames(doc.shapes), called = (s: Shape) => (isOwn(s) && !s.name ? `the ${names.get(s.id)!.toLowerCase()}` : names.get(s.id)!), foot = footing(doc), out: Misfit[] = [], ready = all.map((s) => ({ s, box: boundsOf(s), panels: panelsOf(s) }));
-  for (const s of on.values()) { const low = boundsOf(s).min[1]; if (low < -TOUCH) { const c = called(s); out.push({ key: `${s.id} table`, part: s.mount!.part, shape: s.id, text: `${c[0].toUpperCase()}${c.slice(1)} goes ${Math.ceil(-low)} mm through the table.`, help: "Stand the motor on something higher, such as a block.", marks: [], fixed: null }); } }
+  for (const s of on.values()) { const low = boundsOf(s).min[1]; if (low < -TOUCH) { const c = called(s); out.push({ key: `${s.id} table`, part: s.mount!.part, shape: s.id, text: `${c[0].toUpperCase()}${c.slice(1)} goes ${Math.ceil(-low)} mm through the table.`, help: "Stand the motor on something higher, such as a block.", raise: Math.ceil(-low) + 2, marks: [], fixed: null }); } }
   for (const part of doc.parts) {
     if (!findDef(part.type) || !Number.isFinite(extent(modelOf(part)).min[0])) continue;
     const pieces = piecesOf(part, foot.get(part.id)!, on.has(part.id)), own = { min: [0, 1, 2].map((i) => Math.min(...pieces.map((p) => p.min[i]))) as V3, max: [0, 1, 2].map((i) => Math.max(...pieces.map((p) => p.max[i]))) as V3 }, name = defOf(part.type).name;
