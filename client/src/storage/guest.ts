@@ -53,8 +53,11 @@ export class GuestStore implements ProjectStore {
     const all = await this.labs();
     try { this.storage.setItem(LABS, JSON.stringify({ ...all, [lab]: { ...progress, finished: progress.finished || !!all[lab]?.finished } })); } catch { throw new Error(FULL); }
   }
-  /** Used once the progress has moved to an account. */
-  forgetLabs() { this.storage.removeItem(LABS); }
+  /** Used once the progress has moved to an account: all of it, or only some labs. */
+  async forgetLabs(some?: string[]) {
+    const left = some ? Object.entries(await this.labs()).filter(([lab]) => !some.includes(lab)) : [];
+    if (left.length) this.storage.setItem(LABS, JSON.stringify(Object.fromEntries(left))); else this.storage.removeItem(LABS);
+  }
 
   private kept(id: string): Kept[] { try { return JSON.parse(this.storage.getItem(CHECKPOINTS + id) ?? "[]") as Kept[]; } catch { return []; } }
   private keep(id: string, all: Kept[]) { try { this.storage.setItem(CHECKPOINTS + id, JSON.stringify(all)); } catch { throw new Error(FULL); } }
