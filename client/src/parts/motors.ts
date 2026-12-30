@@ -15,7 +15,7 @@ export const servo: PartDefinition = {
     { name: "SIG", x: 2, y: 0, label: "Signal (orange)", rating: "5V signal", about: "Takes a pulse 50 times a second. The pulse's length sets the angle. Use any digital pin." },
   ],
   box: { x: -4, y: -13, w: 10, h: 13.6 },
-  joined: [], pluggable: false, defaults: {}, fields: [],
+  joined: [], pluggable: false, defaults: {}, fields: [{ key: "shaft", label: "Shaft points (in 3D)", kind: "choice", choices: ["up", "sideways"] }],
   power: { plus: "VCC", minus: "GND", min: 4, max: 6.5, signals: ["SIG"] },
   elements: (_p, _pins, act) => [
     { kind: "R", a: "VCC", b: "GND", ohms: act.moving === false ? IDLE_OHMS : MOVING_OHMS, load: true },
@@ -57,7 +57,7 @@ export const stepper: PartDefinition = {
     { name: "5", x: 4, y: 0, label: "Red wire", rating: "5V", about: "The other end of all four coils. Wire it to COM on the driver." },
   ],
   box: { x: -3, y: -11.4, w: 10, h: 12 },
-  joined: [], pluggable: false, defaults: {}, fields: [],
+  joined: [], pluggable: false, defaults: {}, fields: [{ key: "shaft", label: "Shaft points (in 3D)", kind: "choice", choices: ["up", "sideways"] }],
   elements: () => WIRES.map(([a]): Element => ({ kind: "R", a, b: "5", ohms: COIL_OHMS, load: true })),
 };
 

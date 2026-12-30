@@ -2,9 +2,10 @@ import type { Hole, Part, ProjectDoc, Shape, Side } from "@protolab/shared";
 import { freshId } from "../../circuit/ids";
 import { rotate } from "../../circuit/netlist";
 import { defOf, findDef } from "../../parts/registry";
-import { extent, footing, modelOf, slabBox, type Solid } from "../models";
+import { extent, footing, laid, modelOf, slabBox, type Solid } from "../models";
 import { isOwn, MM, shapeNames } from "./kinds";
 import { trianglesOf } from "./model";
+import { mounted, settled } from "./mount";
 import { boundsOf, gap, inside, middle, panelsOf, place, problemOf, RIM, spotOf, turned, type Outline, type Panel, type Spot, type V3 } from "./panels";
 
 /** Less overlap than this is touching, in millimetres. */
@@ -20,14 +21,14 @@ const RESTING: Record<string, Solid[]> = {
   led: [rod("y", [0.5, 2.05, 0], 0.95, 2)], "rgb-led": [rod("y", [1.5, 2.55, 0], 1.2, 2.2)], pushbutton: [rod("y", [1, 1.55, 1.5], 0.85, 0.8)], "slide-switch": [box([1, 0.9, 0.75], [1.9, 0.7, 0.6])], potentiometer: [rod("z", [1, 2.7, 0.9], 1.3, 0.9)],
   servo: [box([2.6, 5.7, -7.8], [0.75, 0.25, 6.4])], "dc-motor": [rod("z", [1, 3.4, 1.4], 3.3, 0.2)], stepper: [box([2, 4.45, -8], [0.55, 0.2, 3.4])], mpu6050: [box([3.5, 1.4, -3.5], [8.6, 0.4, 6.2])],
 };
-function piecesOf(part: Part, foot: number): Piece[] {
+function piecesOf(part: Part, foot: number, taken: boolean): Piece[] {
   const m = modelOf(part), side = part.rotation % 180 !== 0, out: Piece[] = [];
   const add = (at: V3, half: V3, round: 0 | 1 | 2 | "all" | null) => {
     const q = rotate(at[0], at[2], part.rotation), h = side ? [half[2], half[1], half[0]] : half, mid = [part.x + q.x, foot + at[1], part.y + q.y];
     out.push({ min: mid.map((n, i) => (n - h[i]) * MM) as V3, max: mid.map((n, i) => (n + h[i]) * MM) as V3, round: side && typeof round === "number" && round !== 1 ? (round === 0 ? 2 : 0) : round });
   };
   for (const s of m.slabs) { const b = slabBox(m, s); add(b.at, b.size.map((n) => n / 2) as V3, null); }
-  for (const s of [...m.solids, ...(RESTING[part.type] ?? [])]) {
+  for (const s of [...m.solids, ...(taken ? [] : RESTING[part.type] ?? []).map((x) => laid(part, x))]) {
     if (s.shape === "box") add(s.at, s.size.map((n) => n / 2) as V3, null);
     else if (s.shape === "ball") add(s.at, [s.r, s.r, s.r], "all");
     else { const r = Math.max(s.r, s.r2 ?? 0), l = s.long / 2, a = { x: 0, y: 1, z: 2 }[s.axis] as 0 | 1 | 2, half: V3 = [r, r, r]; half[a] = l; add(s.at, half, a); }
@@ -81,7 +82,7 @@ function cut(s: Shape, p: Panel, spots: Spot[]): Shape | null {
 }
 
 const WALLS: Record<Side, string> = { front: "the front of ", back: "the back of ", left: "the left side of ", right: "the right side of ", bottom: "the bottom of ", top: "the lid of " };
-export interface Misfit { key: string; part: string; shape: string; text: string; marks: { min: V3; max: V3 }[]; /** The shape with a hole cut for the part. */ fixed: Shape | null }
+export interface Misfit { key: string; part: string; shape: string; text: string; /** What to do about it, if it isn't the usual advice. */ help?: string; marks: { min: V3; max: V3 }[]; /** The shape with a hole cut for the part. */ fixed: Shape | null }
 
 const overlaps = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }) => a.min.every((n, i) => n < b.max[i] - TOUCH && a.max[i] > b.min[i] + TOUCH);
 /** Whether a triangle reaches into a box. A plane that separates them can only lie along a face of either one, or along a pair of edges. */
@@ -108,13 +109,14 @@ function through(s: Shape, pieces: Piece[], own: { min: V3; max: V3 }): { min: V
 /** Every part that goes through a shape. Wires aren't checked, and neither are shapes against each other. */
 export function misfits(doc: Pick<ProjectDoc, "parts" | "shapes">): Misfit[] {
   if (!doc.shapes?.length) return [];
-  const names = shapeNames(doc.shapes), foot = footing(doc), out: Misfit[] = [], ready = doc.shapes.map((s) => ({ s, box: boundsOf(s), panels: panelsOf(s) }));
+  const all = settled(doc), on = mounted(doc), names = shapeNames(doc.shapes), called = (s: Shape) => (isOwn(s) && !s.name ? `the ${names.get(s.id)!.toLowerCase()}` : names.get(s.id)!), foot = footing(doc), out: Misfit[] = [], ready = all.map((s) => ({ s, box: boundsOf(s), panels: panelsOf(s) }));
+  for (const s of on.values()) { const low = boundsOf(s).min[1]; if (low < -TOUCH) { const c = called(s); out.push({ key: `${s.id} table`, part: s.mount!.part, shape: s.id, text: `${c[0].toUpperCase()}${c.slice(1)} goes ${Math.ceil(-low)} mm through the table.`, help: "Stand the motor on something higher, such as a block.", marks: [], fixed: null }); } }
   for (const part of doc.parts) {
     if (!findDef(part.type) || !Number.isFinite(extent(modelOf(part)).min[0])) continue;
-    const pieces = piecesOf(part, foot.get(part.id)!), own = { min: [0, 1, 2].map((i) => Math.min(...pieces.map((p) => p.min[i]))) as V3, max: [0, 1, 2].map((i) => Math.max(...pieces.map((p) => p.max[i]))) as V3 }, name = defOf(part.type).name;
+    const pieces = piecesOf(part, foot.get(part.id)!, on.has(part.id)), own = { min: [0, 1, 2].map((i) => Math.min(...pieces.map((p) => p.min[i]))) as V3, max: [0, 1, 2].map((i) => Math.max(...pieces.map((p) => p.max[i]))) as V3 }, name = defOf(part.type).name;
     for (const { s, box: room, panels } of ready) {
-      if (!overlaps(own, room)) continue;
-      const add = (side: string, where: string, marks: Misfit["marks"], fixed: Shape | null) => out.push({ key: `${part.id} ${s.id} ${side}`, part: part.id, shape: s.id, text: `The ${name} goes through ${where}${isOwn(s) && !s.name ? `the ${names.get(s.id)!.toLowerCase()}` : names.get(s.id)}.`, marks, fixed });
+      if (s.mount?.part === part.id || !overlaps(own, room)) continue;
+      const add = (side: string, where: string, marks: Misfit["marks"], fixed: Shape | null) => out.push({ key: `${part.id} ${s.id} ${side}`, part: part.id, shape: s.id, text: `The ${name} goes through ${where}${called(s)}.`, marks, fixed });
       if (!isOwn(s)) { const hit = through(s, pieces, own); if (hit.length) add("", "", hit.map(({ min, max }) => ({ min, max })), null); continue; }
       for (const p of panels) { const hit = pieces.flatMap((q) => clash(q, s, p) ?? []); if (hit.length) add(p.side, s.kind === "box" ? WALLS[p.side] : "", hit.map(({ min, max }) => ({ min, max })), cut(s, p, hit.map((h) => h.spot))); }
     }

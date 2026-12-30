@@ -1,4 +1,5 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
+import { makeShape, MM } from "../bench3d/shapes/kinds";
 import { BLACK, RED, SIGNALS } from "../workbench/edit";
 import { BLINK_CODE, newProjectDoc } from "./starter";
 
@@ -287,6 +288,37 @@ void loop() {
     [["uno.D9 > e7", GREEN], ["uno.D10 > e8", BLUE], ["e9 > bn7", BLACK], ["e6 > bp4", RED], ["uno.D8 > e21", ORANGE], ["e24 > bn19", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]),
   },
   {
+    name: "Servo gate", level: "Intermediate", about: "Press the button and a barrier lifts, waits, and comes down again. Opens in 3D.",
+    doc: () => {
+      const made = build(`// The button opens the gate for 3 seconds.
+#include <Servo.h>
+
+const int BUTTON = 2;
+const int CLOSED = 90;  // the arm lies flat
+const int OPEN = 0;     // the arm points up
+
+Servo gate;
+
+void setup() {
+  pinMode(BUTTON, INPUT_PULLUP);  // reads HIGH until pressed
+  gate.attach(9);
+  gate.write(CLOSED);
+}
+
+void loop() {
+  if (digitalRead(BUTTON) == LOW) {
+    gate.write(OPEN);
+    delay(3000);
+    gate.write(CLOSED);
+  }
+}
+`, [["servo1", "servo", "-13,-11", { shaft: "sideways" }], ["button1", "pushbutton", "e22"]],
+      [["uno.D9 > servo1.SIG", ORANGE, [{ x: 8, y: -3 }, { x: -9, y: -4 }]], ["servo1.VCC > bp1", RED], ["servo1.GND > bn1", BLACK, [{ x: -9, y: -7.5 }]], ["uno.D2 > j22", BLUE], ["j24 > bn19", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]);
+      // The servo lies on a post, with its shaft towards you.
+      return { ...made, shapes: [{ ...makeShape("block", -12 * MM, -15.3 * MM), id: "post1", w: 26, d: 28, h: 20, carries: ["servo1"] }, { ...makeShape("arm", 0, 0), id: "barrier1", w: 90, d: 8, color: "#d8574f", spin: 180, holes: [{ id: "shaft", on: "top", round: true, x: -40, y: 0, w: 5, h: 5 }], mount: { part: "servo1", hole: "shaft" } }] };
+    },
+  },
+  {
     name: "Knob-controlled servo", level: "Intermediate", about: "Turn the knob and the servo arm follows it.",
     doc: () => build(`// The servo arm follows the knob.
 #include <Servo.h>
@@ -339,6 +371,30 @@ void loop() {
 }
 `, [["sensor1", "pir", "b4"], ["r1", "resistor", "a12", { ohms: 220 }], ["led1", "led", "e16", { color: "red" }], ["buzzer1", "buzzer-active", "c23"]],
     [["uno.D4 > e5", BLUE], ["e4 > bp2", RED], ["e6 > bn4", BLACK], ["uno.D9 > c12", GREEN], ["b17 > bn14", BLACK], ["uno.D8 > e23", ORANGE], ["e26 > bn21", BLACK], ["uno.GND3 > bn8", BLACK], ["uno.5V > bp24", RED, around(15, 1.4)]]),
+  },
+  {
+    name: "Motor with a wheel", level: "Intermediate", about: "A knob sets how fast a wheel turns. Opens in 3D.",
+    doc: () => {
+      const made = build(`// The knob sets the speed of the wheel.
+const int KNOB = A0;
+const int MOTOR = 9;  // goes to the transistor
+
+void setup() {
+  pinMode(MOTOR, OUTPUT);
+}
+
+void loop() {
+  int reading = analogRead(KNOB);              // 0 to 1023
+  int speed = map(reading, 0, 1023, 0, 255);
+  analogWrite(MOTOR, speed);
+  delay(20);
+}
+`, [["r1", "resistor", "a10", { ohms: 1000 }], ["switch1", "npn", "c13"], ["knob1", "potentiometer", "b22", { ohms: 10_000, turn: 0.6 }], ["motor1", "dc-motor", "41,-10"], ["battery1", "battery-aa", "51,-16", { cells: "4" }]],
+      [["uno.D9 > c10", YELLOW], ["e13 > bn11", BLACK], ["e15 > motor1.1", BLUE, [on(16, 11), on(39, 11)]], ["battery1.+ > motor1.2", RED, [{ x: 48, y: -15 }]], ["battery1.- > bn25", BLACK, [{ x: 60, y: -18 }, { x: 60, y: -3 }, { x: 29, y: -3 }]], ["uno.GND3 > bn8", BLACK],
+        ["d22 > bn18", BLACK], ["uno.5V > e24", RED, around(15, 1.4)], ["uno.A0 > e23", BLUE, around(20, 0)]]);
+      // The motor stands on a block, so that the wheel clears the table.
+      return { ...made, shapes: [{ ...makeShape("block", 42 * MM, -12.2 * MM), id: "stand1", w: 24, d: 14, h: 24, carries: ["motor1"] }, { ...makeShape("wheel", 0, 0), id: "wheel1", w: 50, d: 50, color: "#e8a13a", holes: [{ id: "shaft", on: "top", round: true, x: 0, y: 0, w: 5, h: 5 }, ...[[14, 0], [0, 14], [-14, 0], [0, -14]].map(([x, y], i) => ({ id: `spoke${i + 1}`, on: "top" as const, round: true, x, y, w: 12, h: 12 }))], mount: { part: "motor1", hole: "shaft" } }] };
+    },
   },
   {
     name: "Transistor fan", level: "Beginner", about: "A pin can't run a motor, but it can switch a transistor that does. The fan's power comes from AA batteries.",

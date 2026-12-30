@@ -57,7 +57,7 @@ export function Dashboard() {
     setBusy(true); setError(""); setNote("");
     try { await job(); } catch (e) { setError(messageOf(e)); } finally { setBusy(false); }
   };
-  const create = (name: string, doc: ProjectDoc) => act(async () => { const p = await store.create(name, doc); go(`/project/${p.id}`); });
+  const create = (name: string, doc: ProjectDoc) => act(async () => { const p = await store.create(name, doc); go(`/project/${p.id}${doc.shapes?.length ? "?view=3d" : ""}`); });
   const importFile = () => act(async () => {
     const f = await pickFile(".json,application/json");
     if (!f) return;

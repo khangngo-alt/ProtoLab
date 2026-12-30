@@ -98,7 +98,7 @@ export function boundsOf(s: Shape): { min: V3; max: V3 } { const m = middle(s), 
 
 /** How high the surface is that parts stand on, or nothing if this shape holds nothing. */
 export function topOf(s: Shape): number | null {
-  if (s.holds === false) return null;
+  if (s.holds === false || s.mount) return null;
   if (s.kind === "model") return s.holdAt === undefined ? null : s.up + s.holdAt;
   if (s.kind === "box" && s.down === "bottom") return s.up + (s.wall ?? 2);
   // A round shape on its side has nothing flat on top.

@@ -1,6 +1,7 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { placePin } from "../circuit/netlist";
 import { MM } from "./shapes/kinds";
+import { settled } from "./shapes/mount";
 import { boundsOf } from "./shapes/panels";
 import { extent, footing, modelOf, type V3 } from "./models";
 
@@ -18,7 +19,7 @@ export function room(doc: Pick<ProjectDoc, "parts" | "shapes">): Room {
     for (const x of [e.min[0], e.max[0]]) for (const y of [e.min[2], e.max[2]]) { const q = placePin(p, { name: "", about: "", x, y }); min[0] = Math.min(min[0], q.x); max[0] = Math.max(max[0], q.x); min[2] = Math.min(min[2], q.y); max[2] = Math.max(max[2], q.y); }
     max[1] = Math.max(max[1], foot.get(p.id)! + e.max[1]);
   }
-  for (const s of doc.shapes ?? []) { const b = boundsOf(s); for (const i of [0, 1, 2]) { min[i] = Math.min(min[i], b.min[i] / MM); max[i] = Math.max(max[i], b.max[i] / MM); } }
+  for (const s of settled(doc)) { const b = boundsOf(s); for (const i of [0, 1, 2]) { min[i] = Math.min(min[i], b.min[i] / MM); max[i] = Math.max(max[i], b.max[i] / MM); } }
   return Number.isFinite(min[0]) ? { min, max } : { min: [0, 0, 0], max: [60, 6, 30] };
 }
 

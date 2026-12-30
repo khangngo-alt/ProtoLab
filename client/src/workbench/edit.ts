@@ -1,4 +1,5 @@
 import type { Part, PinRef, ProjectDoc, Shape, Wire } from "@protolab/shared";
+import { mounted, settled, takeOff } from "../bench3d/shapes/mount";
 import { freshId } from "../circuit/ids";
 import { buildNetlist, rotate, type Netlist, type PlacedPin } from "../circuit/netlist";
 import { boardPart, defOf, findDef } from "../parts/registry";
@@ -37,7 +38,8 @@ export function swapBoard(doc: ProjectDoc, type: string): { doc: ProjectDoc; id:
     return a && b ? [{ ...w, from: a, to: b, bends: [] }] : [];
   });
   const { [old.id]: place, ...places } = doc.schematic ?? {};
-  return { doc: { ...made.doc, wires, ...(doc.schematic && { schematic: { ...places, ...(place && { [made.id]: place }) } }) }, id: made.id, lost: doc.wires.length - wires.length };
+  const shapes = doc.shapes && { shapes: doc.shapes.map((s) => (s.carries?.includes(old.id) ? { ...s, carries: s.carries.map((x) => (x === old.id ? made.id : x)) } : s)) };
+  return { doc: { ...made.doc, ...shapes, wires, ...(doc.schematic && { schematic: { ...places, ...(place && { [made.id]: place }) } }) }, id: made.id, lost: doc.wires.length - wires.length };
 }
 /** The first clear space below the boards, row by row, so a new part never covers another or plugs in by accident. */
 export function freeSpot(doc: ProjectDoc, type: string): { x: number; y: number } {
@@ -54,10 +56,12 @@ export function freeSpot(doc: ProjectDoc, type: string): { x: number; y: number 
 }
 export function removeItems(doc: ProjectDoc, ids: string[]): ProjectDoc {
   const gone = new Set(ids);
+  // A shape stays where it was when its motor is taken away, and nothing keeps hold of what's gone.
+  if (doc.shapes) { const on = mounted(doc), at = settled(doc); doc = { ...doc, shapes: doc.shapes.map((s, i) => { const t = s.mount && gone.has(s.mount.part) && on.has(s.mount.part) ? takeOff(at[i]) : s; return t.carries?.some((x) => gone.has(x)) ? { ...t, carries: t.carries.filter((x) => !gone.has(x)) } : t; }) }; }
   return { ...doc, ...(doc.schematic && { schematic: Object.fromEntries(Object.entries(doc.schematic).filter(([id]) => !gone.has(id))) }), ...(doc.shapes && { shapes: doc.shapes.filter((s) => !gone.has(s.id)) }), parts: doc.parts.filter((p) => !gone.has(p.id)), wires: doc.wires.filter((w) => !gone.has(w.id) && !gone.has(w.from.part) && !gone.has(w.to.part)) };
 }
 /** Parts with at least one lead in this breadboard. */
-function pluggedInto(doc: ProjectDoc, boardId: string): Set<string> {
+export function pluggedInto(doc: ProjectDoc, boardId: string): Set<string> {
   const pins = buildNetlist(doc).pins;
   const cell = (p: PlacedPin) => `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`;
   const holes = new Set(pins.filter((p) => p.ref.part === boardId).map(cell));
@@ -68,7 +72,10 @@ export function movePart(doc: ProjectDoc, id: string, x: number, y: number): Pro
   if (!part) return doc;
   const dx = Math.round(x) - part.x, dy = Math.round(y) - part.y;
   if (!dx && !dy) return doc;
-  const moving = findDef(part.type)?.isBreadboard ? pluggedInto(doc, id).add(id) : new Set([id]);
+  return moveParts(doc, findDef(part.type)?.isBreadboard ? pluggedInto(doc, id).add(id) : new Set([id]), dx, dy);
+}
+/** Moves several parts together, by whole steps. */
+export function moveParts(doc: ProjectDoc, moving: Set<string>, dx: number, dy: number): ProjectDoc {
   return {
     ...doc,
     parts: doc.parts.map((p) => (moving.has(p.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p)),

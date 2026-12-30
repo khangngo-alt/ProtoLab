@@ -22,6 +22,16 @@ const publish = () => {
   postMessage({ snapshot: sim.snapshot(), serial: sim.takeSerial(), error: sim.error, ...(signals && { signals }) } satisfies FromWorker);
 };
 
+/** A tap can be over before the clock moves on, and then the sketch would never see it. So every press lasts at least this long. */
+const TAP_MS = 40;
+const taps = new Map<string, { at: number; end?: ReturnType<typeof setTimeout> }>();
+function touch(part: string, state: Interaction) {
+  const tap = taps.get(part), left = tap && state.pressed === false ? tap.at + TAP_MS - performance.now() : 0;
+  if (state.pressed !== undefined) clearTimeout(tap?.end);
+  if (state.pressed) taps.set(part, { at: performance.now() });
+  if (tap && left > 0) tap.end = setTimeout(() => sim?.interact(part, state), left); else sim?.interact(part, state);
+}
+
 onmessage = ({ data }: MessageEvent<ToWorker>) => {
   switch (data.type) {
     case "start":
@@ -40,7 +50,7 @@ onmessage = ({ data }: MessageEvent<ToWorker>) => {
       }, TICK_MS);
       break;
     case "doc": sim?.updateDoc(data.doc); break;
-    case "interact": sim?.interact(data.part, data.state); break;
+    case "interact": touch(data.part, data.state); break;
     case "serial": sim?.sendSerial(data.text); break;
     case "signals":
       watching = data.on ? "whole" : "no";
