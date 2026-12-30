@@ -60,3 +60,21 @@ export const pir: PartDefinition = {
   power: { plus: "VCC", minus: "GND", min: 4.5, max: 20, signals: ["OUT"] },
   elements: (_p, _pins, act) => [uses(0.001), output("OUT", act.off ? undefined : act.out ? 3.3 : 0)],
 };
+
+/** Volts out of the soil sensor when bone dry and when soaked. It has its own regulator, so the supply doesn't matter. */
+export const SOIL = { wet: 60, dry: 2.8, soaked: 1.2 };
+export const soil: PartDefinition = {
+  type: "soil", name: "Soil moisture sensor", category: "Inputs", spoken: "soil sensor",
+  summary: "Tells how wet the soil is. Push the blade into a plant pot. The voltage drops as the soil gets wetter.",
+  keywords: ["soil", "moisture", "plant", "water", "garden", "capacitive", "sensor"],
+  pins: [
+    { name: "GND", x: 0, y: 0, rating: "0V", about: "Wire it to GND." }, { ...VCC("3.3-5V, 5 mA", "Power for the sensor. Wire it to 5V, or to 3.3V on a Pico, ESP32 or Raspberry Pi."), x: 1 },
+    { name: "AOUT", x: 2, y: 0, label: "Aout", rating: "Up to 3V", about: "A voltage that is high in dry soil and low in wet soil. Wire it to an analog pin." },
+  ],
+  box: { x: -2.4, y: -10.4, w: 6.8, h: 10.8 },
+  joined: [], pluggable: true, defaults: {},
+  fields: [{ key: "wet", label: "Moisture", kind: "range", live: true, min: 0, max: 100, step: 1, start: SOIL.wet, unit: "%" }],
+  power: { plus: "VCC", minus: "GND", min: 3, max: 5.5, signals: ["AOUT"] },
+  logic: (_p, _act, see) => ({ on: see.volts("VCC") - see.volts("GND") > 2.9 }),
+  elements: (_p, _pins, act) => [uses(0.005), output("AOUT", act.on ? SOIL.dry - ((SOIL.dry - SOIL.soaked) * Math.min(100, Math.max(0, Number(act.wet ?? SOIL.wet)))) / 100 : undefined)],
+};

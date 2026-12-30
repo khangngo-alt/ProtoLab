@@ -4,7 +4,9 @@ import { SERVO_MAX_US, SERVO_MIN_US } from "../../parts/motors";
 import { PIR_WARM_S } from "../../parts/sensors";
 import { INSTALL, SPI } from "../../runtime/python/pi";
 import { layout } from "./layout";
-import { type Job, type Plan, type Show, type Task } from "./plan";
+import { BETWEEN, goesUp } from "./motion";
+import { DRY_WET } from "./screens";
+import { DIAL_EVENTS, type Job, type Plan, type Show, type Task } from "./plan";
 import { block, Program, sec, tasks, text, wait, writePython } from "./python";
 import { andList, type Sketch } from "./write";
 
@@ -163,9 +165,7 @@ function job(g: Job, p: PiProgram) {
     }
     // ---- movement and sensors ----
     case "sweep": case "angle": case "steer": {
-      const { pin } = rig.servos.find((x) => x.id === g.servo)!; p.zeroOf("AngularServo");
-      p.top.push(`servo = AngularServo(${pin}, min_angle=0, max_angle=180,`, `                     min_pulse_width=${SERVO_MIN_US / 1e6}, max_pulse_width=${SERVO_MAX_US / 1e6})`);
-      p.tell(`The length of each pulse tells the servo where to point: ${SERVO_MIN_US} millionths of a second for 0 degrees, and ${SERVO_MAX_US} for 180. If a real servo buzzes at the ends, bring those two a little closer together.`, "A real Raspberry Pi does other work at the same time, so its servos can twitch now and then. They don't here.");
+      servo(g.servo, p);
       if (g.do === "angle") { p.begin.push(`servo.angle = ${g.angle}`); p.wait(); return; }
       if (g.do === "steer") { const d = p.measure(g.dial); p.loop.push(`servo.angle = ${d.rising ? d.read : `(${d.read})`} * 180`, wait(20)); return; }
       const step = wait(Math.max(2, Math.round(g.ms / (g.to - g.from)))); p.loop.push(...block(`for angle in range(${g.from}, ${g.to + 1})`, ["servo.angle = angle", step]), ...block(`for angle in range(${g.to}, ${g.from - 1}, -1)`, ["servo.angle = angle", step])); p.tell("Each loop moves one degree at a time. A longer sleep makes a slower sweep."); return;
@@ -178,14 +178,17 @@ function job(g: Job, p: PiProgram) {
       const pace = Math.abs(g.speed) / 100; p.begin.push(g.speed === 0 ? "motor.stop()" : `motor.${g.speed < 0 ? "backward" : "forward"}(${pace < 1 ? part(pace) : ""})`); p.wait(); if (pace && pace < 1) p.tell("The number in the brackets is the speed, from 0 to 1."); return;
     }
     case "react": {
-      const start: string[] = [], stop: string[] = [], climate = g.on === "hot" || g.on === "cold"; let cond = "", pause = 20;
+      const start: string[] = [], stop: string[] = [], climate = g.on === "hot" || g.on === "cold", level = DIAL_EVENTS[g.on]; let cond = "", pause = 20;
       if (g.on === "near") { p.sonar(g.sensor); p.top.push(`LIMIT = ${g.limit}  # cm`); cond = "eye.distance * 100 < LIMIT"; pause = 60; }
       else if (climate) { p.climate(g.sensor); p.top.push(`LIMIT = ${g.limit}  # degrees C`); cond = `sensor.temperature ${g.on === "hot" ? ">=" : "<="} LIMIT`; pause = 2000; }
       else if (g.on === "moved") { p.zeroOf("MotionSensor"); p.top.push(`sensor = MotionSensor(${rig.motions.find((x) => x.id === g.sensor)!.pin})`); cond = "sensor.motion_detected"; p.tell("motion_detected turns True when something moves, and stays True for a few seconds."); }
+      else if (level) { const d = p.measure(g.sensor); p.top.push(`LIMIT = ${part(d.limit / rig.board.reading)}  # ${BETWEEN[level.kind]}`); cond = `${d.name}.value ${level.low === d.rising ? "<" : ">"} LIMIT`; p.tell(goesUp(d.rising, level.kind)); }
+      else if (g.on === "tilted") { p.tilt(g.sensor); p.top.push("LIMIT = 0.4  # about 25 degrees"); p.loop.push("a = tilt.get_accel_data(True)  # True means in g"); cond = `abs(a["x"]) > LIMIT or abs(a["y"]) > LIMIT`; pause = 50; p.tell("abs() ignores the sign, so it works whichever way you tilt it."); }
       else cond = p.hold(g.sensor);
       p.lamps(g.lamps); start.push(...lit(g.lamps, true)); stop.push(...lit(g.lamps, false));
       if (g.buzzer) { const b = p.buzzer(g.buzzer); start.push(b.on); stop.push(b.off); }
       if (g.motor) { motor(g.motor, p); start.push("motor.forward()"); stop.push("motor.stop()"); }
+      if (g.servo) { servo(g.servo, p); start.push("servo.angle = 90"); stop.push("servo.angle = 0"); }
       const [yes, no] = g.off ? [stop, start] : [start, stop];
       if (g.on === "moved") p.begin.push(...no, `${wait(PIR_WARM_S * 1000)}  # lets the sensor warm up`);
       if (climate) { const was = p.loop.length; either(cond, yes, no); const body = p.loop.splice(was); p.loop.push(...block("try", body), ...block("except RuntimeError", ["pass  # no answer from the sensor, so change nothing"])); } else either(cond, yes, no);
@@ -194,15 +197,16 @@ function job(g: Job, p: PiProgram) {
     case "tap": case "feel": throw new Error("a Raspberry Pi can't feel a touch");
     // ---- screens and tilt ----
     case "tilts": p.tilt(g.tilt); p.loop.push(...p.angles(), `print(f"right:{right:.1f},back:{back:.1f}")`, wait(100)); p.tell(F_NOTE); return;
-    case "lean": {
-      p.tilt(g.tilt); p.lamps(g.lamps); const b = g.buzzer ? p.buzzer(g.buzzer) : null, on = [...lit(g.lamps, true), ...(b ? [b.on] : [])], off = [...lit(g.lamps, false), ...(b ? [b.off] : [])];
-      p.top.push("LIMIT = 0.4  # about 25 degrees"); p.loop.push("a = tilt.get_accel_data(True)  # True means in g"); either(`abs(a["x"]) > LIMIT or abs(a["y"]) > LIMIT`, g.off ? off : on, g.off ? on : off); p.loop.push(wait(50)); p.tell("abs() ignores the sign, so it works whichever way you tilt it."); return;
-    }
     case "scan":
       p.library("smbus2", "SMBus"); p.i2c(); p.begin.push(...block("with SMBus(1) as bus", block("for address in range(8, 120)", [...block("try", ["bus.read_byte(address)", `print("Found", hex(address))`]), ...block("except OSError", ["pass  # nobody at this address"])])), `print("Done")`);
       p.tell("Every I2C part answers to its own number, its address. The loop calls each one, and a number nobody answers gives an OSError. LCDs are usually 0x27 or 0x3F, OLEDs 0x3C or 0x3D, and this tilt sensor 0x68 or 0x69."); return;
     default: screen(g, p);
   }
+}
+function servo(id: string, p: PiProgram) {
+  const { pin } = p.rig.servos.find((x) => x.id === id)!; p.zeroOf("AngularServo");
+  p.top.push(`servo = AngularServo(${pin}, min_angle=0, max_angle=180,`, `                     min_pulse_width=${SERVO_MIN_US / 1e6}, max_pulse_width=${SERVO_MAX_US / 1e6})`);
+  p.tell(`The length of each pulse tells the servo where to point: ${SERVO_MIN_US} millionths of a second for 0 degrees, and ${SERVO_MAX_US} for 180. If a real servo buzzes at the ends, bring those two a little closer together.`, "A real Raspberry Pi does other work at the same time, so its servos can twitch now and then. They don't here.");
 }
 function motor(id: string, p: PiProgram) {
   const m = p.rig.motors.find((x) => x.id === id)!; p.zeroOf("Motor");
@@ -239,6 +243,10 @@ function screen(g: Extract<Show, { screen: string }>, p: PiProgram) {
       read = [...(g.what === "humidity" ? [] : ["temperature = sensor.temperature"]), ...(g.what === "temperature" ? [] : ["humidity = sensor.humidity"])]; break;
     case "distance": p.sonar(g.part!); read = ["cm = round(eye.distance * 100)"]; rows = [{ label: "Distance", short: "", show: "{cm} cm" }]; break;
     case "knob": case "light": read = [`reading = ${p.measure(g.part!).name}.raw_value  # 0 to 1023`]; rows = [{ label: g.what === "knob" ? "Knob" : "Light", short: "", show: "{reading}" }]; break;
+    case "soil": {
+      const d = p.measure(g.part!), of = (n: number) => part(n / p.rig.board.reading); p.top.push(`DRY = ${of(d.ends[0])}  # the reading in dry soil`, `WET = ${of(d.ends[1])}  # and in water`); p.tell(DRY_WET);
+      read = [`percent = round((${d.name}.value - DRY) / (WET - DRY) * 100)`]; pause = 200; rows = [{ label: "Soil moisture", short: "", show: "{percent}%" }]; break;
+    }
     case "seconds": p.clock(); read = ["seconds = clock() // 1000"]; rows = [{ label: "Seconds", short: "", show: "{seconds}" }]; break;
     case "tilt": p.tilt(g.part!); read = p.angles(); rows = [{ label: "Tilt right", short: "Right", show: "{right:.0f}" }, { label: "Tilt back", short: "Back", show: "{back:.0f}" }];
   }

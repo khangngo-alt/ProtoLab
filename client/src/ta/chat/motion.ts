@@ -1,8 +1,9 @@
-import type { Rig } from "../../circuit/hardware";
+import { setDial, type DialKind, type Rig } from "../../circuit/hardware";
 import { CLIMATE, PIR_HOLD_S, PIR_WARM_S, RANGE } from "../../parts/sensors";
 import { servoFile } from "../../runtime/cpp/target";
-import { absent, fail, FILLER, pickLamps, PLAIN, PRESSING, roughly, type Bench2Sim } from "./gadgets";
-import type { Job, Motion, Plan } from "./plan";
+import { absent, fail, FILLER, LEVEL, pickLamps, PLAIN, PRESSING, roughly, type Bench2Sim } from "./gadgets";
+import { DIAL_EVENTS, type Event, type GadgetKind, type Job, type Motion, type Plan } from "./plan";
+import { nameBus, startTilt, readTilt } from "./screens";
 import type { Bench, Choice, Understood } from "./understand";
 import { andList, codePin, lampName, pinText, serialBegin, span, type Sketch } from "./write";
 
@@ -10,14 +11,20 @@ const JOBS = new Set(["sweep", "angle", "steer", "measure", "weather", "react", 
 export const isMotion = (g: Job): g is Motion => JOBS.has(g.do);
 /** A pad reads about 60 and a touched one about 12, or seven times those in MicroPython. */
 export const TOUCH_LIMIT = { cpp: 35, python: 250 };
-const NEAR_CM = 20, HOT_C = 28, COLD_C = 18, FASTEST = 400;
+export const LIMITS: Partial<Record<Event, number>> = { near: 20, hot: 28, cold: 18 };
+const FASTEST = 400;
 
 // ---- understanding ----
 
 const EXTRA = new Set(`something anything someone somebody anyone everything object things hand away moving start starts begin run runs move moves go goes make sensor sensors speed every there than too very really again
   detected detects seen sees comes come within around round whats degrees angle to put closer distance start starting keep keeps back`.split(/\s+/));
+/** Dry or wet soil, in the words people use for plants. */
+const PLANT = "(?:the |my |a |its )?(?:plants?|soil|dirt|earth|flowers?)(?: pot)?(?: soil)?(?: (?:is|are|gets?|goes|becomes?|feels?|looks?|has|needs?|wants?|runs?))?(?: (?:too|very|really|so))?";
+const DRY = "(?:dry|dries out|dried out|drying out|thirsty|water|watering|low on water|out of water)", WET = "(?:wet|moist|damp|watered|soaked|soaking|been watered|enough water)";
 const plan = (gadget: Motion): Understood => ({ kind: "plan", plan: { tasks: [], gadget } });
 
+/** The kind of part that notices each event. */
+const SENSES: Partial<Record<Event, GadgetKind>> = { near: "sonar", hot: "climate", cold: "climate", moved: "motion", touched: "pad", dark: "ldr", bright: "ldr", dry: "soil", wet: "soil", tilted: "tilt" };
 /** Requests about servos, motors, and distance, temperature and motion sensors. Null when the text isn't about any of those. */
 export function understandMotion(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood | null {
   if (/["“”]/.test(text)) return null; // quoted text is for printing
@@ -44,6 +51,8 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
   s = touchy(s);
   const sub = (re: RegExp, to: string) => { s = s.replace(new RegExp(re.source, "g"), to).replace(/\s+/g, " "); };
   sub(/\bset(?:s)? off\b/, "start");
+  sub(new RegExp(`\\b(?:${PLANT} ${DRY}|dry (?:soil|dirt|earth|plants?))\\b`), "@dry"); sub(new RegExp(`\\b(?:${PLANT} ${WET}|(?:wet|moist|damp) (?:soil|dirt|earth))\\b`), "@wet");
+  if (bench.gadgets?.some((g) => g.kind === "soil")) { sub(new RegExp(`\\b(?:its|it is|it gets) (?:too )?${DRY}\\b`), "@dry"); sub(new RegExp(`\\b(?:its|it is|it gets) (?:too )?${WET}\\b`), "@wet"); }
   sub(/\b(?:the |my )?servo(?: ?motor)?s?(?: arm)?\b/, "@servo"); sub(/\b(?:the|my) arm\b/, "@servo");
   sub(/\b(?:dc |electric )?(?:motors?|fan|propeller|wheels?)\b/, "@motor");
   sub(/\b(?:ultrasonic|distance|hc ?sr ?0?4|proximity)(?: sensor)?(?: reading)?\b/, "@far"); sub(/\bhow far(?: away)?\b/, "@far"); sub(/\bsonar\b/, "@far");
@@ -52,7 +61,7 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
   sub(/\b(?:something|someone|somebody|anything|anyone|a person|it|i) (?:moves|is moving|move|walks?(?: past| by| in)?|waves?(?: at it)?)\b/, "@moved");
   sub(/\b(?:knob|potentiometer|pot|dial)s?\b/, "@knob"); sub(/\b(?:light sensor|ldr|photo ?resistor|light level)\b/, "@ldr");
   sub(new RegExp(`\\b(?:when|whenever|while|if|as long as) (?:i |you |we |the |my |a |is |am )*(?:${PRESSING} (?:down )?(?:on )?(?:the |my |a )?button(?: down)?|button (?:is |gets )?(?:being )?(?:${PRESSING}|down))\\b`), "@press");
-  sub(/\b(?:buzzer|speaker|piezo|beep|beeps|beeping|buzz|buzzes|alarm|noise|sound|sounds|ring)\b/, "@beep"); sub(/\b(?:dark|darkness|bright|night)\b/, "@dark");
+  sub(/\b(?:buzzer|speaker|piezo|beep|beeps|beeping|buzz|buzzes|alarm|noise|sound|sounds|ring)\b/, "@beep"); sub(/\b(?:dark|darkness|darker|night|nighttime)\b/, "@dark"); sub(/\b(?:bright|brighter|sunny|daytime|daylight|morning)\b/, "@bright");
   const asked = /\b(?:when|whenever|while|if|once|as soon as)\b/.test(s);
   // Comparisons, with the units turned into cm and degrees C.
   let limit: number | undefined, more: boolean | undefined;
@@ -66,7 +75,7 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
   }
   if (asked) { sub(/\b(?:close|near|nearby|closer|in front of it|in range)\b/, "@near"); sub(/\b(?:hot|warm|hotter|warmer|heats? up)\b/, "@hot"); sub(/\b(?:cold|cool|colder|cooler|chilly|cools? down)\b/, "@cold"); }
   const about = (...w: string[]) => w.some((x) => s.includes(` ${x} `));
-  if (!about("@servo", "@motor", "@far", "@temp", "@humid", "@dht", "@moved", "@near", "@hot", "@cold", "@cm", "@touched", "@pad")) return null;
+  if (!about("@servo", "@motor", "@far", "@temp", "@humid", "@dht", "@moved", "@near", "@hot", "@cold", "@cm", "@touched", "@pad", "@dry", "@wet") && !(about("@dark", "@bright") && about("@beep"))) return null;
   sub(/^ (?:whats|what is) (?:the )?(?=@(?:far|temp|humid))/, " print ");
   if (/ (?:what|why|how|which|whats) /.test(s)) return null;
 
@@ -78,11 +87,13 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
     return fail("unknown", w.startsWith("@") || PLAIN.includes(w) ? "That mixes two jobs, and I can only do one of them at a time with these parts so far."
       : /^(not|dont|unless|until|except|without|never)$/.test(w) ? `I can't work with "${w === "dont" ? "don't" : w}" yet. Try saying what you do want to happen.` : `I don't know ${/^-?[\d.]+$/.test(w) ? `what the ${w} is for` : `the word "${w}" yet`}.`);
   };
-  const find = (kind: "servo" | "motor" | "sonar" | "climate" | "motion" | "buzzer" | "knob" | "ldr" | "pad") => bench.gadgets?.find((g) => g.kind === kind)?.id;
+  const find = (kind: GadgetKind) => bench.gadgets?.find((g) => g.kind === kind)?.id;
   const dial = about("@knob") ? "knob" as const : about("@ldr") ? "ldr" as const : null;
   const slowly = () => (eat(/\bslow(?:ly|er)?\b/) ? -1 : eat(/\b(?:fast|quick(?:ly)?|faster)\b/) ? 1 : 0);
 
-  if (about("@servo")) {
+  const on: Event | null = about("@touched", "@pad") ? "touched" : about("@near") || measured ? "near" : about("@hot") || (about("@temp", "@deg") && more === true) ? "hot" : about("@cold") || (about("@temp", "@deg") && more === false) ? "cold"
+    : about("@moved") ? "moved" : about("@dry") ? "dry" : about("@wet") ? "wet" : about("@dark") ? "dark" : about("@bright") ? "bright" : about("@press") && about("@motor", "@servo") ? "pressed" : null;
+  if (about("@servo") && !(on && (asked || about("@press", "@touched")))) {
     const servo = find("servo");
     if (!servo) return absent("servo");
     drop("@servo");
@@ -128,11 +139,11 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
       return done({ do: "tap", pad, lamps });
     }
   }
-  const on = about("@touched", "@pad") ? "touched" as const : about("@near") || measured ? "near" as const : about("@hot") || (about("@temp", "@deg") && more === true) ? "hot" as const : about("@cold") || (about("@temp", "@deg") && more === false) ? "cold" as const
-    : about("@moved") ? "moved" as const : about("@press") && about("@motor") ? "pressed" as const : null;
   if (on) {
     // ---- one thing switched by one sensor ----
-    const kind = ({ near: "sonar", hot: "climate", cold: "climate", moved: "motion", touched: "pad" } as const)[on as "near"];
+    if (about("@servo") && /\bsweeps?\b/.test(s)) return fail("unknown", "That mixes two jobs, and I can only do one of them at a time with these parts so far. I can \"move the servo\" there and back when something happens.");
+    if ([["@hot", "@cold", "@temp", "@humid", "@dht"], ["@near", "@cm", "@far"], ["@moved"], ["@press"], ["@touched", "@pad"], ["@dry", "@wet"], ["@dark", "@bright"]].filter((w) => about(...w)).length > 1) return fail("unknown", "I can react to one thing at a time so far. Pick the one that matters most.");
+    const kind = SENSES[on];
     let sensor = kind && find(kind);
     if (on === "pressed") {
       const [b, second] = choice.button ? bench.buttons.filter((x) => x.id === choice.button) : bench.buttons;
@@ -140,22 +151,23 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
       if (second) return { kind: "ask", what: "button", options: bench.buttons.map((x) => x.id) };
       sensor = b.id;
     }
-    if (!sensor) return absent(kind);
+    if (!sensor) return absent(kind!);
     if (/\b(?:print|show|plot|log)\b/.test(s)) return fail("unknown", "I can print a reading all the time, or switch something on when it changes, but not print only sometimes yet.");
     if (on === "near" && limit !== undefined && (limit < 4 || limit > 300)) return fail("unknown", "This sensor is reliable from about 4 cm to 300 cm, so pick a distance in that range.");
     if ((on === "hot" || on === "cold") && limit !== undefined && (limit < 2 || limit > 48)) return fail("unknown", "The sensor works between 0 and 50 °C, so pick a temperature inside that range.");
-    drop("@near", "@cm", "@far", "@hot", "@cold", "@temp", "@deg", "@dht", "@moved", "@press", "@touched", "@pad"); if (on === "touched") eat(/\b(?:controls?|controlled)\b/);
+    drop("@near", "@cm", "@far", "@hot", "@cold", "@temp", "@deg", "@dht", "@moved", "@press", "@touched", "@pad", "@dry", "@wet", "@dark", "@bright"); if (on === "touched") eat(/\b(?:controls?|controlled)\b/);
     const off = eat(/\b(?:off|out|stop|stops)\b/) !== (on === "near" && more === true);
-    let motor: string | undefined, buzzer: string | undefined, lamps: string[] = [];
+    let motor: string | undefined, buzzer: string | undefined, servo: string | undefined, lamps: string[] = [];
+    if (about("@servo")) { servo = find("servo"); if (!servo) return absent("servo"); drop("@servo"); eat(/\b(?:swings?|rotates?|waves?|raises?|lifts?|up)\b/); }
     if (about("@motor")) { motor = find("motor"); if (!motor) return absent("motor"); drop("@motor"); eat(/\b(?:spin|spins|cool|blow)\b/); }
     if (about("@beep")) { buzzer = find("buzzer"); if (!buzzer) return absent("buzzer"); drop("@beep"); eat(/\bplay\b/); }
     const colors = PLAIN.filter((c) => new RegExp(` ${c} `).test(s)), many = /\b(?:leds|lights|lamps)\b/.test(s), named = eat(/\b(?:leds?|lights?|lamps?|lit|shine|glow|switch|bulb)\b/);
-    if (named || colors.length || (!motor && !buzzer)) {
+    if (named || colors.length || (!motor && !buzzer && !servo)) {
       const got = pickLamps(bench, colors, many, choice);
       if (!Array.isArray(got)) return got;
       lamps = got; for (const c of colors) eat(new RegExp(`\\b${c}\\b`));
     }
-    return done({ do: "react", sensor, on, limit: limit ?? (on === "near" ? NEAR_CM : on === "hot" ? HOT_C : COLD_C), off, lamps, ...(motor && { motor }), ...(buzzer && { buzzer }) });
+    return done({ do: "react", sensor, on, limit: limit ?? LIMITS[on] ?? 0, off, lamps, ...(motor && { motor }), ...(buzzer && { buzzer }), ...(servo && { servo }) });
   }
 
   if (about("@motor")) {
@@ -220,25 +232,26 @@ export function motionBlocked(g: Motion, rig: Rig): string | null {
 
 // ---- describing ----
 
-const WHEN: Record<Extract<Motion, { do: "react" }>["on"], (n: number) => [string, string]> = {
+const WHEN: Record<Event, (n: number) => [string, string]> = {
   near: (n) => [`when something is closer than ${n} cm`, "when it's farther away"], hot: (n) => [`when it's ${n} °C or hotter`, "when it's cooler"], cold: (n) => [`when it's ${n} °C or colder`, "when it's warmer"],
   moved: () => ["when something moves", "a few seconds after it stops"], pressed: () => ["while you hold the button", "when you let go"], touched: () => ["while you touch the pad", "when you let go"],
+  dark: () => ["when it's dark", "when it's bright"], bright: () => ["when it's bright", "when it's dark"], dry: () => ["when the soil is dry", "when it has water"], wet: () => ["when the soil is wet", "when it dries out"], tilted: () => ["when the sensor is tilted", "when it's flat"],
 };
 export function describeMotion(g: Motion, rig: Pick<Rig, "lamps">): string {
   const often = (ms: number) => span(ms).replace(/^1 /, "");
   switch (g.do) {
     case "sweep": return `sweeps the servo from ${g.from} to ${g.to} degrees and back, taking about ${span(g.ms)} each way`;
     case "angle": return `turns the servo to ${g.angle} degrees and holds it there`;
-    case "steer": return `turns the servo to match the ${g.kind === "knob" ? "knob" : "light level"}`;
+    case "steer": return `turns the servo to match the ${LEVEL[g.kind]}`;
     case "tap": return `switches the ${andList(g.lamps.map((id) => lampName(rig.lamps, id)))} on and off, once for each touch of the pad`;
     case "feel": return `prints what the touch pad reads every ${often(g.every)}, which you can watch on the Plotter`;
     case "measure": return `prints the distance in centimetres every ${often(g.every)}, which you can watch on the Plotter`;
     case "weather": return `prints the ${g.what === "both" ? "temperature and humidity" : g.what} every ${often(g.every)}, which you can watch on the Plotter`;
     case "spin": return g.speed === 0 ? "keeps the motor stopped" : `spins the motor ${g.speed < 0 ? "backwards " : ""}at ${Math.abs(g.speed) === 100 ? "full" : `${Math.abs(g.speed)}%`} speed`;
-    case "throttle": return `sets the motor's speed from the ${g.kind === "knob" ? "knob" : "light level"}`;
+    case "throttle": return `sets the motor's speed from the ${LEVEL[g.kind]}`;
     case "react": {
-      const [yes, no] = WHEN[g.on](g.limit), does = andList([...(g.lamps.length ? [`turns ${g.off ? "off" : "on"} the ${andList(g.lamps.map((id) => lampName(rig.lamps, id)))}`] : []), ...(g.buzzer ? [g.off ? "silences the buzzer" : "sounds the buzzer"] : []), ...(g.motor ? [g.off ? "stops the motor" : "runs the motor"] : [])]);
-      return `${does} ${yes}, and ${g.off ? "starts again" : "stops"} ${no}`.replace("and stops", g.lamps.length ? "and goes back" : "and stops").replace("and starts again", g.lamps.length ? "and goes back" : "and starts again");
+      const [yes, no] = WHEN[g.on](g.limit), does = andList([...(g.lamps.length ? [`turns ${g.off ? "off" : "on"} the ${andList(g.lamps.map((id) => lampName(rig.lamps, id)))}`] : []), ...(g.buzzer ? [g.off ? "silences the buzzer" : "sounds the buzzer"] : []), ...(g.motor ? [g.off ? "stops the motor" : "runs the motor"] : []), ...(g.servo ? [`turns the servo to ${g.off ? 0 : 90} degrees`] : [])]), steady = g.lamps.length || g.servo;
+      return `${does} ${yes}, and ${g.off ? "starts again" : "stops"} ${no}`.replace(/and (?:stops|starts again)(?= [^,]*$)/, (w) => (steady ? "and goes back" : w));
     }
   }
 }
@@ -248,11 +261,14 @@ export function describeMotion(g: Motion, rig: Pick<Rig, "lamps">): string {
 export const TOUCH_TIP = (read: string, limit: boolean) => `${read} gives a number that drops when a finger is on the pad. Every pad and wire is a little different${limit ? ', so ask me to "print the touch pad" on your real one and set LIMIT halfway between the two numbers' : ". Compare the number with and without your finger"}.`;
 export const ping = ["// Sends a ping and turns the echo's time into centimetres.", "long readDistance() {", "  digitalWrite(TRIG, LOW);", "  delayMicroseconds(2);", "  digitalWrite(TRIG, HIGH);", "  delayMicroseconds(10);", "  digitalWrite(TRIG, LOW);",
   "  // Gives up after 30 ms.", "  long us = pulseIn(ECHO, HIGH, 30000);", "  if (us == 0) {", "    return 400;  // nothing in range", "  }", "  return us / 58;", "}"];
+/** What a limit on each dial separates. */
+export const BETWEEN: Record<DialKind, string> = { knob: "half way", ldr: "where dark ends and bright begins", soil: "where moist soil ends and dry soil begins" };
+export const goesUp = (rising: boolean, kind: DialKind) => (kind === "soil" ? `With this sensor, a ${rising ? "higher" : "lower"} number means wetter soil.` : `With your wiring, a ${rising ? "higher" : "lower"} number means more light.`);
 export function writeMotion(g: Motion, rig: Rig): Sketch {
   const head: string[] = [], top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
   const pin = (n: number) => codePin(n, rig.board), full = rig.board.reading;
   const hl = (v: number | boolean) => (v ? "HIGH" : "LOW");
-  if ("servo" in g) {
+  if ("servo" in g && g.servo) {
     head.push(`#include <${servoFile(rig.board.chip)}>`); top.push("Servo arm;"); setup.push(`arm.attach(${pin(rig.servos.find((x) => x.id === g.servo)!.pin)});`);
     explain.push(`The ${servoFile(rig.board.chip).replace(".h", "")} library sends the pulses a servo understands, so arm.write(90) is all it takes to turn it to 90 degrees.`);
   }
@@ -280,6 +296,7 @@ export function writeMotion(g: Motion, rig: Rig): Sketch {
     if (g.do === "react") { setup.push("digitalWrite(IN2, LOW);", ...(motor.speed !== undefined && !motor.jumper ? ["digitalWrite(SPEED, HIGH);"] : [])); start.push("digitalWrite(IN1, HIGH);"); stop.push("digitalWrite(IN1, LOW);"); }
   }
   const map = (to: number) => `map(reading, 0, ${full}, ${dial!.rising ? `0, ${to}` : `${to}, 0`})`;
+  const own = g.do === "react" && g.on === "tilted" && startTilt(g.sensor, rig, head, top, setup, explain);
   switch (g.do) {
     case "sweep": {
       const step = Math.max(2, Math.round(g.ms / (g.to - g.from)));
@@ -326,10 +343,17 @@ export function writeMotion(g: Motion, rig: Rig): Sketch {
         const b = rig.buzzers.find((x) => x.id === g.buzzer)!; top.push(`const int BUZZER = ${pin(b.pin)};`); setup.push("pinMode(BUZZER, OUTPUT);");
         start.push(b.active ? `digitalWrite(BUZZER, ${hl(b.on)});` : "tone(BUZZER, 880);"); stop.push(b.active ? `digitalWrite(BUZZER, ${hl(!b.on)});` : "noTone(BUZZER);");
       }
+      if (g.servo) { start.push("arm.write(90);"); stop.push("arm.write(0);"); }
       let cond = "", pause = 20;
       if (g.on === "near") { top.push(`const int LIMIT = ${g.limit};  // cm`); cond = "readDistance() < LIMIT"; pause = 60; }
       if (g.on === "hot" || g.on === "cold") { top.push(`const int LIMIT = ${g.limit};  // degrees C`); loop.push("float temperature = dht.readTemperature();"); cond = `temperature ${g.on === "hot" ? ">=" : "<="} LIMIT`; pause = 2000; }
       if (g.on === "moved") { top.push(`const int SENSOR = ${pin(rig.motions.find((x) => x.id === g.sensor)!.pin)};`); setup.push("pinMode(SENSOR, INPUT);"); cond = "digitalRead(SENSOR) == HIGH"; explain.push("The sensor's pin goes HIGH when something moves, and stays HIGH for a few seconds."); }
+      const level = DIAL_EVENTS[g.on];
+      if (level) {
+        const d = rig.dials.find((x) => x.id === g.sensor)!;
+        top.push(`const int SENSOR = ${pin(d.pin)};`, `const int LIMIT = ${d.limit};  // ${BETWEEN[level.kind]}`); cond = `analogRead(SENSOR) ${level.low === d.rising ? "<" : ">"} LIMIT`; explain.push(goesUp(d.rising, level.kind), ...roughly(rig.board));
+      }
+      if (g.on === "tilted") { top.push("const float LIMIT = 4.0;  // about 25 degrees"); loop.push(...readTilt); cond = "abs(a.acceleration.x) > LIMIT || abs(a.acceleration.y) > LIMIT"; pause = 50; explain.push("abs() ignores the sign, so it works whichever way you tilt it."); }
       if (g.on === "touched") { top.push(`const int LIMIT = ${TOUCH_LIMIT.cpp};  // a touch reads lower than this`); cond = "touchRead(PAD) < LIMIT"; }
       if (g.on === "pressed") { const b = rig.buttons.find((x) => x.id === g.sensor)!; top.push(`const int BUTTON = ${pin(b.pin)};`); setup.push(`pinMode(BUTTON, ${b.mode === "input" ? "INPUT" : "INPUT_PULLUP"});`); cond = `digitalRead(BUTTON) == ${hl(b.pressed)}`; }
       const [yes, no] = g.off ? [stop, start] : [start, stop], pad = (l: string[]) => l.map((x) => `  ${x}`);
@@ -339,6 +363,7 @@ export function writeMotion(g: Motion, rig: Rig): Sketch {
       if (!["moved", "pressed", "touched"].includes(g.on)) explain.push("Change LIMIT to make it react sooner or later.");
     }
   }
+  if (own) nameBus(rig, setup, explain);
   const pad = (l: string[]) => l.map((x) => (x ? `  ${x}` : x));
   return { explain, code: ["// Written by the Lab TA.", ...head, "", ...top, "", "void setup() {", ...pad(setup), "}", ...(helper.length ? ["", ...helper] : []), "", "void loop() {", ...pad(loop), "}", ""].join("\n") };
 }
@@ -349,7 +374,7 @@ export function writeMotion(g: Motion, rig: Rig): Sketch {
 export function proveMotion(g: Motion, sim: Bench2Sim): string | null {
   const live = (id: string) => sim.snapshot().live[id] ?? {}, last = () => sim.takeSerial().trim().split("\n").at(-1) ?? "";
   const numbers = (t: string) => (t.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
-  const turnTo = (id: string, kind: "knob" | "ldr", v: number) => { sim.interact(id, { [kind === "knob" ? "turn" : "light"]: v }); sim.advance(700); };
+  const turnTo = (id: string, kind: DialKind, v: number) => { sim.interact(id, setDial(kind, v)); sim.advance(700); };
   switch (g.do) {
     case "sweep": {
       let least = 999, most = -999, ends = 0, up = true;
@@ -385,19 +410,25 @@ export function proveMotion(g: Motion, sim: Bench2Sim): string | null {
       return seen[1] >= seen[0] - 0.02 && seen[2] >= seen[1] - 0.02 && seen[2] - seen[0] > 0.2 ? null : "the motor's speed didn't follow it";
     }
     case "react": {
+      const level = DIAL_EVENTS[g.on], climate = g.on === "hot" || g.on === "cold", { wide } = g;
       const set = (yes: boolean) => {
-        if (g.on === "near") sim.interact(g.sensor, { cm: yes ? Math.max(RANGE.min, Math.round(g.limit * 0.6)) : Math.min(RANGE.none, Math.round(g.limit * 1.5 + 10)) });
-        else if (g.on === "hot" || g.on === "cold") sim.interact(g.sensor, { temp: g.limit + (yes === (g.on === "hot") ? 4 : -4), humid: CLIMATE.humid });
+        if (g.on === "near") sim.interact(g.sensor, { cm: wide ? (yes ? 5 : 200) : yes ? Math.max(RANGE.min, Math.round(g.limit * 0.6)) : Math.min(RANGE.none, Math.round(g.limit * 1.5 + 10)) });
+        else if (climate) sim.interact(g.sensor, { temp: wide ? (yes === (g.on === "hot") ? 42 : 2) : g.limit + (yes === (g.on === "hot") ? 4 : -4), humid: CLIMATE.humid });
+        else if (level) sim.interact(g.sensor, setDial(level.kind, yes === level.low ? (wide ? 0.02 : 0.1) : wide ? 0.95 : 0.6));
+        else if (g.on === "tilted") sim.interact(g.sensor, { tiltX: yes ? 70 : 0, tiltY: yes ? 50 : 0 });
         else if (g.on === "pressed" || g.on === "touched") sim.interact(g.sensor, { pressed: yes });
         else if (yes) sim.interact(g.sensor, { wave: true });
-        sim.advance(g.on === "hot" || g.on === "cold" ? 4600 : g.on === "moved" && !yes ? PIR_HOLD_S * 1000 + 1200 : 700);
+        sim.advance(climate ? 4600 : g.on === "moved" && !yes ? PIR_HOLD_S * 1000 + 1200 : 700);
       };
+      const angles: number[] = [];
       const all = (want: boolean) => {
-        const now = sim.snapshot();
+        const now = sim.snapshot(); if (g.servo) angles.push(now.live[g.servo]?.angle ?? 90);
         return g.lamps.every((id) => (now.leds[id]?.brightness ?? 0) > 0.05 === want) && (!g.buzzer || g.buzzer in now.sounds === want) && (!g.motor || Math.abs(now.live[g.motor]?.speed ?? 0) > 0.1 === want);
       };
       if (g.on === "moved") sim.advance(PIR_WARM_S * 1000 + 200);
       for (const yes of [false, true, false]) { set(yes); if (!all(yes !== g.off)) return "it didn't react the way you asked"; }
+      // Which angles it uses is up to the student. It has to move, and come back.
+      if (g.servo && !(Math.abs(angles[1] - angles[0]) > 20 && Math.abs(angles[2] - angles[0]) < 8)) return "the servo didn't move there and back";
       return null;
     }
   }

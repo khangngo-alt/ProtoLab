@@ -145,6 +145,13 @@ export const PAGES: Record<string, Page> = {
     real: ["Point it away from the lamp it controls, or the two will make each other flicker.", "It takes a moment to settle when the light changes."],
     example: { see: "Click the light sensor and slide Light down. The LED comes on when it gets dark." },
   },
+  soil: {
+    use: "It tells how wet the soil is. Use it for a light that says when a plant needs water.",
+    mistakes: [unpowered("The reading means nothing, in dry soil or in wet."), { what: "Aout is on a pin that can't measure", see: "The code only ever sees HIGH or LOW.", fix: "Use an analog pin. A Raspberry Pi needs the analog chip (MCP3008).", rule: "no-analog" }, { what: "The code expects a higher number for wetter soil", see: "The light comes on just after you water the plant.", fix: "This sensor works the other way round: the wetter the soil, the lower the number." }],
+    inside: ["The blade stores a tiny charge, and water around it lets it store more. A chip on the board turns that into a voltage.", "Nothing metal touches the soil, so it doesn't rust. The cheap kind with two bare prongs does."],
+    real: ["Push it in up to the line, and keep the parts at the top dry. Water there ruins it.", "Every one is a little different. Print the reading in dry soil and in a glass of water, then pick your limit between the two."],
+    example: { see: "Drag the slider above the plant down until the soil is dry. The LED comes on, and goes off again once there is water." },
+  },
   mcp3008: {
     use: "It measures voltage for a board that can't. On a Raspberry Pi, it's how you read a knob or a light sensor.",
     mistakes: [{ what: "The data wires are mixed up", see: "Every reading comes out as 0.", fix: "CLK goes to GPIO11, DOUT to GPIO9, DIN to GPIO10 and CS to GPIO8.", rule: "mcp-wires" }, { what: "VREF or AGND is left empty", see: "The readings mean nothing.", fix: "VREF goes to 3.3V, and AGND and DGND both go to GND.", rule: "mcp-power" }, { what: "It runs from 5V", see: "The Lab TA stops you, because it would send 5V back to the Pi.", fix: "Run it from 3.3V.", rule: "pin-overvolt" }],

@@ -51,6 +51,7 @@ const RECIPES: Record<string, Recipe> = {
   "bench-supply": { steps: () => [add("bench-supply", "supply", { volts: 5, amps: 0.1 }), ...lamp("supply.+", "led", "red", 220, "supply.-")] },
   "slide-switch": { steps: (k) => [...lamp(`@${k.pins.led}`), add("slide-switch", "switch"), wire("switch.1", "GND"), wire("switch.2", "V"), wire("switch.C", `@${k.pins.button}`)], ask: "turn on the LED when the switch is on" },
   ldr: { steps: (k) => [...lamp(`@${k.pins.led}`), ...chip(k), add("ldr", "light"), { add: "resistor", as: "partner", props: { ohms: 10_000 }, leg: "1", at: "light.2" }, wire("light.1", "V"), wire("partner.2", "GND"), wire("light.2", analog(k))], ask: "turn on the LED when it's dark" },
+  soil: { steps: (k) => [...lamp(`@${k.pins.led}`), ...chip(k), add("soil", "plant"), ...power("plant"), wire("plant.AOUT", analog(k))], ask: "turn on the LED when the soil is dry" },
   "buzzer-active": { steps: (k) => [add("buzzer-active", "buzzer"), wire("buzzer.P", `@${k.pins.buzzer}`), wire("buzzer.N", "GND")], ask: "beep every second" },
   "buzzer-passive": { steps: (k) => [add("buzzer-passive", "buzzer"), wire("buzzer.P", `@${k.pins.buzzer}`), wire("buzzer.N", "GND")], ask: "beep every second" },
   "rgb-led": { steps: (k) => { const pins = THREE[k.board.chip]; return [add("rgb-led", "rgb"), ...["R", "G", "B"].flatMap((leg, i): Step[] => [{ add: "resistor", as: `r${leg}`, props: { ohms: 220 }, leg: "2", at: `rgb.${leg}` }, wire(`r${leg}.1`, `@${pins[i]}`)]), wire("rgb.COM", "GND")]; }, ask: "make the RGB LED purple" },

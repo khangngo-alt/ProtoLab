@@ -43,6 +43,11 @@ export function checkDialect(doc: ProjectDoc): Finding[] {
   return [{ rule: "wrong-python", severity: "warning", parts: [board.id], wires: [], title: `This Python is for ${pi ? "a small board like the Pico" : "a Raspberry Pi"}`, message: `${pi ? `The ${found} library belongs to MicroPython, which runs on a Pico or an ESP32. A Raspberry Pi is a whole computer with ordinary Python, and its pins are controlled with gpiozero.` : `The ${found} library belongs to a Raspberry Pi, which is a whole computer. ${short === "ESP32" ? "An" : "A"} ${short} runs MicroPython, and its pins are controlled with the machine library.`} Swap to that board to keep this program, ask the terminal to write it again for this one, or start from this board's first program.` }];
 }
 
+/** Parts whose voltage has to be measured, and what is lost on a pin that can't. */
+const WHAT: Record<string, { legs: string[]; what: string; lost: string }> = {
+  potentiometer: { legs: ["W"], what: "knob", lost: "all the positions in between are lost" }, ldr: { legs: ["1", "2"], what: "light sensor", lost: "every shade of light in between is lost" },
+  soil: { legs: ["AOUT"], what: "soil sensor", lost: "it can't say how wet the soil is" },
+};
 /** Mistakes that belong to a Raspberry Pi: it can't measure voltage, and its pins can be counted in two ways. None of these are dangerous. */
 export function checkPi(doc: ProjectDoc, net: Netlist): Finding[] {
   const board = boardPart(doc), spec = specOf(doc);
@@ -52,9 +57,9 @@ export function checkPi(doc: ProjectDoc, net: Netlist): Finding[] {
 
   // ---- voltage on a pin that only knows HIGH and LOW ----
   const chips = doc.parts.filter((p) => p.type === "mcp3008");
-  for (const p of doc.parts.filter((x) => x.type === "potentiometer" || x.type === "ldr")) {
-    const pin = (p.type === "ldr" ? ["1", "2"] : ["W"]).map((leg) => pinOn(doc, net, p.id, leg)).find(Boolean), what = p.type === "ldr" ? "light sensor" : "knob";
-    if (pin) say("no-analog", [p], `${pin} can't measure your ${what}`, `A Raspberry Pi's pins only tell HIGH from LOW, so ${p.type === "ldr" ? "every shade of light in between is lost" : "all the positions in between are lost"}. ${chips.length ? `Move this wire to CH0 on the analog chip instead, and read it with MCP3008(0).` : `Add an Analog chip (MCP3008) and wire the ${what} to its CH0. The Pi knob dimmer template shows the whole circuit.`} A Pico or an ESP32 can measure it without a chip.`, [pin]);
+  for (const p of doc.parts.filter((x) => x.type in WHAT)) {
+    const pin = WHAT[p.type].legs.map((leg) => pinOn(doc, net, p.id, leg)).find(Boolean), { what, lost } = WHAT[p.type];
+    if (pin) say("no-analog", [p], `${pin} can't measure your ${what}`, `A Raspberry Pi's pins only tell HIGH from LOW, so ${lost}. ${chips.length ? `Move this wire to CH0 on the analog chip instead, and read it with MCP3008(0).` : `Add an Analog chip (MCP3008) and wire the ${what} to its CH0. The Pi knob dimmer template shows the whole circuit.`} A Pico or an ESP32 can measure it without a chip.`, [pin]);
   }
 
   // ---- the chip itself ----

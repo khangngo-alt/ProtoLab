@@ -1,6 +1,6 @@
 import type { Part } from "@protolab/shared";
 import { ROOM_LIGHT } from "../../parts/ldr";
-import { CLIMATE, RANGE } from "../../parts/sensors";
+import { CLIMATE, RANGE, SOIL } from "../../parts/sensors";
 import type { Interaction } from "../../parts/types";
 
 type Pt = { x: number; y: number };
@@ -8,6 +8,7 @@ type Pt = { x: number; y: number };
 interface Slider { key: string; x: number; y: number; w: number; min: number; max: number; start: number; step: number; icon: "light" | "temp" | "humid"; show?(v: number): string }
 const SLIDERS: Record<string, Slider[]> = {
   ldr: [{ key: "light", x: -14, y: -40, w: 48, min: 0, max: 1, start: ROOM_LIGHT, step: 0.001, icon: "light" }],
+  soil: [{ key: "wet", x: -18, y: -118, w: 48, min: 0, max: 100, start: SOIL.wet, step: 1, icon: "humid", show: (v) => `${v}%` }],
   dht: [
     { key: "temp", x: -20, y: -90, w: 56, min: -10, max: 50, start: CLIMATE.temp, step: 1, icon: "temp", show: (v) => `${v}°C` },
     { key: "humid", x: -20, y: -114, w: 56, min: 0, max: 100, start: CLIMATE.humid, step: 1, icon: "humid", show: (v) => `${v}%` },
@@ -19,7 +20,7 @@ const LOG = Math.log(RANGE.max / RANGE.min);
 const objectY = (cm: number) => (cm > RANGE.max ? FAR.none : FAR.near + (FAR.far - FAR.near) * (Math.log(Math.max(RANGE.min, cm) / RANGE.min) / LOG));
 export const distanceText = (cm: number) => (cm > RANGE.max ? "Nothing" : `${cm} cm`);
 /** How far controls reach above a part, in grid units. */
-export const HEADROOM: Record<string, number> = { "hc-sr04": 24.5, dht: 12.8, pir: 11.6, ldr: 5.2, mpu6050: 16.6 };
+export const HEADROOM: Record<string, number> = { "hc-sr04": 24.5, dht: 12.8, pir: 11.6, ldr: 5.2, soil: 13.2, mpu6050: 16.6 };
 /** The tilt pad: a square with a ball that rolls to the low side. */
 const PAD = { x: 35, y: -120, half: 40, max: 90 };
 export const hasControls = (type: string) => type in HEADROOM;

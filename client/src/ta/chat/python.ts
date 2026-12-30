@@ -3,10 +3,11 @@ import { DIGITS } from "../../parts/lights";
 import { SERVO_MAX_US, SERVO_MIN_US } from "../../parts/motors";
 import { PIR_WARM_S } from "../../parts/sensors";
 import { COPIED } from "../../runtime/python/modules";
-import { lampsOf, runsOnce, type Action, type Job, type Plan, type Show, type Task } from "./plan";
+import { DIAL_EVENTS, lampsOf, runsOnce, type Action, type Job, type Plan, type Show, type Task } from "./plan";
 import { layout } from "./layout";
 import { roughly } from "./gadgets";
-import { TOUCH_LIMIT, TOUCH_TIP } from "./motion";
+import { BETWEEN, goesUp, TOUCH_LIMIT, TOUCH_TIP } from "./motion";
+import { DRY_WET } from "./screens";
 import { andList, pinText, type Sketch } from "./write";
 
 const FULL = 65535, STEP = 1285, BEEP_MS = 150, NOTE = 880;
@@ -239,9 +240,7 @@ function job(g: Job, p: Program) {
     }
     // ---- movement and sensors ----
     case "sweep": case "angle": case "steer": {
-      const servo = rig.servos.find((x) => x.id === g.servo)!; p.use("PWM"); p.top.push(`servo = PWM(Pin(${servo.pin}), freq=50)`);
-      p.helper("turn_to", ["# The length of each pulse tells the servo where to point.", ...block("def turn_to(angle)", [`us = ${SERVO_MIN_US} + angle * ${SERVO_MAX_US - SERVO_MIN_US} // 180`, "servo.duty_ns(us * 1000)"])]);
-      p.tell(`A servo wants a pulse 50 times a second. ${SERVO_MIN_US} microseconds means 0 degrees and ${SERVO_MAX_US} means 180. If a real servo buzzes at the ends, bring those two numbers a little closer together.`);
+      servo(g.servo, p);
       if (g.do === "angle") { p.begin.push(`turn_to(${g.angle})`); return; }
       if (g.do === "steer") { const d = p.dial(g.dial); p.loop.push(`angle = ${d.read} * 180 // ${FULL}`, `turn_to(${d.rising ? "angle" : "180 - angle"})`, wait(15)); p.tell("Multiplying by 180 and dividing by 65535 turns the reading into an angle."); return; }
       const step = wait(Math.max(2, Math.round(g.ms / (g.to - g.from)))); p.loop.push(...block(`for angle in range(${g.from}, ${g.to + 1})`, ["turn_to(angle)", step]), ...block(`for angle in range(${g.to}, ${g.from - 1}, -1)`, ["turn_to(angle)", step])); p.tell("Each loop moves one degree at a time. A longer sleep makes a slower sweep."); return;
@@ -264,15 +263,18 @@ function job(g: Job, p: Program) {
     }
     case "react": {
       const start: string[] = [], stop: string[] = [];
-      let cond = "", pause = 20; const climate = g.on === "hot" || g.on === "cold";
+      let cond = "", pause = 20; const climate = g.on === "hot" || g.on === "cold", level = DIAL_EVENTS[g.on];
       if (g.on === "near") { p.sonar(g.sensor); p.top.push(`LIMIT = ${g.limit}  # cm`); cond = "read_distance() < LIMIT"; pause = 60; }
       else if (climate) { p.climate(g.sensor); p.top.push(`LIMIT = ${g.limit}  # degrees C`); cond = `sensor.temperature() ${g.on === "hot" ? ">=" : "<="} LIMIT`; pause = 2000; }
       else if (g.on === "moved") { p.top.push(`sensor = Pin(${rig.motions.find((x) => x.id === g.sensor)!.pin}, Pin.IN)`); cond = "sensor.value() == 1"; p.tell("The sensor's pin reads 1 when something moves, and stays at 1 for a few seconds."); }
       else if (g.on === "touched") cond = `${p.pad(g.sensor, true)} < LIMIT`;
+      else if (level) { const d = p.dial(g.sensor); p.top.push(`LIMIT = ${Math.round(d.limit / 100) * 100}  # ${BETWEEN[level.kind]}`); cond = `${d.read} ${level.low === d.rising ? "<" : ">"} LIMIT`; p.tell(goesUp(d.rising, level.kind)); }
+      else if (g.on === "tilted") { p.tilt(g.sensor); p.top.push("LIMIT = 0.4  # about 25 degrees"); p.loop.push("a = tilt.accel"); cond = "abs(a.x) > LIMIT or abs(a.y) > LIMIT"; pause = 50; p.tell("abs() ignores the sign, so it works whichever way you tilt it."); }
       else cond = p.hold(g.sensor);
       p.lamps(g.lamps); start.push(...lit(g.lamps, true)); stop.push(...lit(g.lamps, false));
       if (g.buzzer) { const b = p.buzzer(g.buzzer); start.push(b.on); stop.push(b.off); }
       if (g.motor) { motor(g.motor, p, false, false); start.push("in1.on()"); stop.push("in1.off()"); }
+      if (g.servo) { servo(g.servo, p); start.push("turn_to(90)"); stop.push("turn_to(0)"); }
       const [yes, no] = g.off ? [stop, start] : [start, stop];
       if (g.on === "moved") p.begin.push(...no, `${wait(PIR_WARM_S * 1000)}  # lets the sensor warm up`);
       if (climate) { const was = p.loop.length; either(cond, yes, no); const body = p.loop.splice(was); p.loop.push(...block("try", ["sensor.measure()", ...body]), ...block("except OSError", ["pass  # no answer from the sensor, so change nothing"])); } else either(cond, yes, no);
@@ -280,13 +282,15 @@ function job(g: Job, p: Program) {
     }
     // ---- screens and tilt ----
     case "tilts": p.tilt(g.tilt); p.loop.push(...p.angles(), `print(f"right:{right:.1f},back:{back:.1f}")`, wait(100)); return;
-    case "lean": {
-      p.tilt(g.tilt); p.lamps(g.lamps); const b = g.buzzer ? p.buzzer(g.buzzer) : null, on = [...lit(g.lamps, true), ...(b ? [b.on] : [])], off = [...lit(g.lamps, false), ...(b ? [b.off] : [])];
-      p.top.push("LIMIT = 0.4  # about 25 degrees"); p.loop.push("a = tilt.accel"); either("abs(a.x) > LIMIT or abs(a.y) > LIMIT", g.off ? off : on, g.off ? on : off); p.loop.push(wait(50)); p.tell("abs() ignores the sign, so it works whichever way you tilt it."); return;
-    }
     case "scan": p.i2c(); p.begin.push(...block("for address in i2c.scan()", [`print("Found", hex(address))`]), `print("Done")`); p.tell("Every I2C part answers to its own number, its address. scan() calls them all and gives back the ones that answer. LCDs are usually 0x27 or 0x3F, OLEDs 0x3C or 0x3D, and this tilt sensor 0x68 or 0x69."); return;
     default: screen(g, p);
   }
+}
+/** Sets a servo up, and defines turn_to(angle). */
+function servo(id: string, p: Program) {
+  p.use("PWM"); p.top.push(`servo = PWM(Pin(${p.rig.servos.find((x) => x.id === id)!.pin}), freq=50)`);
+  p.helper("turn_to", ["# The length of each pulse tells the servo where to point.", ...block("def turn_to(angle)", [`us = ${SERVO_MIN_US} + angle * ${SERVO_MAX_US - SERVO_MIN_US} // 180`, "servo.duty_ns(us * 1000)"])]);
+  p.tell(`A servo wants a pulse 50 times a second. ${SERVO_MIN_US} microseconds means 0 degrees and ${SERVO_MAX_US} means 180. If a real servo buzzes at the ends, bring those two numbers a little closer together.`);
 }
 /** Sets a motor's pins up. True when a pin sets its speed. */
 function motor(id: string, p: Program, back: boolean, pwm: boolean): boolean {
@@ -327,6 +331,10 @@ function screen(g: Extract<Show, { screen: string }>, p: Program) {
     }
     case "distance": p.sonar(g.part!); read = ["cm = read_distance()"]; pause = 200; rows = [{ label: "Distance", short: "", show: "{cm} cm" }]; break;
     case "knob": case "light": read = [`reading = ${p.dial(g.part!).read}  # 0 to 65535`]; rows = [{ label: g.what === "knob" ? "Knob" : "Light", short: "", show: "{reading}" }]; break;
+    case "soil": {
+      const d = p.dial(g.part!); p.top.push(`DRY = ${d.ends[0]}  # the reading in dry soil`, `WET = ${d.ends[1]}  # and in water`); p.tell(DRY_WET);
+      read = [`percent = (${d.read} - DRY) * 100 // (WET - DRY)`]; pause = 200; rows = [{ label: "Soil moisture", short: "", show: "{percent}%" }]; break;
+    }
     case "seconds": p.clock(); read = ["seconds = clock() // 1000"]; rows = [{ label: "Seconds", short: "", show: "{seconds}" }]; break;
     case "tilt": p.tilt(g.part!); read = p.angles(); rows = [{ label: "Tilt right", short: "Right", show: "{right:.0f}" }, { label: "Tilt back", short: "Back", show: "{back:.0f}" }];
   }

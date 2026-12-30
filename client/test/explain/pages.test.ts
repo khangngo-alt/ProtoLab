@@ -55,6 +55,7 @@ const MADE: Record<string, () => ProjectDoc> = {
   "touch-pad:touch-pin": () => sensor("touch-pad", "s.PAD b.GPIO22", ESP),
   "slide-switch:switch-middle": () => sensor("slide-switch", "s.1 b.GND1, s.2 b.5V"), "slide-switch:switch-short": () => sensor("slide-switch", "s.1 b.D2, s.2 b.GND1, s.C b.5V"),
   "potentiometer:knob-end": () => sensor("potentiometer", "s.1 b.5V, s.W b.A0"), "potentiometer:knob-short": () => sensor("potentiometer", "s.W b.5V, s.1 b.GND1"), "potentiometer:knob-middle": () => sensor("potentiometer", "s.1 b.5V, s.2 b.GND1"),
+  "soil:part-unpowered": () => sensor("soil", "s.AOUT b.A0"), "soil:no-analog": () => sensor("soil", "s.VCC b.5V, s.GND b.GND1, s.AOUT b.D2"),
   "ldr:light-stuck": () => sensor("ldr", "s.1 b.5V, s.2 b.A0"),
   "mcp3008:mcp-wires": () => sensor("mcp3008", "s.VDD b.3V3, s.VREF b.3V3, s.AGND b.GND1, s.DGND b.GND1, s.CLK b.GPIO11, s.DOUT b.GPIO10, s.DIN b.GPIO9, s.CS b.GPIO8", PI),
   "mcp3008:mcp-power": () => sensor("mcp3008", "s.VDD b.3V3, s.AGND b.GND1, s.DGND b.GND1", PI),

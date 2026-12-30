@@ -1,4 +1,4 @@
-import type { Rig } from "../../circuit/hardware";
+import { setDial, type DialKind, type Rig } from "../../circuit/hardware";
 import type { Part } from "@protolab/shared";
 import type { Board } from "../../parts/types";
 import { DIGITS } from "../../parts/lights";
@@ -18,9 +18,11 @@ export const MIXES: Record<string, [number, number, number]> = {
   red: [255, 0, 0], green: [0, 255, 0], blue: [0, 0, 255], purple: [140, 0, 255], violet: [100, 0, 255], magenta: [255, 0, 255], pink: [255, 30, 110],
   orange: [255, 60, 0], yellow: [255, 150, 0], cyan: [0, 255, 255], turquoise: [0, 255, 140], teal: [0, 160, 120], white: [255, 255, 255],
 };
+/** What each dial measures. */
+export const LEVEL: Record<DialKind, string> = { knob: "knob", ldr: "light level", soil: "soil moisture" };
 export const PLAIN = ["red", "yellow", "green", "blue"];
-export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor", pad: "touch pad" };
-const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt", "touch-pad": "pad" };
+export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", soil: "soil sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor", pad: "touch pad" };
+const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", soil: "soil", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt", "touch-pad": "pad" };
 
 /** The new kinds of part on the bench, with the ones a pin can reach first. */
 export function gadgetsOn(parts: Part[], rig: Rig): { id: string; kind: GadgetKind }[] {
@@ -48,6 +50,8 @@ export function pickLamps(bench: Bench, colors: string[], many: boolean, choice:
   return pick.map((l) => l.id);
 }
 
+/** The soil sensor and what it reads. */
+const SOIL = /\b(?:how (?:wet|dry|moist|damp) (?:is )?(?:the |my )?(?:soil|plant|dirt)(?: is)?|(?:soil |plant )?moisture(?: sensor| level| reading)?|soil(?: sensor| level| reading| wetness)?)\b/;
 /** Requests about knobs, sensors, buzzers, colours and digits. Null when the text isn't about any of those. */
 export function understandGadget(text: string, bench: Bench, last?: Plan, choice: Choice = {}): Understood | null {
   if (/["“”]/.test(text)) return null; // quoted text is for printing
@@ -66,6 +70,7 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
   const words: Record<string, number> = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, zero: 0 };
   sub(/\b(?:7|seven) ?seg(?:ment)?(?: led)?(?: display)?\b/, "@digit"); sub(/\b(?:digit|number) display\b/, "@digit"); sub(/\b(on|with|using) (?:the |my |a )?(?:display|digit)\b/, "$1 @digit");
   sub(/\brgb(?: (?:leds?|lights?|lamp))?\b/, "@rgb");
+  sub(SOIL, "@soil");
   sub(/\b(?:knob|potentiometer|pot|dial)s?\b/, "@knob");
   sub(/\b(?:light sensor|ldr|photo ?resistor|photocell|light level|light reading|(?:amount|level) of light|light intensity|room light)\b/, "@ldr");
   sub(/\b(?:buzzer|speaker|piezo)\b/, "@buzzer"); sub(/\b(?:beep|beeps|beeping|buzz|buzzes|alarm|noise|sound|sounds|tone|ring)\b/, "@beep");
@@ -79,7 +84,7 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
   const has = (kind: GadgetKind) => bench.gadgets?.some((g) => g.kind === kind) ?? false;
   const colorOnly = has("rgb") && named.length > 0 && !named.some((c) => bench.lamps.some((l) => l.color === c)) && !/@(?!rgb)/.test(s) && !/\b(?:blink|flash|fade|print)/.test(s);
   const showing = has("digit") && /^ (?:please )?(?:show|display) (?:the |a )?(?:number |digit )?\d $/.test(s);
-  if (!["@digit", "@rgb", "@knob", "@ldr", "@buzzer", "@beep", "@dark", "@bright", "@switched"].some(about) && !counting && !colorOnly && !showing) return null;
+  if (!["@digit", "@rgb", "@knob", "@ldr", "@soil", "@buzzer", "@beep", "@dark", "@bright", "@switched"].some(about) && !counting && !colorOnly && !showing) return null;
   if (/ (?:what|why|how|which|whats) /.test(s)) return null;
 
   let every: number | undefined, times: number | undefined;
@@ -103,7 +108,7 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
   };
 
   // ---- one job each ----
-  const dial = about("@knob") ? "knob" as const : about("@ldr") ? "ldr" as const : null;
+  const dial = about("@knob") ? "knob" as const : about("@ldr") ? "ldr" as const : about("@soil") ? "soil" as const : null;
   if (dial) {
     used.add(`@${dial}`);
     const id = need(dial);
@@ -113,7 +118,7 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
       return Array.isArray(ids) ? done({ do: "dim", lamps: ids, dial: id, kind: dial }) : ids;
     }
     if (saw(/\b(?:print|prints|show|shows|read|reads|plot|plots|graph|display|log|report|tell|send|draw|say)\b/)) return done({ do: "readout", dial: id, kind: dial, every: every ?? 100 });
-    return fail("unknown", dial === "knob" ? "What should the knob do? Try \"dim the LED with the knob\" or \"print the knob\"." : "What should the light sensor do? Try \"turn on the LED when it's dark\" or \"print the light level\".");
+    return fail("unknown", dial === "knob" ? "What should the knob do? Try \"dim the LED with the knob\" or \"print the knob\"." : dial === "soil" ? "What should the soil sensor do? Try \"print the soil moisture\" or \"turn on the LED when the soil is dry\"." : "What should the light sensor do? Try \"turn on the LED when it's dark\" or \"print the light level\".");
   }
   if (about("@beep") || about("@buzzer")) {
     used.add("@beep"); used.add("@buzzer"); saw(/\b(?:play|plays|note)\b/);
@@ -178,12 +183,12 @@ export const partsOf = (g: Job): string[] => isMotion(g) ? motionParts(g) : isSh
 
 export function describeGadget(g: Job, rig: Pick<Rig, "lamps" | "switches">): string {
   if (isMotion(g)) return describeMotion(g, rig);
-  if (isShow(g)) return describeShow(g, rig);
+  if (isShow(g)) return describeShow(g);
   const the = (ids: string[]) => `the ${andList(ids.map((id) => lampName(rig.lamps, id)))}`;
   const held = (id: string) => (rig.switches.some((s) => s.id === id) ? "while the switch is slid to the right" : "while you hold the button");
   switch (g.do) {
     case "dim": return `sets the brightness of ${the(g.lamps)} from the ${GADGET_NAME[g.kind]}`;
-    case "readout": return `prints the ${g.kind === "knob" ? "knob's position" : "light level"} every ${span(g.every).replace(/^1 /, "")}, which you can watch on the Plotter`;
+    case "readout": return `prints the ${g.kind === "knob" ? "knob's position" : LEVEL[g.kind]} every ${span(g.every).replace(/^1 /, "")}, which you can watch on the Plotter${g.kind === "soil" ? ". The number drops as the soil gets wetter" : ""}`;
     case "sense": return `turns on ${the(g.lamps)} when it's ${g.on}, and off when it's ${g.on === "dark" ? "bright" : "dark"}`;
     case "follow": return `turns on ${the(g.lamps)} ${held(g.button)}`;
     case "beep": return g.button ? `sounds the buzzer ${held(g.button)}` : g.every ? `beeps every ${span(g.every).replace(/^1 /, "")}` : `beeps ${g.times === 1 ? "once" : g.times === 2 ? "twice" : `${g.times} times`}, then stops`;
@@ -296,13 +301,13 @@ export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string
     if (isShow(g)) return proveShow(g, rig, sim);
     switch (g.do) {
       case "dim": {
-        const dial = rig.dials.find((d) => d.id === g.dial)!, key = dial.kind === "knob" ? "turn" : "light";
-        const seen = [0, 0.3, 0.6, 1].map((v) => { sim.interact(dial.id, { [key]: v }); sim.advance(80); return g.lamps.map(bright); });
+        const dial = rig.dials.find((d) => d.id === g.dial)!;
+        const seen = [0, 0.3, 0.6, 1].map((v) => { sim.interact(dial.id, setDial(dial.kind, v)); sim.advance(80); return g.lamps.map(bright); });
         const most = fullOn(rig, g.lamps, start);
         return g.lamps.every((id, i) => seen[0][i] < 0.3 * most.get(id)! && seen[3][i] > 0.6 * most.get(id)! && seen.every((s, k) => !k || s[i] >= seen[k - 1][i] - 0.02)) ? null : "the brightness didn't follow it";
       }
       case "readout": {
-        const dial = rig.dials.find((d) => d.id === g.dial)!, key = dial.kind === "knob" ? "turn" : "light", read = (v: number) => { sim.interact(dial.id, { [key]: v }); sim.advance(g.every * 2 + 60); return Number(sim.takeSerial().trim().split("\n").at(-1)); };
+        const dial = rig.dials.find((d) => d.id === g.dial)!, read = (v: number) => { sim.interact(dial.id, setDial(dial.kind, v)); sim.advance(g.every * 2 + 60); return Number(sim.takeSerial().trim().split("\n").at(-1)); };
         const [a, b] = [read(0), read(1)];
         return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) > 50 ? null : "the printed number didn't change";
       }

@@ -37,6 +37,7 @@ const DOES: Record<string, (sim: Sim, d: ProjectDoc) => void> = {
   "slide-switch": (sim, d) => { dark(sim); sim.interact(id(d, "slide-switch"), { side: 1 }); lit(sim); },
   potentiometer: knob, mcp3008: knob,
   ldr: (sim, d) => { sim.interact(id(d, "ldr"), { light: 1 }); dark(sim); sim.interact(id(d, "ldr"), { light: 0 }); lit(sim); },
+  soil: (sim, d) => { sim.interact(id(d, "soil"), { wet: 80 }); dark(sim); sim.interact(id(d, "soil"), { wet: 5 }); lit(sim); },
   "hc-sr04": (sim, d) => {
     const count = (cm: number) => { sim.interact(id(d, "hc-sr04"), { cm }); sim.advance(1500); const on = watch(sim, 4000, (s) => Object.keys(s.sounds).length > 0); return on.filter((x, i) => x && !on[i - 1]).length; };
     const far = count(90), near = count(30); expect(near).toBeGreaterThan(far); expect(far).toBeGreaterThan(0);

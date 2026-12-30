@@ -27,6 +27,7 @@ function* worst(doc: ProjectDoc, net: Netlist): Generator<Record<string, Interac
   for (const p of doc.parts) {
     if (p.type === "hc-sr04") act[p.id] = on(p) ? { echo: true, off: false } : { off: true };
     if (p.type === "pir") act[p.id] = on(p) ? { out: true, off: false } : { off: true };
+    if (p.type === "soil") act[p.id] = { wet: 0 };
     if (p.type === "dht" || p.type === "mcp3008") act[p.id] = { high: true };
   }
   const has = (t: string) => doc.parts.some((p) => p.type === t), ends = (yes: boolean) => (yes ? [0, 1] : [0]);

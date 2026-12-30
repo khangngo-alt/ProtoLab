@@ -33,8 +33,13 @@ export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button
 
 export interface Lamp { id: string; color: string; pin: number; /** The pin as written on the board, on boards where that isn't just the number. */ at?: string; /** The level that lights it. */ on: 0 | 1 }
 export interface Button { id: string; pin: number; mode: InputMode; pressed: 0 | 1 }
-/** A knob or light sensor on an analog pin. */
-export interface Dial { id: string; kind: "knob" | "ldr"; pin: number; /** The analog chip's leg, on a board that measures through one. `pin` is then the channel. */ at?: string; /** The reading goes up as it is turned right, or as light gets brighter. */ rising: boolean; /** The reading between a dim room and a normal one. */ limit: number }
+/** Parts that give a voltage which can be anything in between. */
+export type DialKind = "knob" | "ldr" | "soil";
+export const DIALS: Record<string, DialKind> = { potentiometer: "knob", ldr: "ldr", soil: "soil" };
+/** Moves a dial's slider: 0 is turned left, dark or dry, and 1 is the other end. */
+export const setDial = (kind: DialKind, v: number): Interaction => (kind === "knob" ? { turn: v } : kind === "ldr" ? { light: v } : { wet: Math.round(v * 100) });
+/** A knob, light sensor or soil sensor on an analog pin. */
+export interface Dial { id: string; kind: DialKind; pin: number; /** The analog chip's leg, on a board that measures through one. `pin` is then the channel. */ at?: string; /** The reading goes up as it is turned right, as light gets brighter, or as soil gets wetter. */ rising: boolean; /** The reading between a dim room and a normal one, or between dry soil and moist soil. */ limit: number; /** The readings at the two ends. */ ends: [number, number] }
 export interface Buzzer { id: string; pin: number; active: boolean; /** The level that powers it. */ on: 0 | 1 }
 export interface Rgb { id: string; pins: Record<"red" | "green" | "blue", number>; on: 0 | 1 }
 export interface Digit { id: string; pins: Record<string, number>; on: 0 | 1 }
@@ -92,13 +97,13 @@ export function readRig(doc: ProjectDoc): Rig {
       if (f) rig.switches.push({ id: p.id, pin: numberOf(f.name), mode: f.mode, pressed: f.pressed });
       break;
     }
-    case "potentiometer": case "ldr": {
-      const kind = p.type === "ldr" ? "ldr" : "knob", key = kind === "ldr" ? "light" : "turn";
+    case "potentiometer": case "ldr": case "soil": {
+      const kind = DIALS[p.type];
       if (viaChip && !rig.spi) break;
       for (const { ref, name, number } of spots) {
-        const at = (v: number) => readAt(doc, net, ref, { [p.id]: { [key]: v } }) ?? 0, low = at(0), high = at(1);
+        const at = (v: number) => readAt(doc, net, ref, { [p.id]: setDial(kind, v) }) ?? 0, low = at(0), high = at(1);
         if (Math.abs(high - low) < 0.3) continue;
-        rig.dials.push({ id: p.id, kind, pin: number, ...(viaChip && { at: name }), rising: high > low, limit: Math.round(((at(0.15) + at(0.5)) / 2) * spec.reading) });
+        rig.dials.push({ id: p.id, kind, pin: number, ...(viaChip && { at: name }), rising: high > low, limit: Math.round(((at(0.15) + at(0.5)) / 2) * spec.reading), ends: [Math.round(low * spec.reading), Math.round(high * spec.reading)] });
         break;
       }
       break;

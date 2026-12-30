@@ -17,6 +17,7 @@ export function howToAdd(kind: GadgetKind, b: Board = boardSpec("arduino-uno")!)
   return {
     knob: `a knob on the bench. Add a Potentiometer, wire its outer legs to ${v} and GND, and its middle leg to ${analog}`,
     ldr: `a light sensor on the bench. Add a Light sensor (LDR) with a 10 kΩ resistor, and wire the point where they meet to ${analog}`,
+    soil: `a soil sensor on the bench. Add a Soil moisture sensor, wire VCC to ${v}, GND to GND, and Aout to ${analog}`,
     switch: `a slide switch on the bench. Add one, wire its outer legs to ${v} and GND, and its middle leg to a pin`,
     buzzer: "a buzzer on the bench. Add one, and wire it between a pin and GND",
     rgb: `an RGB LED on the bench. Add one with three 220 Ω resistors, on pins ${pin(9)}, ${pin(10)} and ${pin(11)}`,
@@ -39,6 +40,7 @@ export function howToWire(kind: GadgetKind | undefined, b: Board): string | unde
   const all: Partial<Record<GadgetKind, string>> = {
     rgb: "Each of its three colours needs its own pin, through its own resistor.", digit: "Segments a to g each need their own pin, through their own resistor.",
     knob: `Its outer legs go to ${v} and GND, and its middle leg to ${b.analog[0] ? `an analog pin such as ${analog}` : analog}.`, ldr: `It needs ${v} on one leg, and the other leg joined to a 10 kΩ resistor to GND and to ${analog}.`,
+    soil: `VCC goes to ${v}, GND to GND, and Aout to ${b.analog[0] ? `an analog pin such as ${analog}` : analog}.`,
     servo: `Red goes to ${five}, brown to GND, and orange straight to a numbered pin.`, motor: "It needs a motor driver: its two wires go to OUT1 and OUT2, IN1 and IN2 go to two pins, a battery feeds 12V and GND, and the board's GND joins the driver's GND.",
     sonar: low ? `VCC goes to ${five}, GND to GND, and Trig to a pin. Echo goes through 1 kΩ to another pin, with 2 kΩ from that pin to GND.` : `VCC goes to ${five}, GND to GND, and Trig and Echo each to a numbered pin of their own.`,
     climate: `VCC goes to ${v}, GND to GND, and Data to a numbered pin.`, motion: `VCC goes to ${five}, GND to GND, and Out to a numbered pin.`,
