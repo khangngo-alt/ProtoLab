@@ -47,7 +47,7 @@ describe("wrong attempts are explained, not ticked", () => {
   const SET = "pinMode(13, OUTPUT);";
   test.each([
     ["turnsOn", uno(SET, ""), /never came on/], ["turnsOn", uno("pinMode(12, OUTPUT);", "digitalWrite(12, HIGH);"), /pin in your code/], ["blinks", uno(SET, "digitalWrite(13, HIGH); delay(1000);"), /never went off/],
-    ["blinks", uno(`${SET} digitalWrite(13, HIGH); delay(500); digitalWrite(13, LOW);`, ""), /once and then stopped/], ["blinks", uno(SET, "digitalWrite(13, HIGH); digitalWrite(13, LOW);"), /Add a short wait|too fast/],
+    ["blinks", uno(`${SET} digitalWrite(13, HIGH); delay(500); digitalWrite(13, LOW);`, ""), /once and then stopped/], ["blinks", uno(SET, "digitalWrite(13, HIGH); digitalWrite(13, LOW);"), /too fast/], ["blinks", uno(SET, "digitalWrite(13, HIGH); delay(1); digitalWrite(13, LOW); delay(1);"), /too fast/], ["blinks", uno(`${SET} digitalWrite(13, HIGH); delay(1500);`, "digitalWrite(13, HIGH); digitalWrite(13, LOW);"), /too fast|Add a short wait/], ["blinks", uno(SET, "analogWrite(13, 128);"), /never went off/],
     ["blinks", uno(SET, "digitalWrite(13, HIGH); delay(1000); digitalWrite(13, LOW);"), /./], ["blinksFast", uno(SET, "digitalWrite(13, HIGH); delay(1000); digitalWrite(13, LOW); delay(1000);"), /every 2\.0 seconds/], ["blinks", "void setup() { pinMode(13, OUTPUT) }\nvoid loop() {}", /line 1/],
   ])("%s: %s", (run, program, why) => expect(saw(finished("blink"), run, program)).toMatch(why), 15_000);
   test("a button that does nothing, or works backwards", () => {
