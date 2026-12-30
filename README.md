@@ -77,6 +77,7 @@ The publishable key is meant to be public; the database rules are what protect p
 - Five Guided Labs for beginners: Light an LED, Make it blink, Button light, Dimmer knob and Parking alarm, on any of the five boards. Each step checks what your circuit and code really do, and help goes from a hint to a drawing on the bench, or finished code you can add with one click
 - Project Planner: type what you want to make, like "a night light" or "tell me when my plant is thirsty", and get the parts, the wiring for your board and the code. Build it step by step or open it finished. It's on the dashboard, and in the terminal ("I want to make a burglar alarm")
 - Ask Gemini: copies a ready-made question with your parts, wiring and code, to paste into Gemini or another AI with your own account. Paste the answer back, and ProtoLab runs the code on your circuit before you add it. Nothing is sent by ProtoLab itself
+- Shopping: a tab that lists every part on the bench with an estimated US price range and a total, and saves it as a spreadsheet (`.csv`)
 - Explain This: a page for every part, with wiring for your board, common mistakes and a working example you can open and change. Find them in the Parts library on the dashboard, beside each part on the bench, or by asking the terminal "what is a capacitor?".
 - A dashboard with a picture of every circuit, rename, duplicate, delete, and thirty ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
@@ -100,7 +101,7 @@ The publishable key is meant to be public; the database rules are what protect p
 - An MCP3008 chip, so a Raspberry Pi can read knobs and light sensors
 - 3.3V safety: a warning before Run when 5V would reach a Pico, ESP32 or Raspberry Pi pin, and two resistors that fix it. Run it anyway and that pin is dead until the next Run
 
-See [docs/design.md](docs/design.md) for the full plan.
+See [docs/design.md](docs/design.md) for the plan behind milestones 1 to 7, and [docs/expansion.md](docs/expansion.md) for what comes next.
 
 ## Supported Arduino C++
 
