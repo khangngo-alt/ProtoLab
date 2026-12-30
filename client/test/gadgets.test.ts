@@ -42,7 +42,7 @@ test("follow-ups change the speed, and undo goes back", () => {
 describe("honest about what it can't do", () => {
   const bare = doc([part("uno", "arduino-uno", 0, 0)], []);
   test.each([["dim the LED with the knob", /Potentiometer/], ["turn on the LED when it's dark", /Light sensor/], ["beep", /buzzer/], ["make the RGB purple", /RGB LED/], ["count from 0 to 9", /7-segment/], ["turn on the LED when the switch is on", /slide switch/]])("no part for %s", (t, want) => { const r = ask(bare, t); expect(r.say).toMatch(want); expect(r.sketch).toBeUndefined(); });
-  test.each([["beep and count from 0 to 9"], ["beep unless I press the button"], ["dim the LED with the knob wildly"], ["count from 0 to 50"], ["turn on the LED when it's dark and beep"]])("%s", (t) => expect(ask(t.includes("50") ? counter : kit(), t).sketch).toBeUndefined());
+  test.each([["beep and count from 0 to 9"], ["beep unless I press the button"], ["dim the LED with the knob wildly"], ["count from 0 to 50"], ["turn on the LED when it's dark and it's hot"]])("%s", (t) => expect(ask(t.includes("50") ? counter : kit(), t).sketch).toBeUndefined());
   test("a part that isn't wired gets its wiring advice", () => {
     const d = kit(); d.wires = d.wires.filter((w) => w.id !== "f");
     expect(ask(d, "print the knob").say).toMatch(/isn't ready.*middle leg/);

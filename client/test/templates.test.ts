@@ -119,6 +119,10 @@ test.each(["cpp", "python"] as const)("the smart night light brightens as it get
   const s = start("Smart night light", l), at = (light: number) => { s.interact("sensor1", { light }); s.advance(200); return s.snapshot().leds.led1.brightness; }, [day, dusk, night] = [0.8, 0.4, 0.02].map(at);
   expect(day).toBeLessThan(0.02); expect(dusk).toBeGreaterThan(0.1); expect(night).toBeGreaterThan(dusk + 0.15); touch(s); expect(at(0.02)).toBeLessThan(0.02); touch(s); expect(at(0.02)).toBeCloseTo(night, 1);
 });
+test.each(["cpp", "python"] as const)("the plant helper asks for water when the soil is dry (%s)", (l) => {
+  const s = start("Plant helper", l), at = (wet: number) => { s.interact("plant1", { wet }); s.advance(500); s.takeSerial(); s.advance(500); const { leds } = s.snapshot(); return [leds.red.brightness > 0.1, leds.green.brightness > 0.1, Math.abs(Number(/moisture:(-?\d+)/.exec(s.takeSerial())![1]) - wet) < 3]; };
+  expect(at(70)).toEqual([false, true, true]); expect(at(10)).toEqual([true, false, true]); expect(at(45)).toEqual([false, true, true]);
+});
 test.each(["cpp", "python"] as const)("the climate alarm beeps only when it is too hot, and says so (%s)", (l) => {
   const s = start("Climate alarm", l), at = (temp: number) => { s.interact("climate1", { temp, humid: 55 }); s.advance(4600); let heard = false; for (let t = 0; t < 1000; t += 20) { s.advance(20); heard ||= "buzzer1" in s.snapshot().sounds; } const { bits } = s.snapshot().screens.screen1 as OledView; return l === "cpp" ? [heard, oledRead(bits, 0, 0, 1), oledRead(bits, 0, 10, 2).slice(0, 2), oledRead(bits, 0, 44, 2).slice(0, 2)] : [heard, petmeRead(bits, 0, 0), petmeRead(bits, 0, 12).slice(0, 2), petmeRead(bits, 0, 46).slice(0, 2)]; };
   expect(at(22)).toEqual([false, "Temperature", "22", "55"]); expect(at(33)).toEqual([true, "TOO HOT!", "33", "55"]); expect(at(20)[0]).toBe(false);

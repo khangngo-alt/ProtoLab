@@ -1,5 +1,5 @@
 import type { Part, PinRef, ProjectDoc, Wire } from "@protolab/shared";
-import { labStart } from "../labs/code";
+import { labStart, planStart } from "../labs/code";
 import { boardPart, boardSpec } from "../parts/registry";
 import type { Board, Language } from "../parts/types";
 
@@ -64,6 +64,7 @@ const LAB_ORDER = ["light", "blink", "button", "knob", "parking"];
 /** The first program for this project in this language. A Guided Lab gets its own, because a finished blink would give the answer away. */
 export const firstFile = (doc: Pick<ProjectDoc, "lab">, board: Board, language: Language): ProjectDoc["files"][number] => {
   const file = starter(board, language), n = LAB_ORDER.indexOf(doc.lab?.id ?? "") + 1;
+  if (doc.lab?.id.startsWith("plan-")) return { ...file, content: planStart(language) };
   return n ? { ...file, content: labStart(n, language) } : file;
 };
 

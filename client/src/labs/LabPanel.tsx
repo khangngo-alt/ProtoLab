@@ -24,12 +24,12 @@ export function LabPanel({ view, doc, running, shown, onShow, onCode, onNext, on
   useEffect(() => { if (back) list.current?.querySelector(`[data-step="${current}"]`)?.scrollIntoView({ block: "nearest" }); }, [back, current]);
   const open = picked ?? current, end = useRef<HTMLElement>(null);
   useEffect(() => { if (finished) end.current?.scrollIntoView({ block: "nearest" }); }, [finished]);
-  if (!hasBoard(doc)) return <p className="p-4 text-sm">This lab needs a board. Add one from the parts list, and its steps will show up here.</p>;
+  if (!hasBoard(doc)) return <p className="p-4 text-sm">This {lab.plan ? "plan" : "lab"} needs a board. Add one from the parts list, and its steps will show up here.</p>;
   return (
     <div className="h-full overflow-y-auto" data-testid="lab-panel">
       <header className="px-4 pt-3 pb-3">
-        <div className="flex items-baseline justify-between gap-3"><h2 className="font-semibold">Lab {n}: {lab.name}</h2><span className="shrink-0 text-xs text-mute">{count} of {steps.length} steps</span></div>
-        <div role="progressbar" aria-label="Lab progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={count} className="mt-2 h-1 overflow-hidden rounded-full bg-line"><div className="h-full bg-live transition-[width]" style={{ width: `${(count / steps.length) * 100}%` }} /></div>
+        <div className="flex items-baseline justify-between gap-3"><h2 className="font-semibold">{lab.plan ? lab.name : `Lab ${n}: ${lab.name}`}</h2><span className="shrink-0 text-xs text-mute">{count} of {steps.length} steps</span></div>
+        <div role="progressbar" aria-label={lab.plan ? "Plan progress" : "Lab progress"} aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={count} className="mt-2 h-1 overflow-hidden rounded-full bg-line"><div className="h-full bg-live transition-[width]" style={{ width: `${(count / steps.length) * 100}%` }} /></div>
         {!finished && count === 0 && <p className="mt-2.5 text-sm text-mute">{lab.intro(kitOf(doc))}</p>}
       </header>
       {finished && (
@@ -39,8 +39,8 @@ export function LabPanel({ view, doc, running, shown, onShow, onCode, onNext, on
           <ul className="mt-1 list-disc space-y-0.5 pl-5">{lab.learned.map((l) => <li key={l}>{l}</li>)}</ul>
           <p className="mt-2 font-medium">Try this next</p><p className="mt-0.5">{lab.next}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {LABS[n] && <button className="btn btn-main" onClick={() => onNext(LABS[n].id)}>Lab {n + 1}: {LABS[n].name}<ArrowRight className="size-4" /></button>}
-            <button className="btn btn-quiet" onClick={onLeave}>All labs</button>
+            {!lab.plan && LABS[n] && <button className="btn btn-main" onClick={() => onNext(LABS[n].id)}>Lab {n + 1}: {LABS[n].name}<ArrowRight className="size-4" /></button>}
+            <button className="btn btn-quiet" onClick={onLeave}>{lab.plan ? "Plan something else" : "All labs"}</button>
           </div>
         </section>
       )}
@@ -69,7 +69,7 @@ function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, on
   const [stuck, setStuck] = useState(false);
   useEffect(() => setStuck(false), [doc]);
   const gone = useMemo(() => (back && !ok ? missing(s.goal, doc) : ""), [back, ok, s.goal, doc]);
-  const part = "on" in s.goal ? ADDS[s.goal.on] : undefined;
+  const part = s.part ?? ("on" in s.goal ? ADDS[s.goal.on] : undefined), plan = "run" in s.goal && s.goal.run === "plan";
   const draws = "on" in s.goal || s.goal.run === "dimmer", showing = shown?.label === s.id;
   const point = () => { if (showing) return onShow(null); const next = show(s.goal, doc); if (next) onShow({ label: s.id, doc: next }); else setStuck(true); };
   return (
@@ -81,13 +81,13 @@ function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, on
       {!ok && saw && <p data-testid="lab-saw" className="mt-2.5 rounded-md bg-amber/12 px-3 py-2 text-amber">{saw}</p>}
       {!ok && checking && !saw && <p className="mt-2.5 text-mute">Watching what your code does…</p>}
       {s.hints.slice(0, level).map((h, i) => <p key={h} data-hint={i + 1} className="mt-2.5 flex gap-2"><Lightbulb className="mt-0.5 size-4 shrink-0 text-amber" /><span>{h}</span></p>)}
-      {level > 2 && s.code && <Finished doc={doc} step={s} running={running} onCode={onCode} />}
+      {(level > 2 || plan) && s.code && <Finished doc={doc} step={s} running={running} onCode={onCode} />}
       {stuck && <p className="mt-2.5 text-mute">I can't draw this one from how the bench looks now. Check the Lab TA tab, or clear some space on the breadboard and ask again.</p>}
       {!ok && (
         <div className="mt-3 flex flex-wrap gap-2">
           {level < 2 && <button className="btn btn-quiet" onClick={() => more(level + 1)}><Lightbulb className="size-4" />{level ? "Another hint" : "Hint"}</button>}
           {level >= 2 && draws && <button className="btn btn-main" aria-pressed={showing} onClick={point}><Eye className="size-4" />{showing ? "Hide" : "Show me where"}</button>}
-          {level === 2 && s.code && <button className="btn btn-main" onClick={() => more(3)}><Code className="size-4" />Show me the code</button>}
+          {level === 2 && s.code && !plan && <button className="btn btn-main" onClick={() => more(3)}><Code className="size-4" />Show me the code</button>}
           {"run" in s.goal && !running && <span className="self-center text-xs text-mute">This one is checked when you press Run.</span>}
         </div>
       )}
@@ -98,11 +98,12 @@ function Open({ s, ok, back, doc, level, more, saw, checking, running, shown, on
 /** The last hint of a code step: a finished program to add, copy, or type in by hand. */
 function Finished({ doc, step, running, onCode }: { doc: ProjectDoc; step: Step; running: boolean; onCode(code: string): void }) {
   // Only the wiring decides the pins, so typing doesn't work it out again.
-  const code = useMemo(() => codeFor(doc, step.id) ?? step.code!, [doc.parts, doc.wires, doc.files[0].language, step]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ready = useMemo(() => codeFor(doc, step.id), [doc.parts, doc.wires, doc.files[0].language, step]), code = ready ?? step.code!, plan = "run" in step.goal && step.goal.run === "plan"; // eslint-disable-line react-hooks/exhaustive-deps
   const [mine, setMine] = useState<string | null>(null), [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const now = doc.files[0].content, added = now === code;
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(null), 3000); return () => clearTimeout(t); }, [copied]);
   const copy = () => { navigator.clipboard?.writeText(code).then(() => setCopied("yes"), () => setCopied("no")) ?? setCopied("no"); };
+  if (plan && !ready) return <p data-testid="plan-waits" className="mt-2.5 text-mute">The finished program shows up here once everything is wired, because it depends on the pins you use.</p>;
   return (
     <div className="mt-2.5">
       <p className="text-mute">Here is one finished version, written for your wiring. Add it straight to your code, or type it in to practise.</p>

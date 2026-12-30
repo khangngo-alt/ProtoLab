@@ -3,7 +3,9 @@ import { coach, type Advice } from "../../circuit/coach";
 import { specOf } from "../../circuit/board";
 import { readRig, type Rig } from "../../circuit/hardware";
 import { hex } from "../../circuit/screenChecks";
-import { boardPart } from "../../parts/registry";
+import { boardPart, defOf } from "../../parts/registry";
+import { sentence, type Idea } from "../../planner/ideas";
+import { goalIn } from "../../planner/understand";
 import { askedAbout, shortAnswer } from "../../explain/ask";
 import { describeGadget, GADGET_NAME, gadgetsOn, partsOf, writeGadget } from "./gadgets";
 import type { Board } from "../../parts/types";
@@ -16,7 +18,7 @@ import { howToAdd, howToWire } from "./wiring";
 import { andList, describePlan, lampName, pinText, span, write, type Sketch } from "./write";
 
 export interface ChatMemory { plan?: Plan; /** Earlier plans, for undo. */ past: Plan[]; asking?: { text: string; what: "lamp" | "button"; choice: Choice } }
-export interface Reply { say: string; sketch?: Sketch; memory: ChatMemory; /** Put back the code that was there before the last "Use this code". */ undo?: boolean; /** The part whose page answers this in full. */ page?: string }
+export interface Reply { say: string; sketch?: Sketch; memory: ChatMemory; /** Put back the code that was there before the last "Use this code". */ undo?: boolean; /** The part whose page answers this in full. */ page?: string; /** A project to plan, as far as the goal gave it away. */ plan?: Partial<Idea> }
 
 export const EXAMPLES = ["blink the red LED twice, then wait a second", "fade the LED slowly", "turn on the LED when I press the button", "make the LEDs take turns", "what's wrong?"];
 const upper = (t: string) => t[0].toUpperCase() + t.slice(1);
@@ -28,6 +30,11 @@ export function respond(text: string, doc: ProjectDoc, memory: ChatMemory): Repl
   if (about) return { say: shortAnswer(about, doc), page: about.type, memory };
   if (!boardPart(doc)) return { say: "Add a board to the bench first, such as an Arduino Uno. It's the part that runs the code.", memory };
   const r = reply(text, doc, memory);
+  if (!r.sketch && !r.undo && !r.memory.asking) {
+    // Nothing to do on this bench. It may be a whole project that they're after.
+    const type = boardPart(doc)!.type, g = goalIn(text, type);
+    if (g) return { say: `${g.kind === "idea" ? `Here's a project for that: ${sentence(g.start as Idea)}` : g.say}${g.kind === "idea" && g.say ? ` ${g.say}` : ""}${g.start.notice && g.start.does && g.kind !== "two" ? ` The plan has the parts, the wiring for your ${defOf(type).name}, and the code.` : ""}`, plan: g.start, memory };
+  }
   return { ...r, say: inWordsOf(specOf(doc), r.say) };
 }
 function reply(text: string, doc: ProjectDoc, memory: ChatMemory): Reply {
@@ -132,7 +139,7 @@ function answer(about: string, doc: ProjectDoc, rig: Rig, bench: Bench): string 
   switch (about) {
     case "hello": return "Hi! Tell me what you want your circuit to do, and I'll write the code for it.";
     case "thanks": return "Any time. What should it do next?";
-    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${[...EXAMPLES, ...(rig.board.touch ? ["turn on the LED when I touch the pad"] : [])].map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "beep when I press the button", "make the RGB LED purple", "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves", "turn on the motor when it's hot", "write hello on the screen", "show the temperature on the LCD", "draw a smiley", "print the tilt" and "find the I2C address". Ask "what is pin 9 doing?" or "is anything on the I2C wires?" and I'll run your sketch and look.`;
+    case "help": return `Describe what you want and I'll write the sketch to match your wiring. You could try:\n${[...EXAMPLES, ...(rig.board.touch ? ["turn on the LED when I touch the pad"] : [])].map((e) => `  ${e}`).join("\n")}\nThen adjust it with "faster", "make it 2 seconds", "the green one instead" or "undo". With the right parts I also know "dim the LED with the knob", "turn on the LED when it's dark", "turn on the LED when the soil is dry", "beep when I press the button", "make the RGB LED purple", "count from 0 to 9", "sweep the servo", "print the distance", "beep when something is close", "turn on the LED when something moves", "turn on the motor when it's hot", "write hello on the screen", "show the temperature on the LCD", "draw a smiley", "print the tilt" and "find the I2C address". Ask "what is pin 9 doing?" or "is anything on the I2C wires?" and I'll run your sketch and look.\nFor a new project, tell me what it should be: "I want to make a night light".`;
     case "pins": {
       const parts = [...bench.lamps.map((l) => ({ name: lampName(bench.lamps, l.id), pin: l.pin })), ...bench.buttons.map((b) => ({ name: "button", pin: b.pin })),
         ...(bench.gadgets ?? []).filter((g) => !["rgb", "digit", "lcd", "oled", "tilt"].includes(g.kind) && !rig.motors.some((m) => m.id === g.id) && !rig.sonars.some((x) => x.id === g.id)).map((g) => ({ name: GADGET_NAME[g.kind], pin: [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.servos, ...rig.climates, ...rig.motions, ...rig.pads].find((x) => x.id === g.id)?.pin, at: rig.dials.find((x) => x.id === g.id)?.at }))];

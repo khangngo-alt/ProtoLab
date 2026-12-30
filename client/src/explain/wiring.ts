@@ -31,6 +31,7 @@ export function wiringFor(type: string, boardType: string, language?: Language):
     case "slide-switch": return { rows: [to("GND", "Left leg", ["1"]), to("V", "Right leg", ["2"]), pin("Middle leg", ["C"], [pins.button])] };
     case "potentiometer": return { rows: [to("V", "One outer leg", ["1", "2"]), to("GND", "Other outer leg", ["1", "2"]), k.chip ? { leg: "Middle leg", to: analog } : pin("Middle leg", ["W"], [pins.knob], analog)] };
     case "ldr": return { rows: [to("V", "One leg", ["1", "2"]), k.chip ? { leg: "Other leg", to: analog } : pin("Other leg", ["1", "2"], [pins.knob], analog), { leg: "10 kΩ resistor", to: "From that second leg to GND" }] };
+    case "soil": return rows(power("V"), k.chip ? { leg: "Aout", to: analog } : pin("Aout", ["AOUT"], [pins.knob], analog));
     case "mcp3008": {
       const pi = kitOf(newProjectDoc("raspberry-pi-4")), rail = (leg: string, name: "3V3" | "GND"): Row => ({ leg, to: name === "GND" ? "GND" : pi.v, check: { legs: [leg], on: name === "GND" ? "GND" : "V" } });
       return { rows: [rail("VDD", "3V3"), rail("VREF", "3V3"), rail("AGND", "GND"), rail("DGND", "GND"), ...Object.entries(MCP_WIRES).map(([leg, n]): Row => { const name = pi.board.nameOf(n); return { leg, to: name, check: { legs: [leg], pins: [name] } }; }), { leg: "CH0 to CH7", to: "What you want to measure" }], note: k.chip ? "The notch marks the end with pin 1." : `These are Raspberry Pi pins. Your ${b.short} can measure voltage by itself, so it doesn't need this chip.` };

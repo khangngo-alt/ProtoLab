@@ -884,6 +884,58 @@ while True:
     [ESP_POWER, ["a2 > tn3", BLACK], ["j2 > bn1", BLACK], ["j15 > j20", GREEN], ["j25 > bn20", BLACK], ["j5 > pad1.PAD", ORANGE], ["a20 > tp16", RED], ["a12 > a22", BLUE, [on(13, 3.9), on(23, 3.9)]], ["a26 > tn21", BLACK]], ESP),
   },
   {
+    name: "Plant helper", level: "Intermediate", about: "A soil sensor in a plant pot. The red LED says water me, and the green one says all is well.",
+    doc: () => build({ cpp: `// Red means the plant needs water. Green means it has enough.
+const int SENSOR = 34;  // can only read, which is all a sensor needs
+const int RED_LED = 23;
+const int GREEN_LED = 22;
+const int DRY = 3475;   // the reading in dry soil
+const int WET = 1489;   // and in water
+const int THIRSTY = 30; // ask for water below this percentage
+
+void setup() {
+  pinMode(RED_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+  Serial.begin(115200);
+}
+
+void loop() {
+  int reading = analogRead(SENSOR);  // 0 to 4095, lower means wetter
+  int moisture = map(reading, DRY, WET, 0, 100);
+  bool thirsty = moisture < THIRSTY;
+
+  digitalWrite(RED_LED, thirsty ? HIGH : LOW);
+  digitalWrite(GREEN_LED, thirsty ? LOW : HIGH);
+
+  Serial.print("moisture:");
+  Serial.println(moisture);
+  delay(200);
+}
+`, python: `# Red means the plant needs water. Green means it has enough.
+from machine import ADC, Pin
+import time
+
+sensor = ADC(Pin(34), atten=ADC.ATTN_11DB)  # measures all the way to 3.3 V
+red = Pin(23, Pin.OUT)
+green = Pin(22, Pin.OUT)
+DRY = 55600   # the reading in dry soil
+WET = 23830   # and in water
+THIRSTY = 30  # ask for water below this percentage
+
+while True:
+    reading = sensor.read_u16()  # 0 to 65535, lower means wetter
+    moisture = (reading - DRY) * 100 // (WET - DRY)
+    thirsty = moisture < THIRSTY
+
+    red.value(thirsty)
+    green.value(not thirsty)
+
+    print(f"moisture:{moisture}")
+    time.sleep(0.2)
+` }, [["plant1", "soil", "a24"], ["r1", "resistor", "h18", { ohms: 220 }], ["red", "led", "g22", { color: "red" }], ["r2", "resistor", "h25", { ohms: 220 }], ["green", "led", "g29", { color: "green" }]],
+    [ESP_POWER, ["a2 > tn3", BLACK], ["j2 > bn1", BLACK], ["c24 > tn18", BLACK, [on(18.4, 7)]], ["d25 > tp16", RED, [on(17.2, 8)]], ["a12 > e26", BLUE, [on(13, 3.9), on(16, 3.9), on(16, 9)]], ["j15 > j18", ORANGE], ["j14 > j25", GREEN, [on(14, 16.6), on(25, 16.6)]], ["j23 > bn19", BLACK], ["j30 > bn25", BLACK]], ESP),
+  },
+  {
     name: "Climate alarm", level: "Advanced", about: "Temperature and humidity on an OLED, and a buzzer when it gets too hot. Everything runs on 3.3V.",
     doc: () => build({ cpp: `// Shows the climate on an OLED, and sounds an alarm when it gets too hot.
 #include <Wire.h>

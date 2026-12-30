@@ -2,6 +2,9 @@ import type { ProjectDoc } from "@protolab/shared";
 import { readRig } from "../circuit/hardware";
 import { checkCircuit } from "../circuit/rules";
 import { Simulation } from "../runtime/simulation";
+import { jobOf, sentence, type Idea } from "../planner/ideas";
+import { proveGadget } from "../ta/chat/gadgets";
+import type { Job } from "../ta/chat/plan";
 import { hasBoard } from "./boards";
 import { stepsOf, type Goal } from "./labs";
 import { LIT_A, need, resting } from "./wiring";
@@ -52,7 +55,31 @@ function blinking(w: Watch): { ons: number; offs: number; every: number } {
 }
 const climbs = (v: number[], by: number) => v.every((x, i) => !i || x - v[i - 1] > by) || v.every((x, i) => !i || v[i - 1] - x > by);
 
-function behaves(run: Extract<Goal, { run: string }>["run"], doc: ProjectDoc): Result {
+/** Runs the student's own program for a plan, moves the sensor to both ends, and watches what happens. */
+function carriesOut(idea: Idea, doc: ProjectDoc): Result {
+  const rig = readRig(doc), job = jobOf(idea, rig), until = performance.now() + patience;
+  if (!job) return no("Not everything is wired yet, so there's nothing for the code to control.");
+  if (checkCircuit(doc).some((f) => f.severity === "danger")) return no("Something in this circuit isn't safe yet. The Lab TA tab explains what.");
+  const wrong = proveGadget({ ...job, wide: true } as Job, rig, doc.files[0].content, (code) => {
+    const sim = new Simulation({ ...doc, files: [{ ...doc.files[0], content: code }] }), run = sim.advance.bind(sim);
+    sim.advance = (ms) => {
+      for (let left = ms; left > 0; left -= 50) {
+        run(Math.min(50, left));
+        if (sim.error) throw new Broken(`Your code stopped at line ${sim.error.line}. The message under the code says why.`);
+        if (sim.halted) throw new Broken("The simulation paused to protect your circuit. The Lab TA tab explains why.");
+        if (performance.now() > until) throw new TooSlow();
+      }
+    };
+    return sim;
+  });
+  if (!wrong) return yes;
+  const line = /^line (\d+)/.exec(wrong)?.[1]; if (line) return { ...no(`Your code stopped at line ${line}. The message under the code says why.`), unsure: true };
+  return no(idea.does === "screen" ? `I changed the sensor's reading, but the screen didn't follow it. ${CODE_PIN}` : idea.notice === "knob" ? `I turned the knob, but ${wrong}. ${CODE_PIN}` : `I tried the sensor both ways, and it doesn't do this yet: "${sentence(idea)}" It should also stop again afterwards. ${CODE_PIN}`);
+}
+
+function behaves(goal: Extract<Goal, { run: string }>, doc: ProjectDoc): Result {
+  if (goal.run === "plan") return carriesOut(goal.idea, doc);
+  const { run } = goal;
   const part = (type: string) => doc.parts.filter((p) => p.type === type).map((p) => p.id);
   switch (run) {
     case "lit": case "dimmer": {
@@ -113,7 +140,7 @@ function behaves(run: Extract<Goal, { run: string }>["run"], doc: ProjectDoc): R
 export function checkGoal(goal: Goal, doc: ProjectDoc): Result {
   if (!hasBoard(doc)) return no();
   if ("on" in goal) return need(goal, doc) ? no() : yes;
-  try { return behaves(goal.run, doc); }
+  try { return behaves(goal, doc); }
   catch (e) {
     if (e instanceof Broken) return { ...no(e.message), unsure: true };
     if (e instanceof TooSlow) return { ...no("Your code keeps the board so busy that I couldn't check it. Add a short wait to the loop."), unsure: true };

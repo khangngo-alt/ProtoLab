@@ -116,7 +116,7 @@ export const screenKit = (screen: Screen, without: string[] = [], props: Record<
     : screen === "lcd-1602" ? ", uno.GND1 scr.VSS, uno.5V scr.VDD, uno.D12 scr.RS, uno.GND1 scr.RW, uno.D11 scr.E, uno.D5 scr.D4, uno.D4 scr.D5, uno.D3 scr.D6, uno.D2 scr.D7, uno.5V r4.1, r4.2 scr.A, scr.K uno.GND1, uno.5V cr.1, uno.GND1 cr.2, cr.W scr.V0" : ""}`);
   return doc(parts.filter((p) => !without.includes(p.id)), wires.filter((x) => !without.includes(x.from.part) && !without.includes(x.to.part)));
 };
-export const showBrief = (g: Show) => g.do === "words" ? `${g.scroll ? "scroll" : "write"} ${g.text}` : g.do === "live" ? `live ${g.what}` : g.do === "lean" ? `${g.off ? "off" : "on"} tilted: ${[...g.lamps, g.buzzer].filter(Boolean).join(" ")}` : g.do;
+export const showBrief = (g: Show | Motion) => g.do === "react" ? `${g.off ? "off" : "on"} ${g.on}: ${[...g.lamps, g.buzzer, g.motor, g.servo].filter(Boolean).join(" ")}` : g.do === "words" ? `${g.scroll ? "scroll" : "write"} ${g.text}` : g.do === "live" ? `live ${g.what}` : g.do;
 
 export const showPhrases: [string, string][] = [
   ["write hello on the screen", "write hello"], ["print Hello World on the display", "write Hello World"], [`write "Hi there!" on the screen`, "write Hi there!"], ["show the words good morning on the screen", "write good morning"], ["make the screen say welcome", "write welcome"], ["put my name is Sam onto the screen", "write my name is Sam"], ["can you write Hello on my screen please", "write Hello"],

@@ -47,3 +47,23 @@ export const AnalogChip = ({ flipped }: { flipped: boolean }) => (
     <g transform={flipped ? "rotate(180 35 15)" : undefined} fontFamily="var(--font-mono)" textAnchor="middle"><text x="35" y="14" fontSize="6.4" fill="#d5dce2">MCP3008</text><text x="35" y="20.6" fontSize="4.2" fill="#8b97a3">8 analog inputs</text></g>
   </g>
 );
+
+/** A plant pot with the sensor's blade in it. The soil darkens as it gets wet, and the plant hangs its leaves when it is dry. */
+export const PlantPot = ({ wet }: { wet: number }) => {
+  const w = Math.min(1, Math.max(0, wet / 100)), droop = 62 * Math.max(0, 1 - w / 0.45);
+  return (
+    <g data-wet={Math.round(wet)}>
+      {[0, 10, 20].map((x) => <path key={x} d={`M${x} 0V-6`} stroke="#c9b45a" strokeWidth="2" strokeLinecap="round" />)}
+      <path d="M10 -56C9 -66 11 -72 10 -80" stroke="#4f9a4a" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+      {[[-1, -66, 28], [1, -71, 24], [-1, -78, 20], [1, -80, 17]].map(([side, y, len]) => (
+        <path key={y} transform={`translate(10 ${y}) scale(${side} 1) rotate(${-38 + droop})`} d={`M0 0C${len * 0.3} -8 ${len * 0.8} -7 ${len} 0C${len * 0.8} 5 ${len * 0.3} 5 0 0Z`} fill={droop > 25 ? "#94a04a" : "#58b454"} stroke="#2f6a34" strokeWidth=".7" />
+      ))}
+      <path d="M-15 -52H35L30 -10H-10Z" fill="#c46a45" stroke="#8a4329" /><rect x="-19" y="-60" width="58" height="10" rx="2" fill="#d67c55" stroke="#8a4329" />
+      <ellipse cx="10" cy="-59" rx="25" ry="3.6" fill="#a98560" /><ellipse cx="10" cy="-59" rx="25" ry="3.6" fill="#3a2516" opacity={0.15 + w * 0.85} />
+      <path d="M24 -58V-80H34V-58Z" fill="#20262c" stroke="#0c0f12" strokeWidth=".8" /><path d="M26.5 -76H31.5M26.5 -72H31.5M26.5 -68H31.5" stroke="#c9b45a" strokeWidth="1.2" />
+      <path d="M29 -80C29 -88 41 -86 41 -70V-22C41 -10 34 -8 24 -8" stroke="#20262c" strokeWidth="2.6" fill="none" />
+      <rect x="-7" y="-14" width="34" height="11" rx="1.5" fill="#20262c" stroke="#0c0f12" />
+      <g fontFamily="var(--font-mono)" fontSize="4.2" fill="#e8f0f8" textAnchor="middle">{["GND", "VCC", "OUT"].map((t, i) => <text key={t} x={i * 10} y="-6.8">{t}</text>)}</g>
+    </g>
+  );
+};

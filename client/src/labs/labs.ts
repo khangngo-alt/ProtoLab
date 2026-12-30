@@ -1,6 +1,9 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { newProjectDoc, speak } from "../lib/starter";
 import type { Language } from "../parts/types";
+import type { Device, Idea } from "../planner/ideas";
+import type { Item } from "../planner/recipe";
+import { planLab } from "../planner/steps";
 import { kitOf, type Kit } from "./boards";
 import * as code from "./code";
 
@@ -8,10 +11,15 @@ import * as code from "./code";
 export type Goal =
   | { on: "led" | "join" | "power" | "ground" | "button" | "press" | "knob" | "knobPower" | "knobPin" | "chip" | "chipPower" | "chipData" | "buzzer" | "sound" | "sonar" | "sonarPower" | "trig" | "echo" }
   | { on: "lamp"; pwm?: boolean }
+  /** One step of a plan: these parts and wires, out of all the plan has. Whatever way it is wired, a device that works counts. */
+  | { on: "group"; idea: Idea; device: Device; items: Item[]; all: Item[] }
+  | { run: "plan"; idea: Idea }
   | { run: "lit" | "dimmer" | "turnsOn" | "blinks" | "blinksFast" | "pressLights" | "pressDarkens" | "readsKnob" | "knobDims" | "readsDistance" | "beepsNear" | "beepsFaster" };
-export interface Step { id: string; title: string; how: string; why: string; hints: [string, string]; goal: Goal; /** The finished program, for the last hint. */ code?: string }
+export interface Step { id: string; title: string; how: string; why: string; hints: [string, string]; goal: Goal; /** The finished program, for the last hint. */ code?: string; /** The part this step is about, for its page. */ part?: string }
 export interface Lab {
   id: string; name: string; idea: string; about: string;
+  /** Made by the Project Planner, so it isn't one of the Guided Labs. */
+  plan?: true;
   /** Said before the first step. */
   intro(k: Kit): string;
   steps(k: Kit): Step[];
@@ -118,7 +126,7 @@ export const LABS: Lab[] = [
     next: "Add the LED from Lab 3 and make it flash along with the beeps.",
   },
 ];
-export const labOf = (id: string | undefined) => LABS.find((l) => l.id === id);
+export const labOf = (id: string | undefined) => LABS.find((l) => l.id === id) ?? planLab(id);
 export const labNumber = (id: string) => LABS.findIndex((l) => l.id === id) + 1;
 /** The steps of this project's lab, written for the board and language on the bench. */
 export const stepsOf = (doc: ProjectDoc): Step[] => labOf(doc.lab?.id)?.steps(kitOf(doc)) ?? [];

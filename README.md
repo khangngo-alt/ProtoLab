@@ -13,11 +13,12 @@ npm run dev
 
 Open http://localhost:5173. The first run creates a local SQLite database and a random signing secret in `server/.env`. No accounts, keys or internet connection are needed after installing.
 
-## What works today (milestones 1 to 4, Guided Labs and Explain This)
+## What works today (milestones 1 to 5)
 
 - Five Guided Labs for beginners: Light an LED, Make it blink, Button light, Dimmer knob and Parking alarm, on any of the five boards. Each step checks what your circuit and code really do, and help goes from a hint to a drawing on the bench, or finished code you can add with one click
+- Project Planner: type what you want to make, like "a night light" or "tell me when my plant is thirsty", and get the parts, the wiring for your board and the code. Build it step by step or open it finished. It's on the dashboard, and in the terminal ("I want to make a burglar alarm")
 - Explain This: a page for every part, with wiring for your board, common mistakes and a working example you can open and change. Find them in the Parts library on the dashboard, beside each part on the bench, or by asking the terminal "what is a capacitor?".
-- A dashboard with a picture of every circuit, rename, duplicate, delete, and twenty-nine ready-made templates marked Beginner, Intermediate or Advanced
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and thirty ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first

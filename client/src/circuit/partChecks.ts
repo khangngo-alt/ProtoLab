@@ -121,6 +121,12 @@ export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
       if (dark !== null && bright !== null && Math.abs(dark - bright) < 0.05) say("light-stuck", p, "The light sensor needs a partner resistor", `By itself it can only pull ${pin.name} all the way to one end, so the reading stays at about ${bright > 0.5 ? spec.reading : 0} in any light. Add a 10 kΩ resistor from ${pin.name}'s row to ${bright > 0.5 ? "GND" : high}. The two share the voltage, and their balance shifts with the light.`);
       break;
     }
+    case "soil": {
+      const pin = pinOn(doc, net, p.id, "AOUT");
+      // A Raspberry Pi has no pins that can, so it gets its own advice.
+      if (pin && spec.analog.length && !spec.analog.includes(pin)) say("no-analog", p, `${pinLabel(pin)} can't measure the soil`, `This sensor answers with a voltage, and ${pinLabel(pin)} only tells HIGH from LOW. Move its Aout wire to an analog pin, such as ${spec.analog[0]}.`);
+      break;
+    }
     case "rgb-led": case "seven-segment": {
       const common = p.type === "rgb-led" ? "COM" : "COM1", what = defOf(p.type).spoken!;
       const legs = defOf(p.type).pins.filter((x) => !x.name.startsWith("COM"));

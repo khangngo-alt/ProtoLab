@@ -1,4 +1,4 @@
-import type { Rig, ScreenRig } from "../../circuit/hardware";
+import { setDial, type Rig, type ScreenRig } from "../../circuit/hardware";
 import { hex } from "../../circuit/screenChecks";
 import { oledGlyph } from "../../runtime/font";
 import type { ScreenView } from "../../runtime/devices";
@@ -6,11 +6,11 @@ import { absent, fail, FILLER, pickLamps, type Bench2Sim } from "./gadgets";
 import { petme } from "../../runtime/python/font";
 import { layout } from "./layout";
 import { ping } from "./motion";
-import type { GadgetKind, Job, Plan, Show } from "./plan";
+import type { GadgetKind, Job, Motion, Plan, Show } from "./plan";
 import type { Bench, Choice, Understood } from "./understand";
-import { andList, codePin, lampName, serialBegin, type Sketch } from "./write";
+import { codePin, serialBegin, type Sketch } from "./write";
 
-const JOBS = new Set(["words", "live", "smile", "tilts", "lean", "scan"]);
+const JOBS = new Set(["words", "live", "smile", "tilts", "scan"]);
 export const isShow = (g: Job): g is Show => JOBS.has(g.do);
 type Source = Extract<Show, { do: "live" }>["what"];
 
@@ -18,10 +18,11 @@ type Source = Extract<Show, { do: "live" }>["what"];
 
 const SCREEN = "(?:(?:16 ?x ?2 |i2c |character |little |small )?(?:lcd|oled|screen|display)(?: (?:screen|display))?)";
 const EXTRA = new Set("current currently live as big large please value level it whole count seconds second counter there top row line first find scan which address addresses print show put write display draw tell me name report read log every always keep keeps than more over past to side sideways board sensor".split(" "));
-const plan = (gadget: Show): Understood => ({ kind: "plan", plan: { tasks: [], gadget } });
+const plan = (gadget: Show | Motion): Understood => ({ kind: "plan", plan: { tasks: [], gadget } });
 const SOURCES: [Source, RegExp, GadgetKind | null][] = [
   ["weather", /\b(?:weather|climate|dht(?: ?11| ?22)?|(?:temperature|temp) and (?:the )?humidity|humidity and (?:the )?(?:temperature|temp))\b/, "climate"], ["temperature", /\b(?:temperature|temp|how (?:hot|warm|cold) it is)\b/, "climate"], ["humidity", /\b(?:humidity|how humid it is)\b/, "climate"],
   ["distance", /\b(?:distance|how far(?: away)? (?:it|something|that) is|how far(?: away)?|ultrasonic(?: sensor)?|sonar)\b/, "sonar"], ["tilt", /\b(?:tilt(?: angle)?|angle|lean|gyro(?:scope)?|accelerometer|mpu ?6050)\b/, "tilt"],
+  ["soil", /\b(?:how (?:wet|dry|moist|damp) (?:the |my )?(?:soil|plant|dirt)(?: is)?|(?:soil |plant )?moisture(?: sensor| level)?|soil(?: sensor| level| wetness)?)\b/, "soil"],
   ["light", /\b(?:light level|brightness|light sensor|ldr|how (?:bright|dark|light) it is)\b/, "ldr"], ["knob", /\b(?:knob|potentiometer|pot|dial)(?:s)?(?: (?:value|reading|position))?\b/, "knob"],
   ["seconds", /\b(?:(?:count|counts|counting|show|the|elapsed|number of)(?: up)?(?: the)? (?:seconds|time)|timer|stopwatch|clock|seconds counter|uptime)\b/, null],
 ];
@@ -32,7 +33,7 @@ export function understandScreen(text: string, bench: Bench, _last?: Plan, choic
   let s = ` ${bare.toLowerCase().replace(/['’]/g, "").replace(/\bi ?(?:2|squared) ?c\b/g, "i2c").replace(/[^a-z0-9@ ]/g, " ").replace(/\s+/g, " ").trim()} `;
   const find = (...kinds: GadgetKind[]) => bench.gadgets?.find((g) => kinds.includes(g.kind))?.id;
   const eat = (re: RegExp) => { const got = re.test(s); s = s.replace(new RegExp(re.source, "g"), " ").replace(/\s+/g, " "); return got; };
-  const done = (g: Show): Understood => {
+  const done = (g: Show | Motion): Understood => {
     const w = s.trim().split(" ").filter(Boolean).find((x) => !FILLER.has(x) && !EXTRA.has(x));
     return !w ? plan(g) : fail("unknown", /^(not|dont|unless|until|except|without|never|then|after|when|if|while|blink|blinks|fade|flash|beep|sweep|spin|count)$/.test(w) ? `With these parts I can do one job at a time, and "${w === "dont" ? "don't" : w}" would make it two. Try asking for the main thing first.` : `I don't know the word "${w}" yet.`);
   };
@@ -49,19 +50,23 @@ export function understandScreen(text: string, bench: Bench, _last?: Plan, choic
   // ---- the tilt sensor without a screen ----
   const tilting = /\b(?:tilts?|tilted|tilting|tipped|tips?|tipping|leans?|leaning|not flat|not level|angle|gyro(?:scope)?|accelerometer|mpu ?6050)\b/;
   if (!wantsScreen) {
-    if (!tilting.test(s) || / servo | arm /.test(s)) return null;
+    if (!tilting.test(s)) return null;
+    const when = / (?:when|whenever|while|if|once) /.test(s);
+    if (!when && / servo | arm /.test(s)) return null;
     const tilt = find("tilt");
     if (!tilt) return absent("tilt");
-    if (/ (?:when|whenever|while|if|once) /.test(s)) {
+    if (when) {
       eat(tilting); eat(/\b(?:sideways|over|over there|too far|a bit|far)\b/);
-      const buzzer = /\b(?:buzzer|beep|beeps|buzz|alarm|sound|noise)\b/.test(s) ? find("buzzer") : undefined;
-      if (/\b(?:buzzer|beep|beeps|buzz|alarm|sound|noise)\b/.test(s) && !buzzer) return absent("buzzer");
-      if (/\b(?:print|show|motor|fan|servo)\b/.test(s)) return fail("unknown", "When it tilts I can switch an LED or a buzzer so far. I can also \"print the tilt\" all the time.");
+      if (/\b(?:print|show)\b/.test(s)) return fail("unknown", "I can \"print the tilt\" all the time, but not print only when it tilts yet.");
+      const wants = ([["buzzer", /\b(?:buzzer|beeps?|buzz|alarm|sounds?|noise)\b/], ["motor", /\b(?:motor|fan|propeller|wheel)\b/], ["servo", /\b(?:servo(?: motor)?|arm)\b/]] as const).filter(([k, re]) => re.test(k === "motor" ? s.replace(/servo motor/g, "servo") : s)).map(([k]) => k), lost = wants.find((k) => !find(k));
+      if (lost) return absent(lost);
+      const extra = Object.fromEntries(wants.map((k) => [k, find(k)!]));
+      eat(/\b(?:motor|fan|propeller|wheel|servo|arm|move|moves|turn|swing|spin|spins|run|runs|start|starts|stop|stops)\b/);
       eat(/\b(?:buzzer|beeps?|buzz|alarm|sounds?|noise|ring|set|goes)\b/);
       const colors = ["red", "yellow", "green", "blue"].filter((c) => s.includes(` ${c} `)), off = eat(/\boff\b/), many = /\b(?:leds|lights|lamps)\b/.test(s), lit = eat(/\b(?:leds?|lights?|lamps?|bulb|lit|switch|glow)\b/);
       let lamps: string[] = [];
-      if (lit || colors.length || !buzzer) { const got = pickLamps(bench, colors, many, choice); if (!Array.isArray(got)) return got; lamps = got; for (const c of colors) eat(new RegExp(`\\b${c}\\b`)); }
-      return done({ do: "lean", tilt, lamps, off, ...(buzzer && { buzzer }) });
+      if (lit || colors.length || !wants.length) { const got = pickLamps(bench, colors, many, choice); if (!Array.isArray(got)) return got; lamps = got; for (const c of colors) eat(new RegExp(`\\b${c}\\b`)); }
+      return done({ do: "react", sensor: tilt, on: "tilted", limit: 0, off, lamps, ...extra });
     }
     if (/\b(?:print|prints|show|shows|read|reads|plot|plots|measure|log|report|display|whats|what)\b/.test(s)) { eat(tilting); eat(/\b(?:prints?|shows?|reads?|plots?|measure|graph|sensor|whats|what is)\b/); return done({ do: "tilts", tilt }); }
     return fail("unknown", "What should the tilt sensor do? Try \"print the tilt\" or \"turn on the LED when it's tilted\".");
@@ -100,19 +105,18 @@ export function understandScreen(text: string, bench: Bench, _last?: Plan, choic
 }
 
 /** Every part this job needs wired. */
-export const showParts = (g: Show): string[] => ["screen", "part", "tilt", "buzzer"].map((k) => (g as unknown as Record<string, string | undefined>)[k]).filter((x) => x !== undefined).concat("lamps" in g ? g.lamps : []);
+export const showParts = (g: Show): string[] => ["screen", "part", "tilt"].map((k) => (g as unknown as Record<string, string | undefined>)[k]).filter((x) => x !== undefined);
 
 // ---- describing ----
 
-const NAMES: Record<Source, string> = { temperature: "temperature", humidity: "humidity", weather: "temperature and humidity", distance: "distance in centimetres", knob: "knob's reading", light: "light level", seconds: "number of seconds since it started", tilt: "tilt in degrees" };
-export function describeShow(g: Show, rig: Pick<Rig, "lamps">): string {
+const NAMES: Record<Source, string> = { temperature: "temperature", humidity: "humidity", weather: "temperature and humidity", distance: "distance in centimetres", knob: "knob's reading", light: "light level", soil: "soil moisture in percent", seconds: "number of seconds since it started", tilt: "tilt in degrees" };
+export function describeShow(g: Show): string {
   const where = "lcd" in g ? (g.lcd ? "LCD" : "OLED screen") : "";
   switch (g.do) {
     case "words": return g.scroll ? `scrolls "${g.text}" across the ${where}` : `writes "${g.text}" on the ${where}`;
     case "live": return `shows the ${NAMES[g.what]} on the ${where} and keeps it up to date`;
     case "smile": return `draws a smiley on the ${where}`;
     case "tilts": return "prints how far the sensor is tilted, in degrees, which you can watch on the Plotter";
-    case "lean": { const does = andList([...(g.lamps.length ? [`turns ${g.off ? "off" : "on"} the ${andList(g.lamps.map((id) => lampName(rig.lamps, id)))}`] : []), ...(g.buzzer ? [g.off ? "silences the buzzer" : "sounds the buzzer"] : [])]); return `${does} when the sensor is tilted, and goes back when it's flat`; }
     case "scan": return "asks every I2C address in turn and prints the ones that answer";
   }
 }
@@ -125,18 +129,11 @@ interface Feed { rows: { label: string; short: string; expr: string; places?: nu
 export function writeShow(g: Show, rig: Rig): Sketch {
   const head: string[] = [], top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
   const pad = (l: string[]) => l.map((x) => (x ? `  ${x}` : x));
-  // An ESP32 can have the I2C wires on almost any pins, so the sketch says which when they aren't the usual two.
-  const own = rig.board.chip === "esp32" && rig.bus.join() !== rig.board.i2c[0].join();
+  const own = movedBus(rig);
   const screen = "screen" in g ? rig.screens.find((x) => x.id === g.screen)! : null, lcd = screen?.kind !== "oled";
   if (screen) startScreen(screen, rig, head, top, setup, explain);
   const tiltId = "tilt" in g ? g.tilt : g.do === "live" && g.what === "tilt" ? g.part! : null;
-  if (tiltId) {
-    const { address } = rig.tilts.find((t) => t.id === tiltId)!;
-    if (!head.includes("#include <Wire.h>")) head.unshift("#include <Wire.h>");
-    head.push("#include <Adafruit_MPU6050.h>", "#include <Adafruit_Sensor.h>"); top.push("Adafruit_MPU6050 mpu;"); setup.push(`mpu.begin(${address === 0x68 ? "" : hex(address)});`);
-    explain.push("The sensor feels gravity. Flat, all 9.8 m/s² is on z. As it tilts, some of that moves to x or y.");
-  }
-  const readTilt = ["sensors_event_t a, g, temp;", "mpu.getEvent(&a, &g, &temp);"];
+  if (tiltId) startTilt(tiltId, rig, head, top, setup, explain);
   switch (g.do) {
     case "words": {
       if (g.scroll && lcd) { setup.push(`lcd.print(${str(g.text)});`); loop.push("lcd.scrollDisplayLeft();", "delay(300);"); explain.push("scrollDisplayLeft() slides everything one place to the left. The screen's memory is 40 characters wide, so the message comes around again."); break; }
@@ -168,21 +165,25 @@ export function writeShow(g: Show, rig: Rig): Sketch {
       loop.push(...f.read, ...(f.guard ? [`if (${f.guard}) {`, ...pad(lost), "} else {", ...pad(show), "}"] : show), `delay(${f.pause});`); break;
     }
     case "tilts": setup.push(serialBegin(rig.board)); loop.push(...readTilt, "float right = atan2(a.acceleration.x, a.acceleration.z) * 57.3;  // 57.3 turns radians into degrees", "float back = atan2(a.acceleration.y, a.acceleration.z) * 57.3;", `Serial.print("right:");`, "Serial.print(right);", `Serial.print(",back:");`, "Serial.println(back);", "delay(100);"); break;
-    case "lean": {
-      const on: string[] = [], off: string[] = [], names: string[] = [];
-      for (const id of g.lamps) { const l = rig.lamps.find((x) => x.id === id)!; let n = `${l.color.toUpperCase()}_LED`; for (let i = 2; names.includes(n); i++) n = `${l.color.toUpperCase()}_LED_${i}`; names.push(n); top.push(`const int ${n} = ${codePin(l.pin, rig.board)};`); setup.push(`pinMode(${n}, OUTPUT);`); on.push(`digitalWrite(${n}, ${l.on ? "HIGH" : "LOW"});`); off.push(`digitalWrite(${n}, ${l.on ? "LOW" : "HIGH"});`); }
-      if (g.buzzer) { const b = rig.buzzers.find((x) => x.id === g.buzzer)!; top.push(`const int BUZZER = ${codePin(b.pin, rig.board)};`); setup.push("pinMode(BUZZER, OUTPUT);"); on.push(b.active ? `digitalWrite(BUZZER, ${b.on ? "HIGH" : "LOW"});` : "tone(BUZZER, 880);"); off.push(b.active ? `digitalWrite(BUZZER, ${b.on ? "LOW" : "HIGH"});` : "noTone(BUZZER);"); }
-      top.push("const float LIMIT = 4.0;  // about 25 degrees");
-      const [yes, no] = g.off ? [off, on] : [on, off];
-      loop.push(...readTilt, "if (abs(a.acceleration.x) > LIMIT || abs(a.acceleration.y) > LIMIT) {", ...pad(yes), "} else {", ...pad(no), "}", "delay(50);"); explain.push("abs() ignores the sign, so it works whichever way you tilt it."); break;
-    }
     case "scan":
       head.push("#include <Wire.h>"); setup.push(...(own ? [] : ["Wire.begin();"]), serialBegin(rig.board), "for (int address = 1; address < 127; address++) {", "  Wire.beginTransmission(address);", "  if (Wire.endTransmission() == 0) {  // 0 means somebody answered", `    Serial.print("Found 0x");`, "    Serial.println(address, HEX);", "  }", "}", `Serial.println("Done");`);
       loop.push("// Nothing to repeat."); explain.push("Every I2C part answers to its own number, its address. LCDs are usually 0x27 or 0x3F, OLEDs 0x3C or 0x3D, and this tilt sensor 0x68 or 0x69.");
   }
-  if (own && head.includes("#include <Wire.h>")) { setup.unshift(`Wire.begin(${rig.bus.map(rig.board.numberOf).join(", ")});  // SDA, SCL`); explain.push(`An ESP32 can use almost any two pins for I2C. Wire.begin() names yours, and it has to come before anything that uses them.`); }
+  if (own && head.includes("#include <Wire.h>")) nameBus(rig, setup, explain);
   return { explain, code: ["// Written by the Lab TA.", ...head, "", ...top, ...(top.length ? [""] : []), "void setup() {", ...pad(setup), "}", ...(helper.length ? ["", ...helper] : []), "", "void loop() {", ...pad(loop), "}", ""].join("\n") };
 }
+/** An ESP32 can have the I2C wires on almost any pins, so the sketch says which when they aren't the usual two. */
+const movedBus = (rig: Rig) => rig.board.chip === "esp32" && rig.bus.join() !== rig.board.i2c[0].join();
+export function nameBus(rig: Rig, setup: string[], explain: string[]) { setup.unshift(`Wire.begin(${rig.bus.map(rig.board.numberOf).join(", ")});  // SDA, SCL`); explain.push("An ESP32 can use almost any two pins for I2C. Wire.begin() names yours, and it has to come before anything that uses them."); }
+/** Adds the tilt sensor's library and object. True when the I2C pins have to be named. */
+export function startTilt(id: string, rig: Rig, head: string[], top: string[], setup: string[], explain: string[]): boolean {
+  const { address } = rig.tilts.find((t) => t.id === id)!;
+  if (!head.includes("#include <Wire.h>")) head.unshift("#include <Wire.h>");
+  head.push("#include <Adafruit_MPU6050.h>", "#include <Adafruit_Sensor.h>"); top.push("Adafruit_MPU6050 mpu;"); setup.push(`mpu.begin(${address === 0x68 ? "" : hex(address)});`);
+  explain.push("The sensor feels gravity. Flat, all 9.8 m/s² is on z. As it tilts, some of that moves to x or y.");
+  return movedBus(rig);
+}
+export const readTilt = ["sensors_event_t a, g, temp;", "mpu.getEvent(&a, &g, &temp);"];
 function startScreen(x: ScreenRig, rig: Rig, head: string[], top: string[], setup: string[], explain: string[]) {
   if (x.kind === "oled") {
     head.push("#include <Wire.h>", "#include <Adafruit_GFX.h>", "#include <Adafruit_SSD1306.h>"); top.push("Adafruit_SSD1306 display(128, 64, &Wire, -1);"); setup.push(`display.begin(SSD1306_SWITCHCAPVCC, ${hex(x.address!)});`);
@@ -193,6 +194,7 @@ function startScreen(x: ScreenRig, rig: Rig, head: string[], top: string[], setu
     head.push("#include <LiquidCrystal.h>"); top.push(`LiquidCrystal lcd(${x.pins!.map((p) => codePin(p, rig.board)).join(", ")});  // ${x.pins!.length === 7 ? "RS, RW, E" : "RS, E"}, D4, D5, D6, D7`); setup.push("lcd.begin(16, 2);  // columns, rows"); explain.push("The numbers in the brackets are the pins your screen is wired to, in a fixed order. setCursor() takes the column first, then the row, both counted from 0.");
   }
 }
+export const DRY_WET = "DRY and WET turn the reading into a percentage. Every real sensor is a little different, so print the reading in dry soil and in a glass of water, and put your own two numbers there.";
 const value = (r: Feed["rows"][number], obj: "lcd" | "display") => [`${obj}.print(${r.expr}${r.places === undefined ? "" : `, ${r.places}`});`, ...(r.unit === "°C" ? [`${obj}.print((char)${obj === "lcd" ? 223 : 247});  // the ° sign on this screen`, `${obj}.print("C");`] : r.unit ? [`${obj}.print(${str(r.unit)});`] : [])];
 function feed(g: Extract<Show, { do: "live" }>, rig: Rig, head: string[], top: string[], setup: string[], helper: string[], explain: string[]): Feed {
   const t = { label: "Temperature", short: "Temp", expr: "temperature", places: 1, unit: "°C" }, h = { label: "Humidity", short: "Humidity", expr: "humidity", places: 0, unit: "%" };
@@ -207,6 +209,10 @@ function feed(g: Extract<Show, { do: "live" }>, rig: Rig, head: string[], top: s
       return { rows: [{ label: "Distance", short: "Distance", expr: "cm", unit: " cm" }], read: ["long cm = readDistance();"], pause: 200 };
     }
     case "knob": case "light": { const d = rig.dials.find((x) => x.id === g.part)!, n = g.what === "knob" ? "KNOB" : "SENSOR"; top.push(`const int ${n} = ${codePin(d.pin, rig.board)};`); return { rows: [{ label: g.what === "knob" ? "Knob" : "Light", short: "", expr: "reading", unit: "" }], read: [`int reading = analogRead(${n});  // 0 to ${rig.board.reading}`], pause: 100 }; }
+    case "soil": {
+      const d = rig.dials.find((x) => x.id === g.part)!; top.push(`const int SENSOR = ${codePin(d.pin, rig.board)};`, `const int DRY = ${d.ends[0]};  // the reading in dry soil`, `const int WET = ${d.ends[1]};  // and in water`); explain.push(DRY_WET);
+      return { rows: [{ label: "Soil moisture", short: "Soil", expr: "percent", unit: "%" }], read: ["int percent = map(analogRead(SENSOR), DRY, WET, 0, 100);"], pause: 200 };
+    }
     case "seconds": explain.push("millis() is the time since the board started, in thousandths of a second."); return { rows: [{ label: "Seconds", short: "", expr: "seconds", unit: "" }], read: ["long seconds = millis() / 1000;"], pause: 100 };
     case "tilt": return { rows: [{ label: "Tilt right", short: "Right", expr: "right", unit: "" }, { label: "Tilt back", short: "Back", expr: "back", unit: "" }], read: ["sensors_event_t a, g, temp;", "mpu.getEvent(&a, &g, &temp);", "int right = atan2(a.acceleration.x, a.acceleration.z) * 57.3;  // 57.3 turns radians into degrees", "int back = atan2(a.acceleration.y, a.acceleration.z) * 57.3;"], pause: 100 };
   }
@@ -235,6 +241,8 @@ export function petmeRead(bits: Uint8Array, x: number, y: number): string {
   return out.trimEnd();
 }
 /** The two rows of an LCD as text. */
+/** Two readings far apart, to see whether a screen follows. */
+const LIVE_ENDS: Partial<Record<string, [Record<string, number>, Record<string, number>]>> = { temperature: [{ temp: 20 }, { temp: 35 }], distance: [{ cm: 150 }, { cm: 20 }], light: [setDial("ldr", 0.1) as Record<string, number>, setDial("ldr", 0.9) as Record<string, number>], soil: [{ wet: 20 }, { wet: 80 }], tilt: [{ tiltX: 45, tiltY: 0 }, { tiltX: 0, tiltY: -30 }] };
 const lcdRows = (v: ScreenView | undefined): string[] => (v?.kind === "lcd" && v.light > 0.2 && v.contrast > 0.3 ? [0, 16].map((at) => v.cells.slice(at, at + 16).map((c) => (c === 223 ? "°" : String.fromCharCode(c))).join("").trimEnd()) : ["", ""]);
 
 /** Runs the sketch, moves whatever the screen should follow, and reads the screen back. */
@@ -252,8 +260,15 @@ export function proveShow(g: Show, rig: Rig, sim: Bench2Sim): string | null {
     }
     case "smile": { sim.advance(500); const v = view(); return (v?.kind === "lcd" ? v.cells[7] === 1 && v.contrast > 0.3 && v.light > 0.2 : bits().filter(Boolean).length > 40) ? null : "the face didn't show up"; }
     case "live": {
+      if (g.wide) {
+        // Only the reading changes, so the picture has to change with it, and change back.
+        const ends = LIVE_ENDS[g.what]; if (!ends) return null;
+        const picture = () => { const v = view(); return v?.kind === "lcd" ? lcdRows(v).join("\n") : [...bits()].join(); }, slow = g.what === "temperature" ? 4600 : 1200, look = (act: Record<string, number>) => { sim.interact(g.part!, act); sim.advance(slow); return picture(); };
+        const [a, b, again] = [ends[0], ends[1], ends[0]].map(look);
+        return a !== b && a === again && /[1-9A-Za-z]/.test(a.replace(/0,/g, "")) ? null : "the screen didn't follow the reading";
+      }
       const read = (): number[] => { const n = g.what === "weather" || g.what === "tilt" ? 2 : 1; const t = g.lcd ? (n === 2 ? lcdRows(view()) : [lcdRows(view())[1]]) : Array.from({ length: n }, (_, i) => look(i * 32 + 12, n === 2 ? 2 : 3)); return t.map((x) => numbers(x)[0] ?? NaN); };
-      const at = (act: Record<string, number>, ms: number) => { sim.interact(g.part!, act); sim.advance(ms); return read(); }, near = (a: number[], b: number[], by: number) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= by);
+      const at = (act: Record<string, number | boolean>, ms: number) => { sim.interact(g.part!, act); sim.advance(ms); return read(); }, near = (a: number[], b: number[], by: number) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= by);
       let ok = false;
       switch (g.what) {
         case "temperature": ok = near(at({ temp: 20 }, 4600), [20], 1) && near(at({ temp: 35 }, 4600), [35], 1); break;
@@ -262,19 +277,12 @@ export function proveShow(g: Show, rig: Rig, sim: Bench2Sim): string | null {
         case "distance": ok = near(at({ cm: 150 }, pi ? 1200 : 700), [150], 4) && near(at({ cm: 20 }, 700), [20], 2); break;
         case "tilt": ok = near(at({ tiltX: 45, tiltY: 0 }, 400), [45, 0], 2) && near(at({ tiltX: 0, tiltY: -30 }, 400), [0, -30], 2); break;
         case "seconds": sim.advance(1500); ok = near(read(), [1], 0); sim.advance(2000); ok &&= near(read(), [3], 0); break;
-        default: { const key = g.what === "knob" ? "turn" : "light", [a] = at({ [key]: 0 }, 400), [b] = at({ [key]: 1 }, 400); ok = Math.abs(a - b) > 50; }
+        case "soil": ok = near(at({ wet: 20 }, 500), [20], 2) && near(at({ wet: 80 }, 500), [80], 2); break;
+        default: { const kind = g.what === "knob" ? "knob" : "ldr", [a] = at(setDial(kind, 0), 400), [b] = at(setDial(kind, 1), 400); ok = Math.abs(a - b) > 50; }
       }
       return ok ? null : "the screen didn't show the right reading";
     }
     case "tilts": { const at = (tiltX: number, tiltY: number) => { sim.interact(g.tilt, { tiltX, tiltY }); sim.advance(500); return numbers(sim.takeSerial().trim().split("\n").at(-1) ?? ""); }; const a = at(45, 0), b = at(0, -30); return Math.abs(a[0] - 45) < 3 && Math.abs(b[1] + 30) < 3 ? null : "the printed tilt was wrong"; }
-    case "lean": {
-      for (const [x, y] of [[0, 0], [60, 0], [0, 0], [0, -60], [0, 0]]) {
-        sim.interact(g.tilt, { tiltX: x, tiltY: y }); sim.advance(400);
-        const now = sim.snapshot(), want = !!(x || y) !== g.off;
-        if (!g.lamps.every((id) => (now.leds[id]?.brightness ?? 0) > 0.05 === want) || (g.buzzer && g.buzzer in now.sounds !== want)) return "it didn't react to the tilt";
-      }
-      return null;
-    }
     case "scan": { sim.advance(1500); const said = sim.takeSerial(), want = [...rig.screens.flatMap((x) => x.address ?? []), ...rig.tilts.map((t) => t.address)]; return want.every((a) => said.toLowerCase().includes(hex(a).toLowerCase())) && said.includes("Done") ? null : "not every part answered"; }
   }
 }

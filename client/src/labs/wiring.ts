@@ -7,11 +7,12 @@ import { solveDoc } from "../circuit/solveDoc";
 import { boardPart, defOf, findDef } from "../parts/registry";
 import { MCP_WIRES } from "../parts/mcp3008";
 import { kitOf } from "./boards";
+import { groupNeed } from "../planner/bench";
 import type { Goal } from "./labs";
 
 /** The next thing a circuit still needs. `at` says which leg has to land on which connection. */
 export type Need =
-  | { place: string; move?: string; props?: Part["props"]; at?: { leg: string; net: number } }
+  | { place: string; move?: string; props?: Part["props"]; at?: { leg: string; net: number }; /** For parts that don't plug in. */ spot?: [x: number, y: number] }
   | { join: [PinRef, PinRef]; /** This wire is moved instead of a new one being added. */ instead?: string }
   | { set: string; props: Part["props"] };
 type Wiring = Exclude<Goal, { run: string }>;
@@ -91,6 +92,7 @@ export function need(goal: Wiring, doc: ProjectDoc): Need | null {
   const ground = (): Need | null => { const led = chosen(); return isNeed(led) ? led : l.reach(l.at(led.id, "K")).includes(l.gnd) ? null : { join: [end(led, "K"), ref(board, "GND1")] }; };
 
   switch (goal.on) {
+    case "group": return groupNeed(goal, l);
     case "led": { const p = lamp(); return isNeed(p) ? p : null; }
     case "join": return join();
     case "power": { const led = chosen(); return isNeed(led) ? led : l.reach(l.at(led.id, "A")).some((n) => l.rails.includes(n)) ? null : { join: [end(led, "A"), ref(board, kit.board.rails.signal)] }; }

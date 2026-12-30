@@ -1,3 +1,5 @@
+import type { DialKind } from "../../circuit/hardware";
+
 /** What the student asked for, in a form that can be adjusted, written as code and checked. Times are in milliseconds. */
 export type Action =
   | { do: "on" | "off"; lamps: string[] }
@@ -16,11 +18,11 @@ export interface Task {
   act: Action;
   otherwise?: Action;
 }
-export type GadgetKind = "knob" | "ldr" | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt" | "pad";
+export type GadgetKind = DialKind | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt" | "pad";
 /** One whole job for a knob, sensor, buzzer, RGB LED or display. `button` may be a pushbutton or a slide switch. */
 export type Gadget =
-  | { do: "dim"; lamps: string[]; dial: string; kind: "knob" | "ldr" }
-  | { do: "readout"; dial: string; kind: "knob" | "ldr"; every: number }
+  | { do: "dim"; lamps: string[]; dial: string; kind: DialKind; /** Judges a student's own program: any amount in either direction will do. */ wide?: boolean }
+  | { do: "readout"; dial: string; kind: DialKind; every: number }
   | { do: "sense"; lamps: string[]; dial: string; on: "dark" | "bright" }
   | { do: "follow"; lamps: string[]; button: string }
   | { do: "beep"; buzzer: string; button?: string; every?: number; times?: number }
@@ -32,7 +34,7 @@ export type Motion =
   /** `ms` is the time from one end to the other. */
   | { do: "sweep"; servo: string; from: number; to: number; ms: number }
   | { do: "angle"; servo: string; angle: number }
-  | { do: "steer"; servo: string; dial: string; kind: "knob" | "ldr" }
+  | { do: "steer"; servo: string; dial: string; kind: DialKind; wide?: boolean }
   | { do: "measure"; sonar: string; every: number }
   | { do: "weather"; climate: string; what: "temperature" | "humidity" | "both"; every: number }
   /** Each touch of the pad flips the LEDs. */
@@ -40,17 +42,19 @@ export type Motion =
   | { do: "feel"; pad: string; every: number }
   /** Percent of full speed. Below zero is backwards. */
   | { do: "spin"; motor: string; speed: number }
-  | { do: "throttle"; motor: string; dial: string; kind: "knob" | "ldr" }
+  | { do: "throttle"; motor: string; dial: string; kind: DialKind; wide?: boolean }
   /** Switches things on when a sensor notices something, or off if `off` is set. */
-  | { do: "react"; sensor: string; on: "near" | "hot" | "cold" | "moved" | "pressed" | "touched"; limit: number; off: boolean; lamps: string[]; buzzer?: string; motor?: string };
+  | { do: "react"; sensor: string; on: Event; limit: number; off: boolean; lamps: string[]; buzzer?: string; motor?: string; /** Swings to 90 degrees, and back to 0. */ servo?: string; /** Tested with the sensor far to each side, so the student may pick a limit of their own. */ wide?: boolean };
+export type Event = "near" | "hot" | "cold" | "moved" | "pressed" | "touched" | "dark" | "bright" | "dry" | "wet" | "tilted";
+/** Events read off a dial: which one, and whether they are at its low end. */
+export const DIAL_EVENTS: Partial<Record<Event, { kind: DialKind; low: boolean }>> = { dark: { kind: "ldr", low: true }, bright: { kind: "ldr", low: false }, dry: { kind: "soil", low: true }, wet: { kind: "soil", low: false } };
 /** One whole job for a screen or the tilt sensor. `lcd` is false for the OLED. */
 export type Show =
   | { do: "words"; screen: string; lcd: boolean; text: string; scroll: boolean }
   /** Keeps a reading on the screen up to date. `part` is what it comes from. */
-  | { do: "live"; what: "temperature" | "humidity" | "weather" | "distance" | "knob" | "light" | "seconds" | "tilt"; screen: string; lcd: boolean; part?: string }
+  | { do: "live"; what: "temperature" | "humidity" | "weather" | "distance" | "knob" | "light" | "soil" | "seconds" | "tilt"; screen: string; lcd: boolean; part?: string; wide?: boolean }
   | { do: "smile"; screen: string; lcd: boolean }
   | { do: "tilts"; tilt: string }
-  | { do: "lean"; tilt: string; lamps: string[]; off: boolean; buzzer?: string }
   /** Looks for every I2C address that answers. */
   | { do: "scan" };
 export type Job = Gadget | Motion | Show;
