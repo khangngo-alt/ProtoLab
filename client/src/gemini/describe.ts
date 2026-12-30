@@ -17,6 +17,12 @@ export function nameOf(p: Part): string {
     case "resistor": return `${ohms(Number(v.ohms))} resistor`;
     case "capacitor": return `${v.uf} µF ${v.kind} capacitor`;
     case "potentiometer": return `${ohms(Number(v.ohms))} potentiometer`;
+    case "battery-aa": return `battery pack with ${v.cells} AA batteries (${Number(v.cells) * 1.5}V)`;
+    case "buck": return `LM2596 buck converter with its output set to ${v.volts}V`;
+    case "npn": return "PN2222 NPN transistor";
+    case "stepper": return "28BYJ-48 5V stepper motor";
+    case "uln2003": return "ULN2003 stepper motor driver board";
+    case "ir-receiver": return "VS1838B IR receiver with a small 21-button NEC remote";
     case "bench-supply": return `bench power supply set to ${v.volts}V and ${v.amps} A`;
     case "dht": return `${v.kind} temperature and humidity sensor`;
     case "rgb-led": case "seven-segment": return `${name} (common ${v.common})`;
@@ -30,7 +36,7 @@ export function nameOf(p: Part): string {
 }
 const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
 /** The name without its details, for use inside a sentence about another part. */
-const short = (name: string) => name.replace(/ \([^)]*\)$/, "").replace(/, with.*/, "").replace(/ set to .*/, "");
+const short = (name: string) => name.replace(/ \([^)]*\)$/, "").replace(/, with.*/, "").replace(/ (?:with its output )?set to .*/, "");
 /** Parts with the same name get numbers, so the wiring can tell them apart. */
 function named(parts: Part[]): Map<string, string> {
   const all = parts.map((p) => [p.id, nameOf(p)] as const), out = new Map<string, string>(), seen = new Map<string, number>();

@@ -1,6 +1,7 @@
 import type { Part } from "@protolab/shared";
 import { formatOhms } from "./resistor";
 import { LED_VF } from "./led";
+import { cellsOf } from "./power";
 import { dhtKind } from "./sensors";
 
 /** US dollars for one. */
@@ -38,11 +39,20 @@ export const CATALOG: Record<string, Item> = {
   // The 1 GB and 2 GB versions, which are plenty here. Memory shortages raised the others to $100 and more in 2026.
   "raspberry-pi-4": { low: 35, high: 68, partNumber: "Raspberry Pi 4 Model B, 1 or 2 GB" },
   "battery-9v": { low: 2, high: 4, partNumber: "9V alkaline battery (6LR61)" },
+  // The holder with a share of a pack of batteries.
+  "battery-aa": { low: 2.5, high: 5, partNumber: "AA battery holder with wires", estimated: true, variant: (p) => `${cellsOf(p)} batteries included`, price: (p) => ({ low: 1.5 + cellsOf(p) * 0.25, high: 3 + cellsOf(p) }) },
   "bench-supply": { low: 35, high: 150, partNumber: "30V 5A adjustable DC power supply" },
   "breadboard-half": { low: 2, high: 5, partNumber: "400-point breadboard" },
   "breadboard-full": { low: 3, high: 6, partNumber: "830-point breadboard" },
   resistor: { low: 0.04, high: 0.1, partNumber: "1/4 W resistor", packs: true, variant: (p) => formatOhms(positive(p.ohms, 220)) },
   capacitor: { low: 0.15, high: 0.5, partNumber: "Through-hole capacitor", packs: true, estimated: true, variant: (p) => `${positive(p.uf, 100)} µF ${positive(p.volts, 16)} V ${oneOf(p.kind, ["electrolytic", "ceramic"])}` },
+  buck: { low: 2.5, high: 5, partNumber: "LM2596 adjustable module" },
+  // The receiver is $1 to $2, and the remote a little more.
+  "ir-receiver": { low: 2, high: 5, partNumber: "VS1838B with NEC remote", estimated: true },
+  // Usually sold together for $3 to $5.
+  stepper: { low: 2, high: 3, partNumber: "28BYJ-48 5V", estimated: true },
+  uln2003: { low: 1, high: 2, partNumber: "ULN2003 driver board", estimated: true },
+  npn: { low: 0.15, high: 0.25, partNumber: "PN2222A", packs: true },
   pushbutton: { low: 0.12, high: 0.25, partNumber: "6 mm tactile switch", packs: true },
   "touch-pad": { low: 0.1, high: 1, partNumber: "Copper foil tape", estimated: true },
   "slide-switch": { low: 0.25, high: 2, partNumber: "SPDT slide switch, breadboard pins", estimated: true },

@@ -1,5 +1,6 @@
 import type { Scalar, Type } from "./cpp/parser";
 import type { Devices } from "./devices";
+import type { NecMessage } from "./nec";
 import type { Value } from "./ops";
 
 /** The board, as seen by running code. Times are in microseconds of virtual time. */
@@ -27,6 +28,16 @@ export interface Hardware {
   servoRead(servo: number): number;
   servoAttached(servo: number): number;
   servoDetach(servo: number): void;
+  /** A stepper motor on two or four pins, `steps` to a turn. */
+  stepperNew(steps: number, pins: number[]): number;
+  stepperSpeed(stepper: number, rpm: number): void;
+  /** Takes this many steps, and waits until they are done. */
+  stepperStep(stepper: number, steps: number): void;
+  /** Listens to a remote on this pin. Only one message is kept, until `irResume` makes room for the next. */
+  irBegin(pin: number): void;
+  irDecode(): boolean;
+  irResume(): void;
+  irData(): NecMessage | null;
   dhtNew(pin: number, type: number): number;
   dhtBegin(dht: number): void;
   dhtRead(dht: number, what: "temp" | "humid"): number;

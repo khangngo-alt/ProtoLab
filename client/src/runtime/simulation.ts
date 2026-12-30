@@ -6,7 +6,7 @@ import { inspect, type Finding } from "../circuit/rules";
 import { tooHigh } from "../circuit/voltChecks";
 import { solveDoc, type Solution } from "../circuit/solveDoc";
 import { ACTIVE_HZ } from "../parts/buzzers";
-import { MOTOR_DRAG_V, MOTOR_FULL_V, MOTOR_START_V, SERVO_MAX_US, SERVO_MIN_US, SERVO_SPEED } from "../parts/motors";
+import { COIL_A, MOTOR_DRAG_V, MOTOR_FULL_V, MOTOR_START_V, STEPPER_FASTEST, STEPS_PER_TURN, SERVO_MAX_US, SERVO_MIN_US, SERVO_SPEED } from "../parts/motors";
 import { Devices, type Bench, type ScreenView } from "./devices";
 import { CLIMATE, DHT_LIMITS, dhtKind, PIR_HOLD_S, PIR_WARM_S, RANGE, US_PER_CM } from "../parts/sensors";
 import { boardPart, defOf, findDef } from "../parts/registry";
@@ -21,6 +21,7 @@ import { compilePython } from "./python/compile";
 import { digits } from "./python/objects";
 import { exportsOf, onBoard, type BoardHardware } from "./python/modules";
 import type { SpiPins } from "./python/pi";
+import { NEC_EVERY_US, necPulses, NecReader, type NecMessage } from "./nec";
 import { VM, type Runner } from "./vm";
 
 export interface LedState { current: number; brightness: number; burned: boolean }
@@ -98,6 +99,15 @@ const MOTOR_LAG_US = 80_000;
 /** Enough for every PWM and sensor combination in use at once. */
 const MAX_SOLUTIONS = 600;
 
+/** The pins the Stepper library switches, in the order it is given them, for each of its four steps. */
+const FULL_STEPS = [[1, 0, 1, 0], [0, 1, 1, 0], [0, 1, 0, 1], [1, 0, 0, 1]], HALF_BRIDGE = [[0, 1], [1, 1], [1, 0], [0, 0]];
+/** A coil pattern shorter than this only happens while the code is still switching the other pins. */
+const PASSING_US = 100;
+/** Coil patterns that go wrong before the student hears about it. */
+const COIL_SLIPS = 12;
+/** The shortest way from one place on an eight-point circle to another. */
+const around = (d: number) => ((((d + 4) % 8) + 8) % 8) - 4;
+
 /** One running project: the sketch, the circuit and the clock. No DOM, so it runs in a worker or a test. */
 export class Simulation {
   doc: ProjectDoc;
@@ -167,6 +177,13 @@ export class Simulation {
   private bits = 12;
   private readonly pirs = new Map<string, { on: number; until: number }>();
   private readonly spin = new Map<string, number>();
+  /** For each remote: the button held down now, or -1, whether it is in the middle of a message, and the buttons pressed since that began. */
+  private readonly remotes = new Map<string, { key: number; busy: boolean; next: number[] }>();
+  /** What the sketch's own receiver heard last, and whether it is listening for more. */
+  private ir: { message: NecMessage | null; full: boolean } | null = null;
+  private steppers: { pins: string[]; steps: number; us: number; at: number; step: number }[] = [];
+  /** For each stepper motor: where its magnet is, in half steps, and where its coils pull it: 0 to 7, or null when they don't pull. */
+  private readonly rotors = new Map<string, { at: number; pull: number | null; held: number | null; since: number; wrong: number; late: number }>();
   /** Volts times microseconds across each motor in this window. */
   private drive: Record<string, number> = {};
   /** Virtual microseconds, used when there is no board to keep time. */
@@ -225,6 +242,7 @@ export class Simulation {
     if (this.byteUs && bytes.length && this.spec?.serial) this.recorder?.put(this.spec.serial.rx, { t: this.clock, k: "serial", end: this.clock + bytes.length * this.byteUs, bit: this.byteUs / 10, bytes });
   }
   interact(part: string, state: Interaction) { this.settle(); this.act[part] = { ...this.act[part], ...state }; this.solutions.clear(); this.unmarked = true; this.stepS = MIN_STEP_S; this.look();
+    if (state.key !== undefined) this.press(part, Number(state.key));
     const eye = state.wave ? this.pirs.get(part) : undefined;
     if (eye && this.clock - eye.on > PIR_WARM_S * 1e6) eye.until = this.clock + PIR_HOLD_S * 1e6;
   }
@@ -284,15 +302,17 @@ export class Simulation {
   private trackCaps() { this.caps = Object.fromEntries(this.doc.parts.filter((p) => p.type === "capacitor").map((p) => [p.id, this.caps[p.id] ?? 0])); this.stepS = MIN_STEP_S; }
   /** Gives new moving parts and sensors a starting state, and forgets the ones that are gone. */
   private trackParts() {
-    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true }, ...(this.spec && this.spec.vcc < 5 && { dht: { high: true }, mcp3008: { high: true } }) };
+    const fresh: Record<string, Interaction> = { servo: { moving: false }, "dc-motor": { emf: 0 }, "hc-sr04": { echo: false, off: true }, pir: { out: false, off: true }, "ir-receiver": { low: false, off: true }, ...(this.spec && this.spec.vcc < 5 && { dht: { high: true }, mcp3008: { high: true } }) };
     this.state = Object.fromEntries(this.doc.parts.filter((p) => fresh[p.type]).map((p) => [p.id, this.state[p.id] ?? fresh[p.type]]));
     this.stateKey = JSON.stringify(this.state);
-    for (const m of [this.pings, this.pirs, this.spin]) for (const id of m.keys()) if (!this.state[id]) m.delete(id);
+    for (const id of this.rotors.keys()) if (!this.doc.parts.some((p) => p.id === id)) this.rotors.delete(id);
+    for (const m of [this.pings, this.pirs, this.spin, this.remotes]) for (const id of m.keys()) if (!this.state[id]) m.delete(id);
     for (const p of this.doc.parts) {
       if (p.type === "hc-sr04" && !this.pings.has(p.id)) this.pings.set(p.id, { high: false, since: 0, busy: 0 });
       if (p.type === "servo") this.live[p.id] ??= { angle: 90 };
+      if (p.type === "stepper" && !this.rotors.has(p.id)) { this.rotors.set(p.id, { at: 0, pull: null, held: null, since: this.clock, wrong: 0, late: 0 }); this.live[p.id] = { angle: 0 }; }
       // Known from the first moment, so a sketch that reads straight away doesn't find a loose wire.
-      if (p.type === "hc-sr04" || p.type === "pir") this.change(p.id, { off: !this.powered(p.id, this.solveAt(this.pins())) });
+      if (["hc-sr04", "pir", "ir-receiver"].includes(p.type)) this.change(p.id, { off: !this.powered(p.id, this.solveAt(this.pins())) });
     }
   }
   private change(part: string, next: Interaction) {
@@ -330,9 +350,57 @@ export class Simulation {
       this.at(p.busy, () => this.change(id, { echo: false }));
     }
   }
+  /** Holds a button of a remote down, or lets go of it with -1. Even a short tap sends one whole message. */
+  private press(id: string, key: number) {
+    if (!this.state[id]) return;
+    const r = this.remotes.get(id) ?? this.remotes.set(id, { key: -1, busy: false, next: [] }).get(id)!;
+    r.key = key; this.live[id] = { key };
+    if (key < 0) return;
+    if (r.busy) r.next.push(key); else this.flash(id, r, key, false);
+  }
+  private flash(id: string, r: { key: number; busy: boolean; next: number[] }, key: number, again: boolean) {
+    r.busy = true;
+    const start = this.clock; let at = start, low = true;
+    for (const us of necPulses(key, again)) { const now = low; this.at(at, () => this.change(id, { low: now })); at += us; low = !low; }
+    this.at(at, () => this.change(id, { low: false }));
+    this.at(start + NEC_EVERY_US, () => { if (r.next.length) this.flash(id, r, r.next.shift()!, false); else if (r.key >= 0) this.flash(id, r, r.key, true); else r.busy = false; });
+  }
+  /** Follows the coils of every stepper motor. They can change many times in one window, so this runs whenever a pin does. */
+  private coils() {
+    if (!this.rotors.size) return;
+    const s = this.solveAt(this.pins());
+    for (const [id, r] of this.rotors) {
+      const held = this.clock - r.since;
+      if (r.pull !== null) { const gap = around(r.pull - r.at), most = (STEPPER_FASTEST * held) / 1e6; if (Math.abs(gap) < 3.999) r.at += Math.abs(gap) <= most ? gap : Math.sign(gap) * most; }
+      const amps = [0, 0, 0, 0];
+      s.elements.forEach((e, k) => { if (e.part === id && e.el.kind === "R") amps[Number(e.el.a) - 1] = Math.abs(s.amps[k]); });
+      // Coils 1 and 3 pull in opposite directions, and so do 2 and 4.
+      const on = amps.map((a) => a > COIL_A), x = Number(on[0]) - Number(on[2]), y = Number(on[1]) - Number(on[3]), pull = x || y ? (Math.round((Math.atan2(y, x) * 4) / Math.PI) + 8) % 8 : null;
+      if (held > PASSING_US && r.pull !== r.held) {
+        const turned = r.pull === null || r.held === null ? 0 : Math.abs(around(r.pull - r.held)), gap = r.pull === null ? 0 : Math.abs(around(r.pull - r.at));
+        // Coils that cancel out, or a jump of more than one step, can't pull the magnet along.
+        if (turned > 2) r.wrong++; else if (gap > 2.5) r.late++; else if (turned && gap < 0.1) { r.wrong = Math.max(0, r.wrong - 1); r.late = Math.max(0, r.late - 0.5); }
+        if (r.pull !== null) r.held = r.pull;
+      }
+      r.pull = pull; r.since = this.clock;
+      this.live[id] = { angle: (r.at * 360) / (STEPS_PER_TURN * 2) };
+      if (r.wrong >= COIL_SLIPS) this.report({
+        rule: "stepper-order", severity: "warning", parts: [id], wires: [], title: "The stepper motor hums but doesn't turn",
+        message: `Its coils switch on in the wrong order, so they pull it back and forth. ${this.python ? "Go through the driver's pins in the order IN1, IN2, IN3, IN4, one after another." : "The Stepper library wants the driver's pins in the order IN1, IN3, IN2, IN4, with the middle two swapped."} If the code is right, check that OUT1 to OUT4 go to blue, pink, yellow and orange.`,
+      });
+      if (r.late >= COIL_SLIPS) this.tooFast(id);
+    }
+  }
+  private tooFast(id: string) {
+    this.report({
+        rule: "stepper-fast", severity: "warning", parts: [id], wires: [], title: "The stepper motor can't keep up",
+        message: `This motor manages about 15 turns a minute. Asked to go faster, it loses steps or just hums. ${this.python ? "Wait at least 2 thousandths of a second after each full step." : "Use setSpeed(15) or less."}`,
+    });
+  }
   /** Moves everything mechanical on by one window. */
   private move(span: number) {
-    if (!Object.keys(this.state).length && !this.doc.parts.some((p) => p.type === "l298n")) return;
+    this.coils();
+    if (!Object.keys(this.state).length && !this.doc.parts.some((p) => ["l298n", "uln2003"].includes(p.type))) return;
     const pins = this.pins(), s = this.solveAt(pins);
     for (const p of this.doc.parts) switch (p.type) {
       case "servo": {
@@ -358,6 +426,8 @@ export class Simulation {
         break;
       }
       case "l298n": this.live[p.id] = { a: Math.sign(Math.round(s.voltage(p.id, "OUT1") - s.voltage(p.id, "OUT2"))), b: Math.sign(Math.round(s.voltage(p.id, "OUT3") - s.voltage(p.id, "OUT4"))), on: s.voltage(p.id, "12V") - s.voltage(p.id, "GND") > 4 ? 1 : 0 }; break;
+      case "ir-receiver": this.change(p.id, { off: !this.powered(p.id, s) }); break;
+      case "uln2003": this.live[p.id] = Object.fromEntries([1, 2, 3, 4].map((n) => [n, s.voltage(p.id, "+") - s.voltage(p.id, "-") > 2.5 && s.elements.some((e) => e.part === p.id && e.el.kind === "D" && e.el.a === `OUT${n}`) ? 1 : 0])); break;
       case "hc-sr04": this.change(p.id, { off: !this.powered(p.id, s) }); break;
       case "pir": {
         if (!this.powered(p.id, s)) { this.pirs.delete(p.id); this.live[p.id] = { warm: 0, out: 0 }; this.change(p.id, { off: true, out: false }); break; }
@@ -376,7 +446,7 @@ export class Simulation {
   private restart() {
     this.settle();
     for (const name in this.regs) delete this.regs[name];
-    this.toning = null; this.watches.clear(); this.slices = []; this.ledcs.clear(); this.atten.clear(); this.bits = 12; this.servos = []; this.dhts = []; this.rx.length = 0; this.byteUs = 0; this.txEnd = 0; this.sagged = 0;
+    this.toning = null; this.watches.clear(); this.slices = []; this.ledcs.clear(); this.atten.clear(); this.bits = 12; this.servos = []; this.steppers = []; this.ir = null; this.dhts = []; this.rx.length = 0; this.byteUs = 0; this.txEnd = 0; this.sagged = 0;
     this.devices.restart();
     this.bootAt = this.clock + BOOT_US;
     this.vm = this.boot!(this.clock);
@@ -454,7 +524,7 @@ export class Simulation {
       this.report({ rule: "pin-damaged", severity: "danger", parts: [this.board!], wires: [], title: `${pin} is damaged`, message: `It got ${volts.toFixed(1)} V, and this board's pins only take ${this.spec!.vcc} V. On a real board that pin may never work again, and sometimes the whole chip goes with it. Here it stays dead until you press Run again. Fix the wiring first.`, measured: `${volts.toFixed(1)} V on ${pin}; ${(this.spec!.vcc + 0.5).toFixed(1)} V is the most it can take.` });
     }
     s.elements.forEach((e, k) => {
-      if (e.el.kind !== "D" || e.el.silent || s.amps[k] <= LED_BURN_A || this.halted) return;
+      if (e.el.kind !== "D" || e.el.silent || e.el.junction || s.amps[k] <= LED_BURN_A || this.halted) return;
       this.burned.add(lightKey(e.part, e.el.name)); blew = true;
     });
     if (blew) { this.solutions.clear(); this.unmarked = true; }
@@ -539,7 +609,7 @@ export class Simulation {
         if (hz >= HEARD.min && hz <= HEARD.max) this.sounds[p.id] = Math.round(hz);
         continue;
       }
-      if (el.kind !== "D") continue;
+      if (el.kind !== "D" || el.junction) continue;
       const key = lightKey(p.id, el.name), burned = this.burned.has(key), current = burned ? 0 : (this.charge[key] ?? 0) / span;
       if (el.silent) { if (current > 0.003) this.sounds[p.id] = ACTIVE_HZ; continue; }
       // The eye responds roughly to the square root of light, so dim LEDs still look lit.
@@ -595,6 +665,7 @@ export class Simulation {
     this.unmarked = true;
     this.stepS = MIN_STEP_S;
     this.triggers();
+    this.coils();
     this.look();
   }
   /** Tells the code about pins it asked to watch. */
@@ -978,6 +1049,30 @@ export class Simulation {
       dhtRead: (id, what) => this.readDht(this.dhts[id], what),
       devices: this.devices, esp32: this.espOnly,
       now: () => this.vm!.time - this.bootAt,
+      irBegin: (p) => {
+        const name = this.pinName(p), reader = new NecReader(), ir: { message: NecMessage | null; full: boolean } = { message: null, full: false };
+        this.ir = ir;
+        if (this.reg(name).mode === 1) this.set(name, { mode: 0, level: 0 });
+        this.watches.set(name, { level: null, changed: (level) => { const m = reader.edge(level, this.clock); if (m && !ir.full && this.ir === ir) { ir.message = m; ir.full = true; } } });
+        this.look();
+      },
+      irDecode: () => !!this.ir?.full, irResume: () => { if (this.ir) this.ir.full = false; }, irData: () => this.ir?.message ?? null,
+      stepperNew: (steps, pins) => {
+        const names = pins.map((p) => this.pinName(p));
+        for (const name of names) if (!this.undrivable(name)) this.set(name, { mode: 1, level: 0 });
+        return this.steppers.push({ pins: names, steps: Math.abs(steps) || 1, us: 0, at: -Infinity, step: 0 }) - 1;
+      },
+      stepperSpeed: (id, rpm) => { const m = this.steppers[id]; if (rpm <= 0) throw new CodeError("setSpeed() needs a number above 0. To turn the other way, use a minus sign in step().", 0); m.us = Math.floor(60e6 / m.steps / rpm); },
+      stepperStep: (id, count) => {
+        const m = this.steppers[id], vm = this.vm!, way = Math.sign(count), rows = m.pins.length === 4 ? FULL_STEPS : HALF_BRIDGE; let left = Math.abs(count);
+        // Without setSpeed() the real library doesn't wait at all.
+        const every = Math.max(m.us, 40);
+        if (every <= PASSING_US) for (const p of this.rotors.keys()) this.tooFast(p);
+        const next = () => { m.step += way; m.at = this.clock; left--; const row = rows[((m.step % 4) + 4) % 4]; m.pins.forEach((name, i) => this.set(name, { level: row[i] as 0 | 1 })); if (left > 0) this.at(m.at + every, next); };
+        if (!left) return;
+        this.at(Math.max(vm.time, m.at + every), next);
+        vm.waiting = (until) => { this.due(); if (!left) return 0; vm.time = Math.min(until, this.events[0]?.at ?? until); };
+      },
       sleep: (us) => { this.vm!.wakeAt = this.vm!.time + us; },
     };
   }

@@ -1,9 +1,10 @@
 import type { Scalar, Type } from "./cpp/parser";
 import type { Hardware, Native } from "./natives";
+import type { NecMessage } from "./nec";
 import type { Value } from "./ops";
 
 /** An object a library adds to the language. Running code holds a number that stands for it. */
-export type LibraryType = "Servo" | "DHT" | "LiquidCrystal" | "LiquidCrystal_I2C" | "Adafruit_SSD1306" | "Adafruit_MPU6050" | "TwoWire" | "sensors_event_t";
+export type LibraryType = "Servo" | "DHT" | "LiquidCrystal" | "LiquidCrystal_I2C" | "Adafruit_SSD1306" | "Adafruit_MPU6050" | "TwoWire" | "sensors_event_t" | "Stepper" | "IrReceiver";
 export interface Library {
   /** What messages call it: "a Servo". */
   spoken: string;
@@ -14,7 +15,7 @@ export interface Library {
   /** Handles print(), println() and, for text, write(). */
   print?(hw: Hardware, id: number, text: string): void;
   /** Which arguments of which call are pins, for comparing the code with the wiring, and whether the board drives them. */
-  pin?: { in: string; out: boolean; all?: boolean };
+  pin?: { in: string; out: boolean; all?: boolean; /** How many arguments come before the pins. */ after?: number };
   /** Which argument of which call is the I2C address, and what it is when left out. */
   address?: { in: string; arg: number; or: number };
   /** Plain data rather than a thing, so it may be created inside a function. */
@@ -48,6 +49,18 @@ export const LIBRARY: Record<LibraryType, Library> = {
       attached: { args: [], ret: "bool", us: 2, run: (h, [s]) => h.servoAttached(n(s)) },
       detach: { args: [], ret: "void", us: 5, run: (h, [s]) => h.servoDetach(n(s)) },
       setPeriodHertz: { args: ["i16"], ret: "void", us: 2, run: () => {} }, // every hobby servo here wants the usual 50
+    },
+  },
+  Stepper: {
+    spoken: "a stepper motor", example: "Stepper motor(2048, 8, 10, 9, 11);", pin: { in: "create", out: true, all: true, after: 1 },
+    create: fn(["i16", "u8", "u8", "u8", "u8"], (h, [steps, ...pins]) => h.stepperNew(n(steps), pins.map(n)), "void", 2),
+    methods: { setSpeed: fn(["i32"], (h, [id, rpm]) => h.stepperSpeed(n(id), n(rpm))), step: fn(["i16"], (h, [id, k]) => h.stepperStep(n(id), n(k))) },
+  },
+  IrReceiver: {
+    spoken: "the IR receiver", example: "IrReceiver.begin(2);", pin: { in: "begin", out: false },
+    methods: {
+      begin: fn(["u8", "u8", "u8"], (h, [, pin]) => h.irBegin(n(pin)), "void", 2), decode: fn([], (h) => (h.irDecode() ? 1 : 0), "bool"), resume: fn([], (h) => h.irResume()),
+      start: fn([], () => {}), stop: fn([], () => {}), isIdle: fn([], () => 1, "bool"),
     },
   },
   DHT: {
@@ -107,10 +120,18 @@ export const LIBRARY: Record<LibraryType, Library> = {
 /** The values inside a sensor reading, and where each one sits. */
 export const READING: Record<string, number> = { "acceleration.x": 0, "acceleration.y": 1, "acceleration.z": 2, "gyro.x": 0, "gyro.y": 1, "gyro.z": 2, temperature: 0 };
 
+/** What a message from the remote holds, as `IrReceiver.decodedIRData.command` and so on. */
+export const IR_DATA: Record<string, { t: Scalar; of(m: NecMessage | null): number }> = {
+  command: { t: "u16", of: (m) => m?.command ?? 0 }, address: { t: "u16", of: (m) => m?.address ?? 0 }, decodedRawData: { t: "u32", of: (m) => (m?.again ? 0 : m?.raw ?? 0) },
+  protocol: { t: "u8", of: (m) => (m ? 8 : 0) }, flags: { t: "u8", of: (m) => (m?.again ? 1 : 0) }, numberOfBits: { t: "u16", of: (m) => (m && !m.again ? 32 : 0) },
+};
+const IR_CONSTANTS = { NEC: 8, UNKNOWN: 0, ENABLE_LED_FEEDBACK: 1, DISABLE_LED_FEEDBACK: 0, IRDATA_FLAGS_IS_REPEAT: 1 };
 const numbered = (names: string[], from = 0) => Object.fromEntries(names.map((x, i) => [x, i + from]));
 /** The files a sketch can include, the types each one brings and its fixed values. */
 export const HEADERS: Record<string, { types: LibraryType[]; constants?: Record<string, number>; /** Uses the I2C wires, so it brings Wire along. */ i2c?: boolean }> = {
   "Servo.h": { types: ["Servo"] }, "ESP32Servo.h": { types: ["Servo"] },
+  "Stepper.h": { types: ["Stepper"] },
+  "IRremote.hpp": { types: ["IrReceiver"], constants: IR_CONSTANTS }, "IRremote.h": { types: ["IrReceiver"], constants: IR_CONSTANTS },
   "DHT.h": { types: ["DHT"], constants: { DHT11: 11, DHT12: 12, DHT21: 21, DHT22: 22, AM2301: 21, AM2302: 22 } },
   "LiquidCrystal.h": { types: ["LiquidCrystal"] },
   "LiquidCrystal_I2C.h": { types: ["LiquidCrystal_I2C"], i2c: true },

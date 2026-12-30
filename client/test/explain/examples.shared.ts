@@ -49,7 +49,8 @@ const DOES: Record<string, (sim: Sim, d: ProjectDoc) => void> = {
   "seven-segment": (sim) => { const seen = new Set(watch(sim, 12000, (s) => Object.entries(s.leds).filter(([, l]) => l.brightness > 0.05).map(([k]) => k).sort().join())); expect(seen.size).toBeGreaterThanOrEqual(10); },
   "buzzer-active": beeps, "buzzer-passive": beeps,
   servo: (sim, d) => { const a = watch(sim, 9000, (s) => s.live[id(d, "servo")].angle); expect(Math.max(...a) - Math.min(...a)).toBeGreaterThan(120); },
-  "dc-motor": turns, l298n: turns,
+  "dc-motor": turns, l298n: turns, npn: turns, "battery-aa": lit, buck: lit, stepper: steps, uln2003: steps,
+  "ir-receiver": (sim, d) => { dark(sim); const press = (key: number) => { sim.interact(id(d, "ir-receiver"), { key }); sim.advance(80); sim.interact(id(d, "ir-receiver"), { key: -1 }); sim.advance(300); }; press(0x45); lit(sim); press(0x0c); lit(sim); press(0x45); dark(sim); },
   "lcd-i2c": text, "lcd-1602": text, oled: text,
 };
 function knob(sim: Sim, d: ProjectDoc) {
@@ -57,6 +58,7 @@ function knob(sim: Sim, d: ProjectDoc) {
   const at = (turn: number) => { sim.interact(id(d, "potentiometer"), { turn }); sim.advance(400); return led(sim.snapshot()); };
   const ends = [at(0.02), at(0.5), at(0.98)]; expect(Math.abs(ends[2] - ends[0])).toBeGreaterThan(0.3); expect(sim.takeSerial()).toMatch(/\d/);
 }
+function steps(sim: Sim, d: ProjectDoc) { sim.advance(1500); expect(Math.abs(sim.snapshot().live[id(d, "stepper")].angle)).toBeGreaterThan(60); }
 function turns(sim: Sim, d: ProjectDoc) { sim.advance(1500); expect(Math.abs(sim.snapshot().live[id(d, "dc-motor")].speed)).toBeGreaterThan(0.3); }
 
 /** Every example a board offers: it runs, does what the page says, and matches the page's wiring. */

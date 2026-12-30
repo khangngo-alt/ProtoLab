@@ -41,7 +41,7 @@ const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<
 
 export function parse(src: string, target: Target): Program {
   const { toks, headers } = lex(src, target);
-  const types: Record<string, Scalar> = { ...TYPES, int: target.int, size_t: target.uint, double: target.double, ...Object.fromEntries(headers.flatMap((h) => (HEADERS[h]?.types ?? []).filter((t) => t !== "TwoWire").map((t) => [t, t]))) };
+  const types: Record<string, Scalar> = { ...TYPES, int: target.int, size_t: target.uint, double: target.double, ...Object.fromEntries(headers.flatMap((h) => (HEADERS[h]?.types ?? []).filter((t) => !["TwoWire", "IrReceiver"].includes(t)).map((t) => [t, t]))) };
   const enumTypes = new Set<string>();
   let p = 0;
   const cur = () => toks[p];

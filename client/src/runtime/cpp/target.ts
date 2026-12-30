@@ -22,6 +22,8 @@ export interface Target {
   bus?: [sda: number, scl: number];
 }
 const only = (file: string, use: string, board: string) => `${file} is for ${board}. Use #include <${use}> instead. The rest of the code stays the same.`;
+const OLD_IR = "This is how older versions of the library worked. Now there is one object that is ready to use: IrReceiver.begin(2); in setup(), then if (IrReceiver.decode()) { ... IrReceiver.resume(); } in loop(). The button's number is IrReceiver.decodedIRData.command.";
+const IR = { IRrecv: OLD_IR, decode_results: OLD_IR };
 const WIFI = "Wi-Fi and Bluetooth aren't in ProtoLab yet, so this part of the sketch can't run here. Everything on the pins works.";
 const LEDC = "Newer versions of the ESP32's Arduino software set up fading by pin, with no channel.";
 const TASKS = "ProtoLab runs one program at a time, so tasks on the second core aren't available. Use millis() to share the time in loop().";
@@ -31,6 +33,7 @@ const files = (skip: string) => { const all = Object.keys(HEADERS).filter((h) =>
 export const AVR: Target = {
   wide: false, int: "i16", uint: "u16", double: "float", natives: NATIVES, serial: SERIAL, strings: STRING_METHODS, constants: CONSTANTS, headers: files("ESP32Servo.h"), memory: { bytes: 2048, most: 2048 },
   refused: {
+    ...IR,
     "ESP32Servo.h": only("ESP32Servo.h", "Servo.h", "the ESP32"), "WiFi.h": "This board has no Wi-Fi.", INPUT_PULLDOWN: "This board has no pull-down resistors inside. Use INPUT_PULLUP, or add a 10 kΩ resistor to GND.",
     ...Object.fromEntries(Object.keys(ESP32_NATIVES).map((n) => [n, `${n}() only works on an ESP32.`])),
   },
@@ -48,6 +51,7 @@ export const ESP32: Target = {
   wide: true, int: "i32", uint: "u32", double: "double", natives, serial: wide(SERIAL), strings: wide(STRING_METHODS), headers: files("Servo.h"), memory: { bytes: 320_000, most: 40_000 }, bus: [21, 22],
   constants: Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries(CONSTANTS).filter(([k]) => !/^A\d$/.test(k))), ...ESP32_CONSTANTS }).map(([k, c]) => [k, { t: k === "PI" ? "double" : widen(c.t), v: k === "PI" ? Math.PI : c.v }])),
   refused: {
+    ...IR,
     "Servo.h": only("Servo.h", "ESP32Servo.h", "Arduino boards"),
     ...Object.fromEntries(["WiFi.h", "WiFiClient.h", "WiFiServer.h", "WebServer.h", "HTTPClient.h", "ESPAsyncWebServer.h", "PubSubClient.h", "BluetoothSerial.h", "BLEDevice.h", "esp_now.h", "WiFi", "BluetoothSerial"].map((n) => [n, WIFI])),
     ledcSetup: `${LEDC} Replace ledcSetup() and ledcAttachPin() with one line: ledcAttach(pin, 5000, 8);`,

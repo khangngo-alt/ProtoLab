@@ -44,8 +44,9 @@ export interface Buzzer { id: string; pin: number; active: boolean; /** The leve
 export interface Rgb { id: string; pins: Record<"red" | "green" | "blue", number>; on: 0 | 1 }
 export interface Digit { id: string; pins: Record<string, number>; on: 0 | 1 }
 export interface Servo { id: string; pin: number }
-/** A motor on a driver. `a` HIGH with `b` LOW turns it forwards. `side` is the driver pin that sets the speed, `speed` the board pin wired to it. */
-export interface MotorDrive { id: string; a: number; b: number; side: "ENA" | "ENB"; speed?: number; jumper: boolean }
+/** A motor on a driver. `a` HIGH with `b` LOW turns it forwards. `side` is the driver pin that sets the speed, `speed` the board pin wired to it.
+ * Behind a transistor there is only `a`, which switches it and sets its speed. */
+export interface MotorDrive { id: string; a: number; b?: number; side?: "ENA" | "ENB"; speed?: number; jumper: boolean }
 export interface Sonar { id: string; trig: number; echo: number }
 export interface Climate { id: string; pin: number; kind: "DHT11" | "DHT22" }
 export interface MotionSensor { id: string; pin: number }
@@ -53,12 +54,16 @@ export interface MotionSensor { id: string; pin: number }
 export interface ScreenRig { id: string; kind: "lcd-i2c" | "lcd" | "oled"; address?: number; pins?: number[] }
 /** A touch pad on a pin that can feel it. */
 export interface PadRig { id: string; pin: number }
+/** A stepper motor on a driver: the pins on IN1 to IN4, in the order of its coils. */
+export interface StepperRig { id: string; pins: number[] }
+/** A remote control's receiver. */
+export interface RemoteRig { id: string; pin: number }
 export interface TiltRig { id: string; address: number }
-export interface Rig { board: Board; /** The pins an analog chip's data legs are wired to. */ spi?: SpiPins; /** The pins the I2C parts share. */ bus: [sda: string, scl: string]; screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[]; pads: PadRig[] }
+export interface Rig { steppers: StepperRig[]; remotes: RemoteRig[]; board: Board; /** The pins an analog chip's data legs are wired to. */ spi?: SpiPins; /** The pins the I2C parts share. */ bus: [sda: string, scl: string]; screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[]; pads: PadRig[] }
 
 /** What a sketch could control on this bench. Parts no pin can switch or sense are left out. */
 export function readRig(doc: ProjectDoc): Rig {
-  const board = boardPart(doc)?.id, spec = specOf(doc), { numberOf } = spec, rig: Rig = { board: spec, bus: spec.i2c[0], screens: [], tilts: [], servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [], pads: [] };
+  const board = boardPart(doc)?.id, spec = specOf(doc), { numberOf } = spec, rig: Rig = { board: spec, bus: spec.i2c[0], screens: [], tilts: [], servos: [], motors: [], sonars: [], climates: [], motions: [], lamps: [], buttons: [], switches: [], dials: [], buzzers: [], rgbs: [], digits: [], pads: [], steppers: [], remotes: [] };
   if (!board) return rig;
   const net = buildNetlist(doc);
   const lit = new Map<string, Set<0 | 1>>();
@@ -130,7 +135,7 @@ export function readRig(doc: ProjectDoc): Rig {
   rig.bus = wiredBus(doc, net);
   const [sda, scl] = rig.bus.map((n) => net.netOf(board, n)), heard = new Set<number>();
   for (const p of doc.parts) {
-    if (["servo", "hc-sr04", "dht", "pir", "lcd-i2c", "lcd-1602", "oled", "mpu6050"].includes(p.type) && !powered(p.id, p.type)) continue;
+    if (["servo", "hc-sr04", "dht", "pir", "lcd-i2c", "lcd-1602", "oled", "mpu6050", "ir-receiver"].includes(p.type) && !powered(p.id, p.type)) continue;
     switch (p.type) {
       case "lcd-i2c": case "oled": case "mpu6050": {
         const address = i2cAddress(net, p);
@@ -150,6 +155,14 @@ export function readRig(doc: ProjectDoc): Rig {
       case "pir": { const pin = heardOn(p.id, "OUT"); if (pin !== undefined) rig.motions.push({ id: p.id, pin }); break; }
       case "dht": { const pin = pinOf(p.id, "DATA"); if (pin !== undefined) rig.climates.push({ id: p.id, pin, kind: dhtKind(p) }); break; }
       case "hc-sr04": { const trig = pinOf(p.id, "TRIG"), echo = heardOn(p.id, "ECHO"); if (trig !== undefined && echo !== undefined && trig !== echo) rig.sonars.push({ id: p.id, trig, echo }); break; }
+      case "ir-receiver": { const pin = heardOn(p.id, "OUT"); if (pin !== undefined) rig.remotes.push({ id: p.id, pin }); break; }
+      case "stepper":
+        for (const d of doc.parts.filter((x) => x.type === "uln2003" && powered(x.id, x.type))) {
+          if (net.netOf(p.id, "5") !== net.netOf(d.id, "COM")) continue;
+          const pins = ["1", "2", "3", "4"].map((coil) => { const at = net.netOf(p.id, coil), n = [1, 2, 3, 4].find((k) => net.netOf(d.id, `OUT${k}`) === at); return n && pinOf(d.id, `IN${n}`); });
+          if (pins.every((x) => x !== undefined) && new Set(pins).size === 4) { rig.steppers.push({ id: p.id, pins: pins as number[] }); break; }
+        }
+        break;
       case "dc-motor":
         for (const d of doc.parts.filter((x) => x.type === "l298n" && powered(x.id, x.type))) for (const [one, two, side] of [[1, 2, "ENA"], [3, 4, "ENB"]] as const) {
           const [m1, m2] = ["1", "2"].map((n) => net.netOf(p.id, n)), [o1, o2] = [one, two].map((n) => net.netOf(d.id, `OUT${n}`)), same = m1 === o1 && m2 === o2;
@@ -157,6 +170,10 @@ export function readRig(doc: ProjectDoc): Rig {
           const [x, y] = [pinOf(d.id, `IN${one}`), pinOf(d.id, `IN${two}`)], speed = pinOf(d.id, side), jumper = d.props[side.toLowerCase()] !== "off";
           if (x === undefined || y === undefined || (speed === undefined && !jumper)) continue;
           rig.motors.push({ id: p.id, a: same ? x : y, b: same ? y : x, side, jumper, ...(speed !== undefined && { speed }) });
+        }
+        for (const q of doc.parts.filter((x) => x.type === "npn")) {
+          const name = pinBehind(doc, net, q.id, "B"), runs = (level: 0 | 1) => { const s = trials.find((t) => t.pin?.name === name && t.pin?.level === level)?.solution, k = s?.elements.findIndex((e) => e.part === p.id) ?? -1; return !!s && Math.abs(s.amps[k]) > 0.05; };
+          if (name && !rig.motors.some((m) => m.id === p.id) && runs(1) && !runs(0)) rig.motors.push({ id: p.id, a: numberOf(name), jumper: false });
         }
     }
   }

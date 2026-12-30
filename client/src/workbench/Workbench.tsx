@@ -22,7 +22,7 @@ type Drag =
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
   | { kind: "part"; id: string; grab: Pt; moved: boolean; /** Slides on a click, if this part is a switch. */ flip?: boolean }
   | { kind: "bend"; wire: string; index: number; moved: boolean }
-  | { kind: "press"; id: string }
+  | { kind: "press" | "key"; id: string }
   | { kind: "turn"; id: string; angle: number; turn: number; moved: boolean }
   | { kind: "control"; id: string; key: string }
   /** Pressed on a plugged-in wire. A click starts a new wire here; a drag moves this one. */
@@ -139,7 +139,8 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
     const slider = !draft && !placing && target.closest<SVGElement>("[data-control]");
     if (slider) {
       const part = doc.parts.find((x) => x.id === slider.dataset.control)!, key = slider.dataset.key!;
-      if (key !== "wave") drag.current = { kind: "control", id: part.id, key };
+      if (key.startsWith("key:")) drag.current = { kind: "key", id: part.id };
+      else if (key !== "wave") drag.current = { kind: "control", id: part.id, key };
       control(part, key, p);
       return;
     }
@@ -201,6 +202,7 @@ export function Workbench({ net, fault, hint, ghost, marked, swap, explain }: { 
     } else if (g.kind === "bend") edit((d) => editWire(d, g.wire, { bends: d.wires.find((w) => w.id === g.wire)!.bends.with(g.index, p) }), false);
   };
   const release = () => {
+    if (drag.current?.kind === "key") interact(drag.current.id, { key: -1 });
     if (drag.current?.kind === "press") { interact(drag.current.id, { pressed: false }); setPressed(null); }
     drag.current = null;
     setMoving(null);

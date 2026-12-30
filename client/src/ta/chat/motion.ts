@@ -5,7 +5,7 @@ import { absent, fail, FILLER, LEVEL, pickLamps, PLAIN, PRESSING, roughly, type 
 import { DIAL_EVENTS, type Event, type GadgetKind, type Job, type Motion, type Plan } from "./plan";
 import { nameBus, startTilt, readTilt } from "./screens";
 import type { Bench, Choice, Understood } from "./understand";
-import { andList, codePin, lampName, pinText, serialBegin, span, type Sketch } from "./write";
+import { andList, codePin, lampName, pinText, serialBegin, span, VIA_NPN, type Sketch } from "./write";
 
 const JOBS = new Set(["sweep", "angle", "steer", "measure", "weather", "react", "spin", "throttle", "tap", "feel"]);
 export const isMotion = (g: Job): g is Motion => JOBS.has(g.do);
@@ -223,10 +223,14 @@ export const motionParts = (g: Motion): string[] => ["servo", "motor", "dial", "
 
 /** Something about the wiring that would stop this job working, in words. Null when it's fine. */
 export function motionBlocked(g: Motion, rig: Rig): string | null {
+  const single = "motor" in g && rig.motors.find((x) => x.id === g.motor)?.b === undefined ? rig.motors.find((x) => x.id === g.motor) : undefined;
+  if (single && g.do === "spin" && g.speed < 0) return "Behind a transistor, current only flows one way, so the motor only turns one way. To run it both ways, use a motor driver such as the L298N. To turn it the other way for good, swap the motor's two wires.";
   if (g.do !== "throttle" && !(g.do === "spin" && Math.abs(g.speed) % 100)) return null;
   if (rig.board.chip === "bcm2711") return null; // gpiozero sets the speed on the two IN pins, which any pin can do
   const m = rig.motors.find((x) => x.id === g.motor)!;
-  const { pwm, nameOf, chip } = rig.board, which = chip === "rp2040" ? "any free GP pin" : chip === "esp32" ? "a free pin such as GPIO25" : "pin 3, 5, 6, 9, 10 or 11";
+  const { pwm, nameOf, chip } = rig.board;
+  if (single) return nameOf(single.a) in pwm ? null : `Setting the speed needs a pin that can switch very fast, and pin ${pinText(single.a, rig.board)} can't. Move the wire to the transistor's resistor to pin 3, 5, 6, 9, 10 or 11, then ask me again.`;
+  const which = chip === "rp2040" ? "any free GP pin" : chip === "esp32" ? "a free pin such as GPIO25" : "pin 3, 5, 6, 9, 10 or 11";
   if (m.jumper) return `Setting the speed is ENA's job, and the driver's ${m.side} jumper is holding it at full speed. Click the driver, set the ${m.side} jumper to Off, and wire ${m.side} to ${which}. Then ask me again.`;
   if (m.speed === undefined || !(nameOf(m.speed) in pwm)) return `Setting the speed needs a pin that can switch very fast, and ${m.speed === undefined ? `${m.side} isn't on one` : `pin ${pinText(m.speed, rig.board)} can't`}. Move the driver's ${m.side} wire to ${which}, then ask me again.`;
   return null;
@@ -290,9 +294,14 @@ export function writeMotion(g: Motion, rig: Rig): Sketch {
   if (metal) { top.push(`const int PAD = ${pin(metal.pin)};`); explain.push(TOUCH_TIP("touchRead()", g.do !== "feel")); }
   const motor = "motor" in g && g.motor ? rig.motors.find((m) => m.id === g.motor)! : null;
   const start: string[] = [], stop: string[] = [];
-  if (motor) {
+  // Behind a transistor one pin does it all: HIGH runs the motor and PWM sets its speed.
+  const single = !!motor && motor.b === undefined;
+  if (single) {
+    top.push(`const int MOTOR = ${pin(motor.a)};  // to the transistor`); setup.push("pinMode(MOTOR, OUTPUT);"); explain.push(VIA_NPN);
+    if (g.do === "react") { start.push("digitalWrite(MOTOR, HIGH);"); stop.push("digitalWrite(MOTOR, LOW);"); }
+  } else if (motor) {
     const back = g.do === "spin" && g.speed < 0;
-    top.push(`const int IN1 = ${pin(back ? motor.b : motor.a)};`, `const int IN2 = ${pin(back ? motor.a : motor.b)};`); setup.push("pinMode(IN1, OUTPUT);", "pinMode(IN2, OUTPUT);");
+    top.push(`const int IN1 = ${pin(back ? motor.b! : motor.a)};`, `const int IN2 = ${pin(back ? motor.a : motor.b!)};`); setup.push("pinMode(IN1, OUTPUT);", "pinMode(IN2, OUTPUT);");
     if (motor.speed !== undefined && !motor.jumper) { top.push(`const int SPEED = ${pin(motor.speed)};  // ${motor.side} on the driver`); setup.push("pinMode(SPEED, OUTPUT);"); }
     explain.push("One of the driver's IN pins HIGH and the other LOW makes the motor turn. Swap them to go the other way.");
     if (g.do === "react") { setup.push("digitalWrite(IN2, LOW);", ...(motor.speed !== undefined && !motor.jumper ? ["digitalWrite(SPEED, HIGH);"] : [])); start.push("digitalWrite(IN1, HIGH);"); stop.push("digitalWrite(IN1, LOW);"); }
@@ -318,13 +327,20 @@ export function writeMotion(g: Motion, rig: Rig): Sketch {
       break;
     }
     case "spin":
+      if (single) {
+        const flat = Math.abs(g.speed) % 100 === 0;
+        setup.push(flat ? `digitalWrite(MOTOR, ${hl(g.speed)});` : `analogWrite(MOTOR, ${Math.round((g.speed * 255) / 100)});`); loop.push(`// Nothing to repeat: the motor ${g.speed ? "keeps running" : "stays off"}.`);
+        if (!flat) explain.push("analogWrite sets the speed: 0 is stopped and 255 is full speed.");
+        break;
+      }
       if (g.speed === 0) { setup.push("digitalWrite(IN1, LOW);", "digitalWrite(IN2, LOW);"); loop.push("// Nothing to repeat: the motor stays off."); break; }
       setup.push("digitalWrite(IN1, HIGH);", "digitalWrite(IN2, LOW);");
       if (motor!.speed !== undefined && !motor!.jumper) { const flat = Math.abs(g.speed) === 100; setup.push(flat ? "digitalWrite(SPEED, HIGH);" : `analogWrite(SPEED, ${Math.round((Math.abs(g.speed) * 255) / 100)});`); if (!flat) explain.push("analogWrite sets the speed: 0 is stopped and 255 is full speed."); }
       loop.push("// Nothing to repeat: the motor keeps running.");
       break;
     case "throttle":
-      setup.push("digitalWrite(IN1, HIGH);", "digitalWrite(IN2, LOW);"); loop.push(`int reading = analogRead(${input});`, `int level = ${map(255)};`, "analogWrite(SPEED, level);", "delay(10);");
+      if (!single) setup.push("digitalWrite(IN1, HIGH);", "digitalWrite(IN2, LOW);");
+      loop.push(`int reading = analogRead(${input});`, `int level = ${map(255)};`, `analogWrite(${single ? "MOTOR" : "SPEED"}, level);`, "delay(10);");
       explain.push(`map() rescales the reading, 0 to ${full}, to a speed, 0 to 255. At the lowest speeds a motor hums but can't start.`);
       break;
     case "feel": setup.push(serialBegin(rig.board)); loop.push("Serial.println(touchRead(PAD));", `delay(${g.every});`); break;
@@ -406,7 +422,7 @@ export function proveMotion(g: Motion, sim: Bench2Sim): string | null {
     }
     case "spin": {
       sim.advance(1500); const v = live(g.motor).speed ?? 0;
-      return g.speed === 0 ? (Math.abs(v) < 0.05 ? null : "the motor didn't stop") : v * g.speed > 0 && Math.abs(v) > 0.08 ? null : Math.abs(g.speed) < 40 ? "that speed is too low to get the motor turning" : "the motor didn't turn the right way";
+      return g.speed === 0 ? (Math.abs(v) < 0.05 ? null : "the motor didn't stop") : v * g.speed > 0 && Math.abs(v) > 0.08 ? null : Math.abs(g.speed) < 100 && Math.abs(v) < 0.05 ? "that speed is too low to get the motor turning" : "the motor didn't turn the right way";
     }
     case "throttle": {
       const seen = [0, 0.6, 1].map((v) => { turnTo(g.dial, g.kind, v); return Math.abs(live(g.motor).speed ?? 0); });

@@ -18,7 +18,7 @@ export interface Task {
   act: Action;
   otherwise?: Action;
 }
-export type GadgetKind = DialKind | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt" | "pad";
+export type GadgetKind = DialKind | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt" | "pad" | "stepper" | "remote";
 /** One whole job for a knob, sensor, buzzer, RGB LED or display. `button` may be a pushbutton or a slide switch. */
 export type Gadget =
   | { do: "dim"; lamps: string[]; dial: string; kind: DialKind; /** Judges a student's own program: any amount in either direction will do. */ wide?: boolean }
@@ -57,7 +57,14 @@ export type Show =
   | { do: "tilts"; tilt: string }
   /** Looks for every I2C address that answers. */
   | { do: "scan" };
-export type Job = Gadget | Motion | Show;
+/** One whole job for a stepper motor or a remote control. */
+export type Extra =
+  /** `degrees` of 0 keeps turning. `back` goes there and back, over and over. */
+  | { do: "turn"; stepper: string; degrees: number; back: boolean; way: 1 | -1; rpm: number }
+  /** Each press of one button flips the LEDs. */
+  | { do: "remote"; remote: string; lamps: string[]; key: number }
+  | { do: "keys"; remote: string };
+export type Job = Gadget | Motion | Show | Extra;
 /** Either ordinary LED and button tasks, or one gadget job. */
 export interface Plan { tasks: Task[]; gadget?: Job }
 

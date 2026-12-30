@@ -27,6 +27,7 @@ function* worst(doc: ProjectDoc, net: Netlist): Generator<Record<string, Interac
   for (const p of doc.parts) {
     if (p.type === "hc-sr04") act[p.id] = on(p) ? { echo: true, off: false } : { off: true };
     if (p.type === "pir") act[p.id] = on(p) ? { out: true, off: false } : { off: true };
+    if (p.type === "ir-receiver") act[p.id] = { off: !on(p) };
     if (p.type === "soil") act[p.id] = { wet: 0 };
     if (p.type === "dht" || p.type === "mcp3008") act[p.id] = { high: true };
   }
@@ -75,7 +76,7 @@ export function checkVolts(doc: ProjectDoc, net: Netlist): Finding[] {
     const say = (message: string) => out.push({ rule: "pin-overvolt", severity: "danger", parts: part ? [part.id] : [], wires: wiresAt(pins), pins, title: `Stop! ${where} would get ${volts.toFixed(1).replace(".0", "")} V`, message, measured: `${volts.toFixed(1)} V on ${where}; ${(spec.vcc + SPARE_V).toFixed(1)} V is the most ${pins.length > 1 ? "they" : "it"} can take.` });
     if (!part) say(`This wire brings ${five} straight to a pin. ${harm} Use ${signal} instead.`);
     else if (part.type === "lcd-i2c") say(`The LCD screen runs on 5 V and pulls both of its data wires up to 5 V as well. ${harm} The proper part for this is a level shifter. Two 10 kΩ resistors also do it: one from ${pins[0]} to GND${pins[1] ? ` and one from ${pins[1]} to GND` : ""}. An OLED screen on ${signal} needs neither.`);
-    else if (I2C_PARTS.includes(part.type) || part.type === "dht") say(`The ${what} holds its data wire${I2C_PARTS.includes(part.type) ? "s" : ""} at whatever voltage it is powered with, and that is 5 V here. ${harm} It runs just as well on ${signal}, so move its power wire from ${five} to ${signal}.`);
+    else if (I2C_PARTS.includes(part.type) || ["dht", "ir-receiver"].includes(part.type)) say(`The ${what} holds its data wire${I2C_PARTS.includes(part.type) ? "s" : ""} at whatever voltage it is powered with, and that is 5 V here. ${harm} It runs just as well on ${signal}, so move its power wire from ${five} to ${signal}.`);
     else if (defOf(part.type).power) say(`The ${what}'s ${label} pin puts out ${defOf(part.type).type === "pir" ? "more than that" : "5 V"}. ${harm} Put two resistors in between, which is called a voltage divider: 1 kΩ from ${label} to ${where}, and 2 kΩ from ${where} to GND. That leaves about 3 V.`);
     else say(`The ${what} is fed from ${five}, so it passes 5 V on to ${where}. ${harm} Feed it from ${signal} instead.`);
   }

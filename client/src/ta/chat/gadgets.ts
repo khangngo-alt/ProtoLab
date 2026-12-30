@@ -4,6 +4,7 @@ import type { Board } from "../../parts/types";
 import { DIGITS } from "../../parts/lights";
 import type { LedState } from "../../runtime/simulation";
 import { describeMotion, isMotion, motionParts, proveMotion, writeMotion } from "./motion";
+import { describeExtra, extraParts, isExtra, proveExtra, writeExtra } from "./extras";
 import { describeShow, isShow, proveShow, showParts, writeShow } from "./screens";
 import type { ScreenView } from "../../runtime/devices";
 import type { Gadget, GadgetKind, Job, Plan } from "./plan";
@@ -21,12 +22,12 @@ export const MIXES: Record<string, [number, number, number]> = {
 /** What each dial measures. */
 export const LEVEL: Record<DialKind, string> = { knob: "knob", ldr: "light level", soil: "soil moisture" };
 export const PLAIN = ["red", "yellow", "green", "blue"];
-export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", soil: "soil sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor", pad: "touch pad" };
-const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", soil: "soil", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt", "touch-pad": "pad" };
+export const GADGET_NAME: Record<GadgetKind, string> = { knob: "knob", ldr: "light sensor", soil: "soil sensor", switch: "switch", buzzer: "buzzer", rgb: "RGB LED", digit: "display", servo: "servo", motor: "motor", sonar: "distance sensor", climate: "temperature sensor", motion: "motion sensor", lcd: "LCD screen", oled: "OLED screen", tilt: "tilt sensor", pad: "touch pad", stepper: "stepper motor", remote: "IR receiver" };
+const TYPES: Record<string, GadgetKind> = { potentiometer: "knob", ldr: "ldr", soil: "soil", "slide-switch": "switch", "buzzer-active": "buzzer", "buzzer-passive": "buzzer", "rgb-led": "rgb", "seven-segment": "digit", servo: "servo", "dc-motor": "motor", "hc-sr04": "sonar", dht: "climate", pir: "motion", "lcd-i2c": "lcd", "lcd-1602": "lcd", oled: "oled", mpu6050: "tilt", "touch-pad": "pad", stepper: "stepper", "ir-receiver": "remote" };
 
 /** The new kinds of part on the bench, with the ones a pin can reach first. */
 export function gadgetsOn(parts: Part[], rig: Rig): { id: string; kind: GadgetKind }[] {
-  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts, ...rig.pads].some((x) => x.id === id);
+  const wired = (id: string) => [...rig.dials, ...rig.switches, ...rig.buzzers, ...rig.rgbs, ...rig.digits, ...rig.servos, ...rig.motors, ...rig.sonars, ...rig.climates, ...rig.motions, ...rig.screens, ...rig.tilts, ...rig.pads, ...rig.steppers, ...rig.remotes].some((x) => x.id === id);
   return parts.filter((p) => TYPES[p.type]).map((p) => ({ id: p.id, kind: TYPES[p.type] })).sort((a, b) => Number(wired(b.id)) - Number(wired(a.id)));
 }
 
@@ -177,13 +178,14 @@ export function understandGadget(text: string, bench: Bench, last?: Plan, choice
 const plan = (gadget: Gadget): Understood => ({ kind: "plan", plan: { tasks: [], gadget } });
 
 /** Every part this job needs a pin for. */
-export const partsOf = (g: Job): string[] => isMotion(g) ? motionParts(g) : isShow(g) ? showParts(g) : ["lamps" in g ? g.lamps : [], "dial" in g ? g.dial : [], "buzzer" in g ? g.buzzer : [], "button" in g ? g.button ?? [] : [], "rgb" in g ? g.rgb : [], "digit" in g && typeof g.digit === "string" ? g.digit : []].flat();
+export const partsOf = (g: Job): string[] => isMotion(g) ? motionParts(g) : isShow(g) ? showParts(g) : isExtra(g) ? extraParts(g) : ["lamps" in g ? g.lamps : [], "dial" in g ? g.dial : [], "buzzer" in g ? g.buzzer : [], "button" in g ? g.button ?? [] : [], "rgb" in g ? g.rgb : [], "digit" in g && typeof g.digit === "string" ? g.digit : []].flat();
 
 // ---- describing ----
 
 export function describeGadget(g: Job, rig: Pick<Rig, "lamps" | "switches">): string {
   if (isMotion(g)) return describeMotion(g, rig);
   if (isShow(g)) return describeShow(g);
+  if (isExtra(g)) return describeExtra(g, rig);
   const the = (ids: string[]) => `the ${andList(ids.map((id) => lampName(rig.lamps, id)))}`;
   const held = (id: string) => (rig.switches.some((s) => s.id === id) ? "while the switch is slid to the right" : "while you hold the button");
   switch (g.do) {
@@ -207,6 +209,7 @@ export function writeGadget(g: Job, rig: Rig): Sketch {
   if (rig.board.language === "python") return writeProgram({ tasks: [], gadget: g }, rig);
   if (isMotion(g)) return writeMotion(g, rig);
   if (isShow(g)) return writeShow(g, rig);
+  if (isExtra(g)) return writeExtra(g, rig);
   const pin = (n: number) => codePin(n, rig.board), full = rig.board.reading;
   const top: string[] = [], setup: string[] = [], loop: string[] = [], helper: string[] = [], explain: string[] = [];
   const names = new Map<string, string>();
@@ -299,6 +302,7 @@ export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string
   const check = (): string | null => {
     if (isMotion(g)) return proveMotion(g, sim);
     if (isShow(g)) return proveShow(g, rig, sim);
+    if (isExtra(g)) return proveExtra(g, sim);
     switch (g.do) {
       case "dim": {
         const dial = rig.dials.find((d) => d.id === g.dial)!;

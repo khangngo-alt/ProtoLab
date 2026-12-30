@@ -5,6 +5,7 @@ import { defOf } from "../parts/registry";
 import { formatOhms, parseOhms } from "../parts/resistor";
 import { editWire, removeItems, rotatePart, setProp, COLOR_NAMES, WIRE_COLORS } from "./edit";
 import { distanceText } from "./art/controls";
+import { KEYS } from "../parts/remote";
 import { ROOM_LIGHT } from "../parts/ldr";
 import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
@@ -35,6 +36,7 @@ export function Inspector({ explain, inline }: { explain(type: string): void; in
       {def.fields.map((f) => f.kind === "ohms"
         ? <OhmsField key={id + f.key} label={f.label} ohms={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
         : f.kind === "press" ? <PressField key={id + f.key} f={f} id={id} />
+        : f.kind === "keys" ? <RemoteKeys key={id + f.key} id={id} />
         : f.kind === "range" ? <RangeField key={id + f.key} f={f} id={id} />
         : f.kind === "number"
         ? <NumberField key={id + f.key} f={f} value={Number(part!.props[f.key])} save={(v) => edit((d) => setProp(d, id, f.key, v))} />
@@ -57,6 +59,15 @@ const Shell = ({ inline, title, actions, children }: { inline?: boolean; title: 
 function PressField({ f, id }: { f: PropField; id: string }) {
   const { status, interact } = useSim();
   return <button className="btn btn-quiet h-8 justify-center" disabled={status !== "running"} onClick={() => interact(id, { [f.key]: true })}>{f.label}</button>;
+}
+/** The remote's buttons, for the keyboard and for screen readers. */
+function RemoteKeys({ id }: { id: string }) {
+  const { status, interact } = useSim();
+  return (
+    <div role="group" aria-label="Remote" className="grid grid-cols-7 gap-1">
+      {KEYS.map((k) => <button key={k.code} className="btn btn-quiet h-7 justify-center px-0 text-xs" title={k.name} aria-label={k.name} disabled={status !== "running"} onClick={() => { interact(id, { key: k.code }); setTimeout(() => interact(id, { key: -1 }), 100); }}>{k.face}</button>)}
+    </div>
+  );
 }
 function RangeField({ f, id }: { f: PropField; id: string }) {
   const { doc, edit, checkpoint } = useProject(), { act, interact } = useSim();

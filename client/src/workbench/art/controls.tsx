@@ -1,6 +1,7 @@
 import type { Part } from "@protolab/shared";
 import { ROOM_LIGHT } from "../../parts/ldr";
 import { CLIMATE, RANGE, SOIL } from "../../parts/sensors";
+import { KEYS } from "../../parts/remote";
 import type { Interaction } from "../../parts/types";
 
 type Pt = { x: number; y: number };
@@ -20,13 +21,16 @@ const LOG = Math.log(RANGE.max / RANGE.min);
 const objectY = (cm: number) => (cm > RANGE.max ? FAR.none : FAR.near + (FAR.far - FAR.near) * (Math.log(Math.max(RANGE.min, cm) / RANGE.min) / LOG));
 export const distanceText = (cm: number) => (cm > RANGE.max ? "Nothing" : `${cm} cm`);
 /** How far controls reach above a part, in grid units. */
-export const HEADROOM: Record<string, number> = { "hc-sr04": 24.5, dht: 12.8, pir: 11.6, ldr: 5.2, soil: 13.2, mpu6050: 16.6 };
+export const HEADROOM: Record<string, number> = { "hc-sr04": 24.5, dht: 12.8, pir: 11.6, ldr: 5.2, soil: 13.2, mpu6050: 16.6, "ir-receiver": 21.5 };
+/** The remote: three buttons to a row, above its receiver. */
+const REMOTE = { x: -22, y: -210, w: 64, gap: 20, top: 11 };
 /** The tilt pad: a square with a ball that rolls to the low side. */
 const PAD = { x: 35, y: -120, half: 40, max: 90 };
 export const hasControls = (type: string) => type in HEADROOM;
 
 /** What moving a control to this spot sets. `p` is in drawing units, as the part sees it before rotation. */
 export function setControl(type: string, key: string, p: Pt): Interaction {
+  if (key.startsWith("key:")) return { key: Number(key.slice(4)) };
   if (key === "wave") return { wave: true };
   if (key === "tilt") {
     // Near the middle it settles flat, which is hard to hit by hand.
@@ -46,10 +50,11 @@ const Icon = ({ kind, x, y }: { kind: Slider["icon"]; x: number; y: number }) =>
   : kind === "temp" ? <g><path d={`M${x} ${y - 5}V${y + 2}`} stroke="#ff8b6b" strokeWidth="3" strokeLinecap="round" /><circle cx={x} cy={y + 3.4} r="3" fill="#ff8b6b" /></g>
   : <path d={`M${x} ${y - 6}C${x + 5} ${y} ${x + 4} ${y + 5} ${x} ${y + 5}C${x - 4} ${y + 5} ${x - 5} ${y} ${x} ${y - 6}Z`} fill="#5aa9f0" />;
 
+const spot = (id: string, key: string) => ({ "data-control": id, "data-key": key });
 export function Controls({ part, act, live }: { part: Part; act: Interaction | undefined; live: Record<string, number> | undefined }) {
   // Text stays readable whichever way the part is turned.
   const level = (x: number, y: number) => `rotate(${-part.rotation} ${x} ${y})`;
-  const on = (key: string) => ({ "data-control": part.id, "data-key": key });
+  const on = (key: string) => spot(part.id, key);
   if (part.type === "hc-sr04") {
     const cm = Number(act?.cm ?? RANGE.start), y = objectY(cm), none = cm > RANGE.max;
     return (
@@ -71,6 +76,23 @@ export function Controls({ part, act, live }: { part: Part; act: Interaction | u
         <path d={`M${x - half} ${y}H${x + half}M${x} ${y - half}V${y + half}`} stroke="#38434f" strokeWidth="1.2" /><circle cx={x} cy={y} r="13" fill="none" stroke="#38434f" strokeWidth="1.2" />
         <path d={`M${x} ${y}L${bx} ${by}`} stroke="#f5b83d" strokeWidth="2.4" strokeLinecap="round" /><circle cx={bx} cy={by} r="7" fill="#f2f5f7" stroke="#0b0e11" />
         <text x={x} y={y + half + 2} transform={level(x, y)} fontSize="9" fill="#9dabb9" textAnchor="middle" pointerEvents="none">{tx || ty ? `${tx}° ${ty}°` : "Flat. Drag to tilt"}</text>
+      </g>
+    );
+  }
+  if (part.type === "ir-receiver") {
+    const down = live?.key ?? -1, { x, y, w, gap, top } = REMOTE, h = 7 * gap + top + 3;
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} rx="8" fill="#171c22" stroke="#5a6672" strokeWidth="1.4" /><rect x={x + w / 2 - 6} y={y - 3} width="12" height="5" rx="2" fill={down >= 0 ? "#ff4d43" : "#39424b"} />
+        {KEYS.map((k, i) => {
+          const cx = x + 12 + (i % 3) * gap, cy = y + top + 3 + Math.floor(i / 3) * gap, on = down === k.code;
+          return (
+            <g key={k.code} {...spot(part.id, `key:${k.code}`)} style={{ cursor: "pointer" }}>
+              <title>{k.name}</title><circle cx={cx} cy={cy} r="8.6" fill={on ? "#f5b83d" : i ? "#e8edf2" : "#d8434a"} stroke="#0b0e11" />
+              <text x={cx} y={cy + 3.4} transform={level(cx, cy)} fontSize={k.face.length > 1 ? 7.5 : 9.5} fontWeight="600" fill={!i && !on ? "#fff" : "#171c22"} textAnchor="middle">{k.face}</text>
+            </g>
+          );
+        })}
       </g>
     );
   }

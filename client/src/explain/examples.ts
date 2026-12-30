@@ -9,7 +9,7 @@ import { add, analog, chip, i2c, lamp, lay, power, stand, wire, type Item } from
 import type { Language } from "../parts/types";
 import { respond } from "../ta/chat/respond";
 import { exampleBoard } from "./pages";
-import { THREE } from "./wiring";
+import { FOUR, THREE } from "./wiring";
 
 const UNO = "arduino-uno", NANO = "arduino-nano", PICO = "raspberry-pi-pico", ESP = "esp32-devkit", PI = "raspberry-pi-4";
 interface Recipe {
@@ -25,12 +25,22 @@ const drive = (k: Kit): Item[] => [
 ];
 const spin: Recipe = { steps: drive, ask: "spin the motor" };
 
+const step: Recipe = { steps: (k) => [
+  stand("uln2003", "driver", 0, -16), stand("stepper", "motor", 21, -8),
+  ...[1, 2, 3, 4].map((n) => wire(`motor.${n}`, `driver.OUT${n}`)), wire("motor.5", "driver.COM"), wire("driver.+", "5V"), wire("driver.-", "GND"), ...FOUR[k.board.chip].map((p, i) => wire(`driver.IN${i + 1}`, `@${p}`)),
+], ask: "turn the stepper motor" };
+
 const RECIPES: Record<string, Recipe> = {
   resistor: { steps: () => [...lamp("V", "bright", "red", 220), ...lamp("V", "dim", "red", 1000)] },
   capacitor: { steps: () => [add("pushbutton", "button"), ...lamp("button.2a", "led", "red", 1000), add("capacitor", "cap", { uf: 2200, kind: "electrolytic", volts: 16 }), wire("button.1a", "V"), wire("cap.P", "ledR.1"), wire("cap.N", "GND")] },
   "breadboard-half": lightUp, "breadboard-full": { ...lightUp, breadboard: "breadboard-full" },
   "battery-9v": { steps: () => [add("battery-9v", "battery"), ...lamp("battery.+", "led", "red", 470, "battery.-")] },
   "bench-supply": { steps: () => [add("bench-supply", "supply", { volts: 5, amps: 0.1 }), ...lamp("supply.+", "led", "red", 220, "supply.-")] },
+  "battery-aa": { steps: () => [add("battery-aa", "battery", { cells: "4" }), ...lamp("battery.+", "led", "red", 330, "battery.-")] },
+  buck: { steps: () => [stand("battery-9v", "battery", -12, -24), stand("buck", "converter", -3, -38), wire("battery.+", "converter.IN+"), wire("battery.-", "converter.IN-"), ...lamp("converter.OUT+", "led", "red", 220, "converter.OUT-")] },
+  npn: { steps: (k) => [add("npn", "switch"), { add: "resistor", as: "base", props: { ohms: k.low ? 470 : 1000 }, leg: "2", at: "switch.B" }, stand("dc-motor", "motor", 38, -14), stand("battery-aa", "battery", 50, -12, { cells: "4" }), wire("base.1", `@${k.pins.trig}`), wire("switch.E", "GND"), wire("battery.+", "motor.1"), wire("motor.2", "switch.C"), wire("battery.-", "GND")], ask: "spin the motor" },
+  stepper: step, uln2003: step,
+  "ir-receiver": { steps: (k) => [add("ir-receiver", "remote"), ...power("remote"), wire("remote.OUT", `@${k.pins.button}`), ...lamp(`@${k.pins.led}`)], ask: "turn on the LED with the remote" },
   "slide-switch": { steps: (k) => [...lamp(`@${k.pins.led}`), add("slide-switch", "switch"), wire("switch.1", "GND"), wire("switch.2", "V"), wire("switch.C", `@${k.pins.button}`)], ask: "turn on the LED when the switch is on" },
   ldr: { steps: (k) => [...lamp(`@${k.pins.led}`), ...chip(k), add("ldr", "light"), { add: "resistor", as: "partner", props: { ohms: 10_000 }, leg: "1", at: "light.2" }, wire("light.1", "V"), wire("partner.2", "GND"), wire("light.2", analog(k))], ask: "turn on the LED when it's dark" },
   soil: { steps: (k) => [...lamp(`@${k.pins.led}`), ...chip(k), add("soil", "plant"), ...power("plant"), wire("plant.AOUT", analog(k))], ask: "turn on the LED when the soil is dry" },

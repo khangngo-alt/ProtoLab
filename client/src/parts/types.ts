@@ -22,8 +22,8 @@ export type Element =
   /** A motor: its winding, and the voltage it makes against its supply while it spins. */
   | { kind: "M"; a: string; b: string; ohms: number; emf: number }
   | { kind: "V"; p: string; n: string; volts: number; rs: number; role: "supply" | "io" | /** Driven by a sensor or driver chip. */ "signal"; pin: string; /** Holds this current by lowering its voltage, like a bench supply. */ limit?: number }
-  /** `name` tells apart the lights in one part, such as an RGB LED's three. `silent` marks a diode that isn't a light. */
-  | { kind: "D"; a: string; k: string; vf: number; rs: number; name?: string; silent?: boolean }
+  /** `name` tells apart the lights in one part, such as an RGB LED's three. `silent` marks a diode that isn't a light, and `junction` one that is only part of a transistor. */
+  | { kind: "D"; a: string; k: string; vf: number; rs: number; name?: string; silent?: boolean; junction?: boolean }
   | { kind: "C"; a: string; b: string; farads: number };
 
 export type Language = "cpp" | "python";
@@ -73,9 +73,9 @@ export interface Board {
 }
 
 /** What a chip can tell about its own pins. `drivenWith` is true when something sets this pin's voltage relative to the other. */
-export interface Senses { volts(pin: string): number; drivenWith(pin: string, ref: string): boolean }
+export interface Senses { volts(pin: string): number; drivenWith(pin: string, ref: string): boolean; /** What the chip's own source at this pin gives, in amps. */ amps(pin: string): number }
 
-export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number" | "range" | /** A button that does something once. */ "press"; /** What the student is doing right now, so it is never saved. */ live?: boolean; choices?: string[]; min?: number; max?: number; step?: number; unit?: string; /** Where a live setting begins. */ start?: number }
+export interface PropField { key: string; label: string; kind: "ohms" | "choice" | "number" | "range" | /** A button that does something once. */ "press" | /** A remote control's buttons. */ "keys"; /** What the student is doing right now, so it is never saved. */ live?: boolean; choices?: string[]; min?: number; max?: number; step?: number; unit?: string; /** Where a live setting begins. */ start?: number }
 
 export interface PartDefinition {
   type: string;

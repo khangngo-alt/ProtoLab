@@ -51,4 +51,4 @@ export function toText(v: Value, t: Scalar, format?: number): string {
 
 export const zero = (t: Type): Value => (typeof t === "object" ? Array.from({ length: t.len ?? 0 }, () => zero(t.of)) : t === "sensors_event_t" ? [0, 0, 0] : t === "String" || t === "cstr" ? "" : 0);
 export const sizeOf = (t: Type, wide = false): number =>
-  typeof t === "object" ? (t.len ?? 0) * sizeOf(t.of, wide) : wide && t === "cstr" ? 4 : wide && t === "String" ? 16 : { void: 1, bool: 1, char: 1, i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, double: 8, String: 6, cstr: 2, Servo: 3, DHT: 28, LiquidCrystal: 24, LiquidCrystal_I2C: 14, Adafruit_SSD1306: 70, Adafruit_MPU6050: 20, TwoWire: 12, sensors_event_t: 36 }[t];
+  typeof t === "object" ? (t.len ?? 0) * sizeOf(t.of, wide) : wide && t === "cstr" ? 4 : wide && t === "String" ? 16 : { void: 1, bool: 1, char: 1, i8: 1, u8: 1, i16: 2, u16: 2, i32: 4, u32: 4, float: 4, double: 8, String: 6, cstr: 2, Servo: 3, DHT: 28, LiquidCrystal: 24, LiquidCrystal_I2C: 14, Adafruit_SSD1306: 70, Adafruit_MPU6050: 20, TwoWire: 12, sensors_event_t: 36, Stepper: 36, IrReceiver: 60 }[t];
