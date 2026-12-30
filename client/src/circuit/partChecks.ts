@@ -1,4 +1,4 @@
-import type { Part, ProjectDoc } from "@protolab/shared";
+import type { Part, PinRef, ProjectDoc } from "@protolab/shared";
 import { isAnode } from "../parts/lights";
 import { sideOf } from "../parts/slideSwitch";
 import { boardPart, boardSpec, defOf, findDef } from "../parts/registry";
@@ -14,15 +14,24 @@ export function isJoined(doc: ProjectDoc, net: Netlist, part: string, pin: strin
   const type = (id: string) => doc.parts.find((p) => p.id === id)?.type ?? "";
   return net.pinsOnNet(net.netOf(part, pin)).some((p) => p.ref.part !== part && !findDef(type(p.ref.part))?.isBreadboard);
 }
-/** The analog pin this leg is wired to, if any. */
-export function analogOn(doc: ProjectDoc, net: Netlist, part: string, pin: string): string | undefined {
-  const board = boardPart(doc);
-  return board && net.pinsOnNet(net.netOf(part, pin)).find((p) => p.ref.part === board.id && boardSpec(board.type)!.analog.includes(p.ref.pin))?.ref.pin;
+/** Somewhere code can measure a voltage. `name` is what to call it, and `number` is what code calls it. */
+export interface AnalogSpot { ref: PinRef; name: string; number: number }
+/** The board's analog pins, or the channels of an analog chip for a board that has none. */
+export function analogSpots(doc: ProjectDoc): AnalogSpot[] {
+  const board = boardPart(doc), spec = specOf(doc);
+  if (!board) return [];
+  if (spec.analog.length) return spec.analog.map((pin) => ({ ref: { part: board.id, pin }, name: pin, number: spec.numberOf(pin) }));
+  return doc.parts.filter((p) => p.type === "mcp3008").slice(0, 1).flatMap((p) => Array.from({ length: 8 }, (_, i) => ({ ref: { part: p.id, pin: `CH${i}` }, name: `CH${i}`, number: i })));
+}
+/** The analog pin or channel this leg is wired to, if any. */
+export function analogOn(doc: ProjectDoc, net: Netlist, part: string, pin: string): AnalogSpot | undefined {
+  const at = net.netOf(part, pin);
+  return analogSpots(doc).find(({ ref }) => net.netOf(ref.part, ref.pin) === at);
 }
 /** How a sketch would read an analog pin with a part held in one state. */
-export function readAt(doc: ProjectDoc, net: Netlist, pin: string, act: CircuitState["act"]): number | null {
-  const board = boardPart(doc)!, s = solveDoc(doc, { act }, net);
-  return s.isFloating(board.id, pin) ? null : s.voltage(board.id, pin) / boardSpec(board.type)!.vcc;
+export function readAt(doc: ProjectDoc, net: Netlist, { part, pin }: PinRef, act: CircuitState["act"]): number | null {
+  const s = solveDoc(doc, { act }, net);
+  return s.isFloating(part, pin) ? null : s.voltage(part, pin) / specOf(doc).vcc;
 }
 
 /** The board pin a sketch could use to reach this leg, if it is wired straight to one. */
@@ -98,7 +107,7 @@ export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
     }
     case "potentiometer": {
       const [l, w, r] = ["1", "W", "2"].map((pin) => joined(p, pin));
-      if (l && r && !w) say("knob-middle", p, "The knob's middle leg isn't connected yet", `The two outer legs get power, but the voltage that follows the knob comes out of the middle leg. Run a wire from its row to an analog pin such as ${spec.analog[0]}.`);
+      if (l && r && !w) say("knob-middle", p, "The knob's middle leg isn't connected yet", `The two outer legs get power, but the voltage that follows the knob comes out of the middle leg. Run a wire from its row to ${spec.analog.length ? `an analog pin such as ${spec.analog[0]}` : "CH0 on an analog chip (MCP3008), because a Raspberry Pi can't measure voltage by itself"}.`);
       else if (w && l !== r && analogOn(doc, net, p.id, "W")) say("knob-end", p, "The knob needs both outer legs connected", `Turning it slides the middle leg between two voltages, and only one of them is there. Wire the ${l ? "right" : "left"} leg too, so one end is on ${high} and the other is on GND.`);
       break;
     }
@@ -108,8 +117,8 @@ export function checkParts(doc: ProjectDoc, net: Netlist): Finding[] {
     case "ldr": {
       const pin = analogOn(doc, net, p.id, "1") ?? analogOn(doc, net, p.id, "2");
       if (!pin || !joined(p, "1") || !joined(p, "2")) break;
-      const dark = readAt(doc, net, pin, { [p.id]: { light: 0 } }), bright = readAt(doc, net, pin, { [p.id]: { light: 1 } });
-      if (dark !== null && bright !== null && Math.abs(dark - bright) < 0.05) say("light-stuck", p, "The light sensor needs a partner resistor", `By itself it can only pull ${pin} all the way to one end, so the reading stays at about ${bright > 0.5 ? spec.reading : 0} in any light. Add a 10 kΩ resistor from ${pin}'s row to ${bright > 0.5 ? "GND" : high}. The two share the voltage, and their balance shifts with the light.`);
+      const dark = readAt(doc, net, pin.ref, { [p.id]: { light: 0 } }), bright = readAt(doc, net, pin.ref, { [p.id]: { light: 1 } });
+      if (dark !== null && bright !== null && Math.abs(dark - bright) < 0.05) say("light-stuck", p, "The light sensor needs a partner resistor", `By itself it can only pull ${pin.name} all the way to one end, so the reading stays at about ${bright > 0.5 ? spec.reading : 0} in any light. Add a 10 kΩ resistor from ${pin.name}'s row to ${bright > 0.5 ? "GND" : high}. The two share the voltage, and their balance shifts with the light.`);
       break;
     }
     case "rgb-led": case "seven-segment": {

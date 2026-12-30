@@ -37,3 +37,13 @@ export const LightSensor = ({ light }: { light: number }) => (
     <circle cx="10" cy="-14" r="10.5" fill="#0b1016" opacity={0.6 * (1 - light)} />
   </g>
 );
+
+/** A 16-pin chip across the breadboard's gap. When it is turned round, its writing stays the right way up. */
+export const AnalogChip = ({ flipped }: { flipped: boolean }) => (
+  <g>
+    {Array.from({ length: 8 }, (_, i) => <g key={i}><rect x={i * 10 - 1.8} y="-1.5" width="3.6" height="8" fill="#aab3bb" /><rect x={i * 10 - 1.8} y="23.5" width="3.6" height="8" fill="#aab3bb" /></g>)}
+    <rect x="-5" y="4" width="80" height="22" rx="1.5" fill="#1d242b" stroke="#0d1115" />
+    <path d="M-5 11.5A3.5 3.5 0 0 1 -5 18.5Z" fill="#0d1115" stroke="#59646e" strokeWidth=".6" /><circle cx="1" cy="22" r="1.3" fill="#59646e" />
+    <g transform={flipped ? "rotate(180 35 15)" : undefined} fontFamily="var(--font-mono)" textAnchor="middle"><text x="35" y="14" fontSize="6.4" fill="#d5dce2">MCP3008</text><text x="35" y="20.6" fontSize="4.2" fill="#8b97a3">8 analog inputs</text></g>
+  </g>
+);

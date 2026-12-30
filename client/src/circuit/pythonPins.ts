@@ -2,18 +2,26 @@ import type { Board } from "../parts/types";
 import { compilePython } from "../runtime/python/compile";
 import { exportsOf } from "../runtime/python/modules";
 import type { Expr, Stmt } from "../runtime/python/parser";
-import type { DeviceUse, PinUse } from "../runtime/vm";
+import { gpioAt } from "../parts/pi4";
+import type { AdcUse, DeviceUse, PinUse } from "../runtime/vm";
 
 /** What an expression could be. Null means it is only decided while running. */
 type Val = number | string | { pin: number } | { bus: [sda: number, scl: number] } | { items: Many[] };
 type Many = Val[] | null;
 type Call = Extract<Expr, { k: "call" }>;
 const MOST = 64;
-const CONSTANTS: Record<string, number> = { "machine.Pin.IN": 0, "machine.Pin.OUT": 1, "machine.Pin.PULL_UP": 1, "machine.Pin.PULL_DOWN": 2 };
+const CONSTANTS: Record<string, number> = { "machine.Pin.IN": 0, "machine.Pin.OUT": 1, "machine.Pin.PULL_UP": 1, "machine.Pin.PULL_DOWN": 2, "RPi.GPIO.OUT": 0, "RPi.GPIO.IN": 1, "RPi.GPIO.BOARD": 10, "RPi.GPIO.BCM": 11 };
+/** Which inputs of each gpiozero device are pins: the ones it drives, and the ones it reads. */
+const ZERO: Record<string, [out: string[], read: string[]]> = {
+  ...Object.fromEntries(["LED", "PWMLED", "Buzzer", "TonalBuzzer", "Servo", "AngularServo", "OutputDevice", "DigitalOutputDevice", "PWMOutputDevice"].map((n) => [n, [["pin"], []]])), ...Object.fromEntries(["Button", "MotionSensor", "LineSensor", "DigitalInputDevice"].map((n) => [n, [[], ["pin"]]])),
+  RGBLED: [["red", "green", "blue"], []], Motor: [["forward", "backward", "enable"], []], DistanceSensor: [["trigger"], ["echo"]],
+};
+const isNone = (e: Expr) => e.k === "const" && e.v === null;
+const ZERO_ORDER: Record<string, string[]> = { DistanceSensor: ["echo", "trigger"] };
 
 /** The pins a Python program names, worked out without running it. Throws when it doesn't compile. */
 export function pythonPins(src: string, chip: Board["chip"] = "rp2040"): PinUse {
-  const esp = chip === "esp32";
+  const esp = chip === "esp32", pi = chip === "bcm2711";
   const { tree } = compilePython(src, { exports: (m) => exportsOf(m, chip) });
   const modules = new Map<string, string>(), names = new Map<string, string>(), stars: string[] = [], bindings = new Map<string, (() => Many)[]>(), calls: Call[] = [], defs = new Map<string, Extract<Stmt, { k: "def" }>>();
   const bind = (id: string, get: () => Many) => { bindings.set(id, [...(bindings.get(id) ?? []), get]); };
@@ -26,7 +34,7 @@ export function pythonPins(src: string, chip: Board["chip"] = "rp2040"): PinUse 
     if (Array.isArray(x)) { x.forEach(walk); return; }
     const n = x as Stmt | Expr | { loops?: unknown };
     if ("k" in n) switch (n.k) {
-      case "import": for (const i of n.items) modules.set(i.as ?? i.module, i.module); break;
+      case "import": for (const i of n.items) { const top = i.module.split(".")[0]; if (i.as) modules.set(i.as, i.module); else modules.set(top, top); } break;
       case "from": for (const i of n.names) if (i.name === "*") stars.push(n.module); else names.set(i.as ?? i.name, `${n.module}.${i.name}`); break;
       case "assign": for (const t of n.targets) target(t, () => value(n.value)); break;
       case "aug": target(n.target, () => null); break;
@@ -52,7 +60,10 @@ export function pythonPins(src: string, chip: Board["chip"] = "rp2040"): PinUse 
     const of = called(e.of); return of && `${of}.${e.name}`;
   };
   const input = (c: Call, i: number, name: string): Expr | undefined => (c.args.some((a) => a.star) ? undefined : c.args.find((a) => a.name === name)?.value ?? (c.args[i]?.name === undefined ? c.args[i]?.value : undefined));
-  const pinsIn = (v: Many): number[] | null => { if (!v) return null; const out = v.map((x) => (typeof x === "number" ? x : typeof x === "string" ? (x === "LED" ? 25 : Number(/^(?:GP|GPIO)(\d+)$/.exec(x)?.[1] ?? NaN)) : "pin" in x ? x.pin : NaN)); return out.every(Number.isFinite) ? out : null; };
+  const pinsIn = (v: Many): number[] | null => {
+    if (!v) return null;
+    if (pi) { const out = v.flatMap((x) => (typeof x === "number" ? x : typeof x === "string" ? (/^(?:BOARD|J8:)\d+$/.test(x) ? gpioAt(Number(x.replace(/^\D+8?:?/, ""))) ?? NaN : Number(/^(?:GPIO|BCM)?(\d+)$/.exec(x)?.[1] ?? NaN)) : "pin" in x ? x.pin : "items" in x ? x.items.flatMap((m) => pinsIn(m) ?? [NaN]) : NaN)); return out.every(Number.isFinite) ? out : null; }
+    const out = v.map((x) => (typeof x === "number" ? x : typeof x === "string" ? (x === "LED" ? 25 : Number(/^(?:GP|GPIO)(\d+)$/.exec(x)?.[1] ?? NaN)) : "pin" in x ? x.pin : NaN)); return out.every(Number.isFinite) ? out : null; };
 
   const busy = new Set<unknown>(), known = new Map<Expr, Many>();
   function value(e: Expr): Many {
@@ -69,7 +80,7 @@ export function pythonPins(src: string, chip: Board["chip"] = "rp2040"): PinUse 
       case "int": return typeof e.v === "number" ? [e.v] : null;
       case "str": return [e.v];
       case "name": { const all = bindings.get(e.id); if (!all) return null; const out: Val[] = []; for (const g of all) { const v = g(); if (!v) return null; out.push(...v); } return out; }
-      case "attr": { const c = CONSTANTS[called(e) ?? ""]; return c === undefined ? null : [c]; }
+      case "attr": { const on = pi && /^board\.(?:D(\d+)|(SDA|SCL))$/.exec(called(e) ?? ""); if (on) return [{ pin: on[1] ? Number(on[1]) : on[2] === "SDA" ? 2 : 3 }]; const c = CONSTANTS[called(e) ?? ""]; return c === undefined ? null : [c]; }
       case "list": case "tuple": case "set": return e.items.length <= MOST ? [{ items: e.items.map(value) }] : null;
       case "dict": return [{ items: e.items.map((x) => value(x.value)) }];
       case "comp": { if (e.kind === "dict") return null; const v = value(e.item); return v && [{ items: v.map((x) => [x]) }]; }
@@ -107,8 +118,39 @@ export function pythonPins(src: string, chip: Board["chip"] = "rp2040"): PinUse 
   let all = true, bus: [number, number] | undefined, i2c = false;
   const add = (to: Set<number>, e: Expr | undefined, map = (n: number) => n) => { const n = e ? pinsIn(value(e)) : null; if (!n) { all = false; return; } for (const x of n) if (map(x) >= 0) to.add(map(x)); };
   const steady = (e: Expr | undefined, or?: number): number | undefined => { if (!e) return or; const v = value(e); return v?.length === 1 && typeof v[0] === "number" ? v[0] : undefined; };
+  // ---- a Raspberry Pi's libraries ----
+  const adc: AdcUse[] = [], said = new Set<number>(), modes = new Set(pi ? calls.filter((c) => called(c.fn) === "RPi.GPIO.setmode").map((c) => steady(input(c, 0, "mode"))) : []), boardMode = modes.has(10);
+  let gpio = false;
+  const legal = (n: number) => (boardMode ? gpioAt(n) ?? -1 : n);
+  const onPi = (c: Call, fn: string) => {
+    const { line } = c, zero = /^gpiozero\.(\w+)$/.exec(fn)?.[1] ?? "", own = ZERO[zero];
+    if (own) { const order = ZERO_ORDER[zero] ?? [...own[0], ...own[1]]; own.forEach((names, i) => names.forEach((n) => { const e = input(c, order.indexOf(n), n); if (e || n !== "enable") add(i ? inputs : outputs, e); })); return; }
+    if (fn.startsWith("RPi.GPIO.") && !["setmode", "setwarnings", "cleanup", "getmode"].includes(fn.slice(9))) gpio = true;
+    switch (fn) {
+      case "gpiozero.MCP3008": {
+        const pin = (n: string, or: number) => { const e = c.args.find((a) => a.name === n)?.value; return e ? pinsIn(value(e))?.[0] : or; }, [clock, mosi, miso, select] = [pin("clock_pin", 11), pin("mosi_pin", 10), pin("miso_pin", 9), pin("select_pin", 8)];
+        adc.push({ line, channel: steady(input(c, 0, "channel"), 0), pins: [clock, mosi, miso, select].some((x) => x === undefined) ? null : { clock: clock!, mosi: mosi!, miso: miso!, select: select! } }); return;
+      }
+      case "RPi.GPIO.setup": {
+        const way = value(input(c, 1, "direction") ?? c), e = input(c, 0, "channel"); for (const n of (e && pinsIn(value(e))) ?? []) said.add(n);
+        if (!way) all = false; else for (const x of new Set(way)) add(x === 0 ? outputs : inputs, e, legal);
+        return;
+      }
+      case "adafruit_dht.DHT11": case "adafruit_dht.DHT22": add(inputs, input(c, 0, "pin")); return;
+      case "smbus.SMBus": case "smbus2.SMBus": i2c = true; return;
+      case "mpu6050.mpu6050": i2c = true; devices.push({ type: "Adafruit_MPU6050", line, address: steady(input(c, 0, "address")) }); return;
+      case "luma.core.interface.serial.i2c": i2c = true; devices.push({ type: "Adafruit_SSD1306", line, address: steady(input(c, 2, "address"), 0x3c) }); return;
+      case "RPLCD.i2c.CharLCD": i2c = true; devices.push({ type: "LiquidCrystal_I2C", line, address: steady(input(c, 1, "address")) }); return;
+      case "RPLCD.gpio.CharLCD": {
+        const named = (n: string) => c.args.find((a) => a.name === n)?.value, count = named("numbering_mode"), byHeader = count && steady(count) === 10, legs = ["pin_rs", ...(named("pin_rw") && !isNone(named("pin_rw")!) ? ["pin_rw"] : []), "pin_e"].map(named), data = named("pins_data");
+        const at = (n: number) => (byHeader ? gpioAt(n) ?? -1 : n); for (const e of [...legs, data]) add(outputs, e, at);
+        const four = data ? pinsIn(value(data)) : null; devices.push({ type: "LiquidCrystal", line, pins: [...legs.map((e) => (e ? pinsIn(value(e))?.map(at)[0] : undefined)), ...(four ? four.map(at) : [undefined, undefined, undefined, undefined])] });
+      }
+    }
+  };
   for (const c of calls) {
     const { line } = c, fn = called(c.fn);
+    if (pi) { if (fn) onPi(c, fn); continue; }
     switch (fn) {
       case "machine.Pin": {
         const mode = input(c, 1, "mode");
@@ -133,5 +175,5 @@ export function pythonPins(src: string, chip: Board["chip"] = "rp2040"): PinUse 
       }
     }
   }
-  return { outputs: [...outputs], inputs: [...inputs], known: all, ...(i2c && { i2c }), ...(bus && { bus }), ...(devices.length && { devices }) };
+  return { outputs: [...outputs], inputs: [...inputs], known: all, ...(i2c && { i2c }), ...(bus && { bus }), ...(devices.length && { devices }), ...(adc.length && { adc }), ...(gpio ? { counting: boardMode ? "BOARD" as const : modes.size ? "BCM" as const : "none" as const, said: [...said] } : {}) };
 }

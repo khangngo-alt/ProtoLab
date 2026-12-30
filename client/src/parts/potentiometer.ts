@@ -6,7 +6,7 @@ const CONTACT_OHMS = 2;
 export const clamp01 = (v: unknown, fallback: number) => { const n = Number(v ?? NaN); return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback; };
 /** 0 has the middle leg at the left leg, 1 at the right leg. */
 export const turnOf = (part: Part, act: Interaction = {}) => clamp01(act.turn ?? part.props.turn, 0.5);
-const END = "One end of the resistive track. Wire one end to 5V (3.3V on a Pico or ESP32) and the other to GND.";
+const END = "One end of the resistive track. Wire one end to 5V (3.3V on a Pico, ESP32 or Raspberry Pi) and the other to GND.";
 
 export const potentiometer: PartDefinition = {
   type: "potentiometer", name: "Potentiometer", spoken: "knob", category: "Inputs",

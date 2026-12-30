@@ -123,3 +123,17 @@ test.each(["cpp", "python"] as const)("the climate alarm beeps only when it is t
   const s = start("Climate alarm", l), at = (temp: number) => { s.interact("climate1", { temp, humid: 55 }); s.advance(4600); let heard = false; for (let t = 0; t < 1000; t += 20) { s.advance(20); heard ||= "buzzer1" in s.snapshot().sounds; } const { bits } = s.snapshot().screens.screen1 as OledView; return l === "cpp" ? [heard, oledRead(bits, 0, 0, 1), oledRead(bits, 0, 10, 2).slice(0, 2), oledRead(bits, 0, 44, 2).slice(0, 2)] : [heard, petmeRead(bits, 0, 0), petmeRead(bits, 0, 12).slice(0, 2), petmeRead(bits, 0, 46).slice(0, 2)]; };
   expect(at(22)).toEqual([false, "Temperature", "22", "55"]); expect(at(33)).toEqual([true, "TOO HOT!", "33", "55"]); expect(at(20)[0]).toBe(false);
 });
+
+test("the Pi blink keeps blinking in the background", () => { const s = start("Pi blink"), lit = [500, 1000, 1000].map((ms) => { s.advance(ms); return s.snapshot().leds.led1.brightness > 0.3; }); expect(lit).toEqual([true, false, true]); });
+test("the Pi traffic light stops the cars for a press, then lets them go", () => {
+  const s = start("Pi traffic light"), lit = () => { const { leds } = s.snapshot(); return ["red", "yellow", "green"].filter((c) => leds[c].brightness > 0.2).join(); };
+  s.advance(5000); expect(lit()).toBe("green"); s.interact("button1", { pressed: true }); s.advance(100); s.interact("button1", { pressed: false }); expect(lit()).toBe("yellow"); s.advance(1200); expect(lit()).toBe("red"); s.advance(3000); expect(lit()).toBe("green");
+});
+test("the Pi parking helper beeps faster up close, and its divider keeps every pin alive", () => {
+  const s = start("Pi parking helper"), beeps = (cm: number) => { s.interact("sonar1", { cm }); s.advance(1500); let n = 0, was = false, on = 0; for (let t = 0; t < 2000; t += 10) { s.advance(10); const now = "buzzer1" in s.snapshot().sounds; if (now && !was) n++; if (now) on++; was = now; } return on === 200 ? Infinity : n; };
+  const [far, mid, near, touching] = [300, 80, 20, 5].map(beeps); expect(far).toBe(0); expect(mid).toBeGreaterThan(1); expect(near).toBeGreaterThan(mid * 2); expect(touching).toBe(Infinity); expect(s.snapshot().dead).toEqual([]);
+});
+test("the Pi knob dimmer follows its knob through the chip", () => {
+  const s = start("Pi knob dimmer"), at = (turn: number) => { s.interact("knob1", { turn }); s.takeSerial(); s.advance(200); return [s.snapshot().leds.led1.brightness, Number(s.takeSerial().trim().split("\n").at(-1))]; }, [a, b, c] = [0, 0.5, 1].map(at);
+  expect(a).toEqual([0, 0]); expect(b[0]).toBeGreaterThan(0.1); expect(b[1]).toBeCloseTo(511, -1); expect(c[0]).toBeGreaterThan(b[0] + 0.05); expect(c[1]).toBe(1023);
+});

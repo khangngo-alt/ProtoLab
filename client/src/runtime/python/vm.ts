@@ -4,7 +4,7 @@ import { BUILTINS, METHODS_OF } from "./builtins";
 import type { Code, Program, Step } from "./compile";
 import { plain } from "./compile";
 import {
-  binary, Bound, Class, compare, delItem, Dict, ERRORS, format, Func, getItem, Instance, iterate, Iter, List, listOf, makeError, Module, Native, PyError, PySet, raise, repr, setItem, Slice, str, Super, Thing, truth, Tuple, typeName, aType, unary,
+  binary, Bound, Class, compare, delItem, Dict, digits, ERRORS, format, Func, getItem, Instance, iterate, Iter, List, listOf, makeError, Module, Native, PyError, PySet, raise, repr, setItem, Slice, str, Super, Thing, truth, Tuple, typeName, aType, unary,
   type Caller, type Cell, type Method, type V,
 } from "./objects";
 
@@ -26,6 +26,8 @@ interface Frame {
   /** Started by an interrupt or a timer, so its errors aren't the main program's to catch. */
   irq?: boolean;
 }
+/** What makes one board's Python different from another's. */
+export interface Flavour { /** Keeps about 7 digits of a decimal number, as small chips do. */ single: boolean; /** What to import for a name that isn't there, such as LED. */ find?(name: string): string | undefined; /** Runs once, when the program reaches its end. */ ended?(): void }
 /** How the machine reaches libraries. Null when there is none by that name. */
 export type Libraries = (name: string, vm: Machine) => Module | null;
 
@@ -46,11 +48,12 @@ export class Machine implements Caller, Runner {
   private readonly calls: { fn: V; args: V[] }[] = [];
   private busy = false;
   private inner = 0;
+  private over = false;
   /** Timers, each with when it goes off next. */
   readonly alarms = new Set<{ at: number; ring(): void }>();
   private nextAlarm = Infinity;
 
-  constructor(private readonly prog: Program, private readonly libraries: Libraries, start = 0, /** Functions tied to this board, such as print. */ own: Record<string, V> = {}) {
+  constructor(private readonly prog: Program, private readonly libraries: Libraries, start = 0, /** Functions tied to this board, such as print. */ own: Record<string, V> = {}, private readonly flavour: Flavour = { single: digits.single }) {
     this.builtins = { ...BUILTINS, ...own };
     this.time = this.wakeAt = start;
     this.globals = new Array(prog.globals.length).fill(undefined);
@@ -70,6 +73,7 @@ export class Machine implements Caller, Runner {
 
   run(until: number) {
     this.stop = until;
+    digits.single = this.flavour.single;
     while (this.time < this.stop) {
       if (this.time >= this.nextAlarm) { for (const a of [...this.alarms]) if (a.at <= this.time) a.ring(); this.schedule(); }
       if (this.calls.length && !this.busy) this.serve();
@@ -79,6 +83,7 @@ export class Machine implements Caller, Runner {
         if (v !== undefined) { this.waiting = null; this.guard(() => { this.stack[this.stack.length - 1] = this.answer(v); }); this.answer = (x) => x; }
         continue;
       }
+      if (!this.frames.length && !this.over) { this.over = true; if (this.flavour.ended) { this.alarms.clear(); this.calls.length = 0; this.flavour.ended(); this.schedule(); } }
       if (!this.frames.length) { this.time = Math.min(this.stop, Math.max(this.time, this.nextAlarm)); continue; }
       this.step();
     }
@@ -189,6 +194,8 @@ export class Machine implements Caller, Runner {
   // ---- names and attributes ----
   private missing(name: string): never {
     const said = plain(name), all = [...this.prog.globals.filter((_, i) => this.globals[i] !== undefined), ...Object.keys(this.builtins)], low = said.toLowerCase();
+    const found = this.flavour.find?.(said);
+    if (found) return raise("NameError", `name '${said}' isn't defined`, `There is nothing called "${said}" yet. Put "${found}" at the top.`);
     const libs = ["machine", "time", "random", "math", "Pin", "PWM", "ADC", "I2C"], fix = ({ true: "True", false: "False", none: "None", null: "None", nil: "None" } as Record<string, string>)[low];
     const near = all.find((n) => n.toLowerCase() === low) ?? all.find((n) => n.length > 3 && distance(n.toLowerCase(), low) === 1);
     return raise("NameError", `name '${said}' isn't defined`, fix ? `Python writes this as ${fix}, with a capital letter`
@@ -200,6 +207,8 @@ export class Machine implements Caller, Runner {
   attribute(of: V, name: string): V {
     const v = this.lookup(of, name);
     if (v !== undefined) return v;
+    if (of instanceof Module && of.absent[name]) return raise("AttributeError", `'module' object has no attribute '${name}'`, of.absent[name]);
+    if (name === "__enter__") return raise("AttributeError", `'${typeName(of)}' object has no attribute '__enter__'`, `with only works on something that opens and closes, and this is ${aType(of)}`);
     const what = of instanceof Module ? `The ${of.name} library` : aType(of)[0].toUpperCase() + aType(of).slice(1), names = this.namesOf(of), near = names.find((n) => n.toLowerCase() === name.toLowerCase()) ?? names.find((n) => n.length > 2 && distance(n, name) === 1);
     return raise("AttributeError", of instanceof Module ? `'module' object has no attribute '${name}'` : `'${typeName(of)}' object has no attribute '${name}'`, `${of === null ? "This is None, which" : what} has no "${name}".${near ? ` Did you mean "${near}"?` : of instanceof Module ? " ProtoLab may not have it yet." : ""}`);
   }
@@ -344,7 +353,7 @@ export class Machine implements Caller, Runner {
         return;
       }
       case "import": { let m: V = this.module((i.a as string).split(".")[0]); if (!i.b) for (const p of (i.a as string).split(".").slice(1)) m = this.attribute(m, p); st.push(m); return; }
-      case "from": { const m = this.module(i.a as string), v = m.items[i.b as string]; if (v === undefined) { const near = Object.keys(m.items).find((n) => n.toLowerCase() === (i.b as string).toLowerCase() || distance(n, i.b as string) === 1); raise("ImportError", `can't import name ${String(i.b)}`, `The ${m.name} library has no "${String(i.b)}".${near ? ` Did you mean "${near}"?` : " ProtoLab may not have it yet."}`); } st.push(v); return; }
+      case "from": { const m = this.module(i.a as string), v = m.items[i.b as string]; if (v === undefined) { if (m.absent[i.b as string]) raise("ImportError", `can't import name ${i.b}`, m.absent[i.b as string]); const near = Object.keys(m.items).find((n) => n.toLowerCase() === (i.b as string).toLowerCase() || distance(n, i.b as string) === 1); raise("ImportError", `can't import name ${String(i.b)}`, `The ${m.name} library has no "${String(i.b)}".${near ? ` Did you mean "${near}"?` : " ProtoLab may not have it yet."}`); } st.push(v); return; }
       case "try": f.tries.push({ to: i.a as number, depth: st.length, held: f.held.length }); return;
       case "endtry": f.tries.pop(); return;
       case "matches": {

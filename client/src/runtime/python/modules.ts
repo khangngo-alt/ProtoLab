@@ -11,6 +11,7 @@ import {
   aType, Bytes, bytesFrom, Class, flt, int, isInt, List, makeError, Module, Native, ERRORS, PyError, raise, real, size, getItem, str, Thing, truth, Tuple,
   type Caller, type Method, type Run, type V,
 } from "./objects";
+import { piPython, type SpiPins } from "./pi";
 import { Machine } from "./vm";
 
 /** The board, as seen by running Python. Pins go by the number after GP or GPIO, and times are microseconds. */
@@ -31,6 +32,8 @@ export interface BoardHardware extends Hardware {
   /** Bytes typed into the Serial monitor that nobody has read. */
   typed(): number[];
   dht(pin: number, kind: "DHT11" | "DHT22"): number[] | null;
+  /** What an MCP3008 on these pins says about one of its channels, from 0 to 1023. */
+  mcp(pins: SpiPins, channel: number): number;
   report(f: Omit<Finding, "wires" | "parts">): void;
 }
 
@@ -458,8 +461,10 @@ const ABSENT: Record<string, string> = { network: "Wi-Fi isn't part of this boar
 const ON_ESP: Record<string, string> = { network: "Wi-Fi isn't in ProtoLab yet. Everything on the pins works", bluetooth: "Bluetooth isn't in ProtoLab yet", socket: "Wi-Fi isn't in ProtoLab yet", urequests: "Wi-Fi isn't in ProtoLab yet", requests: "Wi-Fi isn't in ProtoLab yet", espnow: "ESP-NOW isn't in ProtoLab yet", esp32: "ProtoLab doesn't have the ESP32's sleep and memory tools yet", esp: "ProtoLab doesn't have the ESP32's sleep and memory tools yet", rp2: "That library is for the Raspberry Pi Pico" };
 
 const names = new Map<string, string[]>();
+let piNames: ReturnType<typeof piPython> | null = null;
 /** What `from library import *` brings in. */
 export function exportsOf(module: string, chip: Board["chip"] = "rp2040"): string[] {
+  if (chip === "bcm2711") { if (!names.has("pi")) { names.set("pi", []); piNames = piPython(null as never, libraries(null as never, false)); } return piNames!.names(module); }
   if (!names.size) for (const c of ["rp2040", "esp32"]) { const all = libraries(null as never, c === "esp32"); for (const k in all) names.set(`${c} ${k}`, Object.keys(all[k]())); }
   return names.get(`${chip} ${ALIAS[module] ?? module}`) ?? [];
 }
@@ -473,10 +478,11 @@ export function onBoard(program: Program, hw: BoardHardware, at: number): Machin
     return null;
   });
   const input = fn("input", (args, _n, vm) => { need("input", args, 0, 1); if (args.length) hw.print(str(args[0], vm)); const m = vm as Machine, rx = hw.typed(); let text = ""; m.waiting = (until) => { const i = rx.findIndex((b) => b === 10 || b === 13); if (i < 0) { m.time = until; return; } text = new TextDecoder().decode(new Uint8Array(rx.splice(0, i))); rx.shift(); if (rx[0] === 10) rx.shift(); return 1; }; m.answer = () => text; return null; });
+  if (hw.board.chip === "bcm2711") { const pi = piPython(hw, all); return new Machine(program, pi.module, at, { print, input }, { single: false, find: pi.find, ended: pi.ended }); }
   return new Machine(program, (name) => {
     const key = ALIAS[name] ?? name, items = Object.hasOwn(all, key) ? all[key]() : null;
     if (!items && Object.hasOwn(absent, name)) raise("ImportError", `no module named '${name}'`, `${absent[name]}.`);
     if (items && COPIED[key]) hw.report({ rule: "library-file", severity: "info", title: `${key} isn't built into ${aBoard(hw.board).toLowerCase().replace(hw.board.short.toLowerCase(), hw.board.short)}`, message: `It works here straight away. On a real one, first save ${COPIED[key]} onto the board. In Thonny: open the file, then File, Save as, ${esp ? "MicroPython device" : "Raspberry Pi Pico"}.` });
     return items && new Module(name, items);
-  }, at, { print, input });
+  }, at, { print, input }, { single: true });
 }

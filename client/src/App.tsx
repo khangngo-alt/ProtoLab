@@ -14,7 +14,8 @@ export function App() {
   if (status === "loading") return <Loading />;
   const signedIn = status !== "out";
   return (
-    <BrowserRouter>
+    // As a low-priority update, leaving a project would wait up to 5 s behind a running simulation.
+    <BrowserRouter useTransitions={false}>
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/login" element={status === "user" ? <Navigate to="/" replace /> : <AuthPage />} />

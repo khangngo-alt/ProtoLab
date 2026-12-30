@@ -35,7 +35,22 @@ while True:
 /** The same two programs for an ESP32, whose own LED is on GPIO2. */
 const BLINK_ESP = BLINK_CODE.replace("Blink: pin 13", "Blink: the blue LED (GPIO2)").replace("void setup", "const int LED = 2;\n\nvoid setup").replaceAll("(13,", "(LED,").replace("9600", "115200");
 const BLINK_ESP_PYTHON = BLINK_PYTHON.replace("the Pico's own LED", "the blue LED (GPIO2)").replace('"LED"', "2");
-const STARTERS: Record<Board["chip"], Partial<Record<Language, string>>> = { avr: { cpp: BLINK_CODE }, rp2040: { python: BLINK_PYTHON }, esp32: { cpp: BLINK_ESP, python: BLINK_ESP_PYTHON } };
+/** A Raspberry Pi has no LED of its own for code to use, so its first program blinks one on GPIO17. */
+const BLINK_PI = `# Blink: an LED on GPIO17 on for 1 s, then off for 1 s.
+from gpiozero import LED
+from time import sleep
+
+led = LED(17)
+
+while True:
+    led.on()
+    print("on")
+    sleep(1)
+    led.off()
+    print("off")
+    sleep(1)
+`;
+const STARTERS: Record<Board["chip"], Partial<Record<Language, string>>> = { avr: { cpp: BLINK_CODE }, rp2040: { python: BLINK_PYTHON }, esp32: { cpp: BLINK_ESP, python: BLINK_ESP_PYTHON }, bcm2711: { python: BLINK_PI } };
 const untouched = new Set(Object.values(STARTERS).flatMap((s) => Object.values(s)));
 /** Every program a new project can start with. */
 export const isStarter = (code: string) => untouched.has(code);
@@ -45,7 +60,7 @@ const file = (content: string): ProjectDoc["files"] => [{ name: "sketch.ino", la
 export const starter = (board: Board, language = board.language): ProjectDoc["files"][number] => ({ name: language === "python" ? "main.py" : "sketch.ino", language, content: STARTERS[board.chip][language]! });
 
 /** Small boards start out pushed into the breadboard, across its gap. */
-const START: Record<string, [id: string, x: number, y: number]> = { "arduino-uno": ["uno", 0, 0], "arduino-nano": ["nano", -1, -18], "raspberry-pi-pico": ["pico", -1, -19], "esp32-devkit": ["esp32", -1, -20] };
+const START: Record<string, [id: string, x: number, y: number]> = { "arduino-uno": ["uno", 0, 0], "arduino-nano": ["nano", -1, -18], "raspberry-pi-pico": ["pico", -1, -19], "esp32-devkit": ["esp32", -1, -20], "raspberry-pi-4": ["pi", 0, 0] };
 export function newProjectDoc(board = "arduino-uno"): ProjectDoc {
   const [id, x, y] = START[board];
   return { version: 1, wires: [], files: [starter(boardSpec(board)!)], parts: [part(id, board, x, y), part("breadboard", "breadboard-half", -3, -26)] };

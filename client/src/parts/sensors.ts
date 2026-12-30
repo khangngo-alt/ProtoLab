@@ -15,7 +15,7 @@ export const ultrasonic: PartDefinition = {
   keywords: ["ultrasonic", "distance", "hc-sr04", "sonar", "echo", "range", "sensor"],
   pins: [
     VCC("5V, 15 mA"), { name: "TRIG", x: 1, y: 0, label: "Trig", rating: "5V signal", about: "Input. Hold it HIGH for 10 microseconds to send a ping. Wire it to an output pin." },
-    { name: "ECHO", x: 2, y: 0, label: "Echo", rating: "5V signal", about: "Output. Stays HIGH for as long as the sound was travelling. Read it with pulseIn(), or time_pulse_us() in Python. Pico and ESP32 pins only take 3.3V, so there it needs two resistors in between." },
+    { name: "ECHO", x: 2, y: 0, label: "Echo", rating: "5V signal", about: "Output. Stays HIGH for as long as the sound was travelling. Read it with pulseIn(), or time_pulse_us() in Python. Pico, ESP32 and Raspberry Pi pins only take 3.3V, so there it needs two resistors in between." },
     { name: "GND", x: 3, y: 0, rating: "0V", about: "Wire it to GND." },
   ],
   box: { x: -5.5, y: -7.4, w: 14, h: 7.8 },
@@ -33,7 +33,7 @@ export const dht: PartDefinition = {
   summary: "Measures temperature and humidity. Read it with the DHT library, at most once every 2 seconds. The blue one is a DHT11, the white one a DHT22.",
   keywords: ["dht11", "dht22", "temperature", "humidity", "climate", "weather", "sensor"],
   pins: [
-    VCC("3.3-5V", "Power for the sensor. Wire it to 5V, or to 3.3V on a Pico or ESP32."), { name: "DATA", x: 1, y: 0, label: "Data", rating: "Same voltage as VCC", about: "Carries both readings. A 10 kΩ resistor from here to VCC keeps long wires reliable." },
+    VCC("3.3-5V", "Power for the sensor. Wire it to 5V, or to 3.3V on a Pico, ESP32 or Raspberry Pi."), { name: "DATA", x: 1, y: 0, label: "Data", rating: "Same voltage as VCC", about: "Carries both readings. A 10 kΩ resistor from here to VCC keeps long wires reliable." },
     { name: "NC", x: 2, y: 0, label: "Not used", about: "Not connected to anything inside. Leave it empty." }, { name: "GND", x: 3, y: 0, rating: "0V", about: "Wire it to GND." },
   ],
   box: { x: -1.4, y: -7.4, w: 5.8, h: 7.8 },

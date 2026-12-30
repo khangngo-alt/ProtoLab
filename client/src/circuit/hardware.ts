@@ -5,7 +5,9 @@ import { dhtKind } from "../parts/sensors";
 import { buildNetlist, type Netlist } from "./netlist";
 import { specOf } from "./board";
 import { netsInUse, tryPins, type Trial } from "./rules";
-import { pinBehind, readAt } from "./partChecks";
+import { analogSpots, pinBehind, readAt } from "./partChecks";
+import { mcpPins } from "./piChecks";
+import type { SpiPins } from "../runtime/python/pi";
 import { i2cAddress, wiredBus } from "./screenChecks";
 import { solveDoc } from "./solveDoc";
 
@@ -32,7 +34,7 @@ export function pinsFeeling(doc: ProjectDoc, net: Netlist, board: string, button
 export interface Lamp { id: string; color: string; pin: number; /** The pin as written on the board, on boards where that isn't just the number. */ at?: string; /** The level that lights it. */ on: 0 | 1 }
 export interface Button { id: string; pin: number; mode: InputMode; pressed: 0 | 1 }
 /** A knob or light sensor on an analog pin. */
-export interface Dial { id: string; kind: "knob" | "ldr"; pin: number; /** The reading goes up as it is turned right, or as light gets brighter. */ rising: boolean; /** The reading between a dim room and a normal one. */ limit: number }
+export interface Dial { id: string; kind: "knob" | "ldr"; pin: number; /** The analog chip's leg, on a board that measures through one. `pin` is then the channel. */ at?: string; /** The reading goes up as it is turned right, or as light gets brighter. */ rising: boolean; /** The reading between a dim room and a normal one. */ limit: number }
 export interface Buzzer { id: string; pin: number; active: boolean; /** The level that powers it. */ on: 0 | 1 }
 export interface Rgb { id: string; pins: Record<"red" | "green" | "blue", number>; on: 0 | 1 }
 export interface Digit { id: string; pins: Record<string, number>; on: 0 | 1 }
@@ -47,7 +49,7 @@ export interface ScreenRig { id: string; kind: "lcd-i2c" | "lcd" | "oled"; addre
 /** A touch pad on a pin that can feel it. */
 export interface PadRig { id: string; pin: number }
 export interface TiltRig { id: string; address: number }
-export interface Rig { board: Board; /** The pins the I2C parts share. */ bus: [sda: string, scl: string]; screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[]; pads: PadRig[] }
+export interface Rig { board: Board; /** The pins an analog chip's data legs are wired to. */ spi?: SpiPins; /** The pins the I2C parts share. */ bus: [sda: string, scl: string]; screens: ScreenRig[]; tilts: TiltRig[]; servos: Servo[]; motors: MotorDrive[]; sonars: Sonar[]; climates: Climate[]; motions: MotionSensor[]; lamps: Lamp[]; buttons: Button[]; /** `pressed` is what the pin reads with the switch slid right. */ switches: Button[]; dials: Dial[]; buzzers: Buzzer[]; rgbs: Rgb[]; digits: Digit[]; pads: PadRig[] }
 
 /** What a sketch could control on this bench. Parts no pin can switch or sense are left out. */
 export function readRig(doc: ProjectDoc): Rig {
@@ -82,6 +84,8 @@ export function readRig(doc: ProjectDoc): Rig {
     }
     return levels.size === 1 && new Set(Object.values(pins)).size === names.length ? { pins, on: [...levels][0] } : null;
   };
+  const spots = analogSpots(doc), viaChip = !spec.analog.length, chip = viaChip ? spots[0]?.ref.part : undefined;
+  if (chip) { const s = solveDoc(doc, {}, net), v = (a: string, b: string) => s.voltage(chip, a) - s.voltage(chip, b), pins = mcpPins(doc, net, chip); if (pins && v("VDD", "DGND") > 2.7 && v("VREF", "AGND") > 2.7) rig.spi = pins; }
   for (const p of doc.parts) switch (p.type) {
     case "slide-switch": {
       const [f] = pinsFeeling(doc, net, board, p.id, { side: 1 }, { side: 0 });
@@ -90,10 +94,11 @@ export function readRig(doc: ProjectDoc): Rig {
     }
     case "potentiometer": case "ldr": {
       const kind = p.type === "ldr" ? "ldr" : "knob", key = kind === "ldr" ? "light" : "turn";
-      for (const name of spec.analog) {
-        const at = (v: number) => readAt(doc, net, name, { [p.id]: { [key]: v } }) ?? 0, low = at(0), high = at(1);
+      if (viaChip && !rig.spi) break;
+      for (const { ref, name, number } of spots) {
+        const at = (v: number) => readAt(doc, net, ref, { [p.id]: { [key]: v } }) ?? 0, low = at(0), high = at(1);
         if (Math.abs(high - low) < 0.3) continue;
-        rig.dials.push({ id: p.id, kind, pin: numberOf(name), rising: high > low, limit: Math.round(((at(0.15) + at(0.5)) / 2) * spec.reading) });
+        rig.dials.push({ id: p.id, kind, pin: number, ...(viaChip && { at: name }), rising: high > low, limit: Math.round(((at(0.15) + at(0.5)) / 2) * spec.reading) });
         break;
       }
       break;

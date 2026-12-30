@@ -210,6 +210,7 @@ export const motionParts = (g: Motion): string[] => ["servo", "motor", "dial", "
 /** Something about the wiring that would stop this job working, in words. Null when it's fine. */
 export function motionBlocked(g: Motion, rig: Rig): string | null {
   if (g.do !== "throttle" && !(g.do === "spin" && Math.abs(g.speed) % 100)) return null;
+  if (rig.board.chip === "bcm2711") return null; // gpiozero sets the speed on the two IN pins, which any pin can do
   const m = rig.motors.find((x) => x.id === g.motor)!;
   const { pwm, nameOf, chip } = rig.board, which = chip === "rp2040" ? "any free GP pin" : chip === "esp32" ? "a free pin such as GPIO25" : "pin 3, 5, 6, 9, 10 or 11";
   if (m.jumper) return `Setting the speed is ENA's job, and the driver's ${m.side} jumper is holding it at full speed. Click the driver, set the ${m.side} jumper to Off, and wire ${m.side} to ${which}. Then ask me again.`;

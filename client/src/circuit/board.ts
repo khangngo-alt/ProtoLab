@@ -13,8 +13,8 @@ export function runs(board: Board, language: Language | undefined): Board {
 /** The board on the bench, in the language its code is written in. Without one, advice is written for an Uno. */
 export const specOf = (doc: { parts: Part[]; files?: { language: Language }[] }): Board => runs(boardSpec(boardPart(doc)?.type) ?? boardSpec("arduino-uno")!, doc.files?.[0]?.language);
 /** How a pin is called in a sentence. */
-export const pinLabel = (pin: string) => pin.replace(/^D(\d+)$/, "pin $1").replace(/^GND\d$/, "GND").replace("3V3", "3.3V").replace("VBUS", "VBUS (5V)");
-export const isRail = (board: Board, pin: string) => pin === "3V3" || Object.values(board.rails).includes(pin);
+export const pinLabel = (pin: string) => pin.replace(/^D(\d+)$/, "pin $1").replace(/^GND\d$/, "GND").replace("3V3", "3.3V").replace("VBUS", "VBUS (5V)").replace(/^(5V|3.3V)_2$/, "$1");
+export const isRail = (board: Board, pin: string) => /^(3V3|5V)(_2)?$/.test(pin) || Object.values(board.rails).includes(pin);
 /** The board pin that should power a part: the signal voltage when that's enough, or else 5V. */
 export const feedOf = (board: Board, def: PartDefinition): string => (board.vcc >= (def.power?.min ?? 0) ? board.rails.signal : board.rails.five);
 /** "A0 to A5" */
@@ -34,5 +34,6 @@ export function pinRuns(numbers: number[]): string {
 export function noPin(b: Board, n: number): string {
   if (b.chip === "rp2040") return `A Pico has no pin ${n} you can use. Its pins are GP0 to GP22 and GP26 to GP28, and the number is the one after GP, not the position on the board.`;
   if (b.chip === "esp32") return `${n === 0 ? "GPIO0 is the BOOT button, and this board has no pin for it." : n > 5 && n < 12 ? `GPIO${n} is busy running the board's own memory, so it can't be used.` : `An ESP32 has no GPIO${n} you can use.`} Use ${pinRuns(b.io.map(b.numberOf))}.`;
+  if (b.chip === "bcm2711") return `${n === 0 || n === 1 ? `GPIO${n} is kept for add-on boards.` : `A Raspberry Pi has no GPIO${n}.`} Use GPIO2 to GPIO27. The number is the one after GPIO, not the position on the header.`;
   return `${aBoard(b)} has no pin ${n > 13 && n < 22 ? b.nameOf(n) : n}. Use 0 to 13, or A0 to ${b.io.at(-1)}.`;
 }

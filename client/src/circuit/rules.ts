@@ -1,10 +1,11 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { LED_MAX_A } from "../parts/led";
 import type { PinStates } from "../parts/types";
-import { boardSpec, defOf, isSmall } from "../parts/registry";
+import { boardPart, boardSpec, defOf, isSmall } from "../parts/registry";
 import { isRail, pinLabel, specOf } from "./board";
 import { pinsOf } from "./codePins";
 import { checkPins } from "./espChecks";
+import { checkDialect, checkPi } from "./piChecks";
 import { checkParts, isJoined, travel } from "./partChecks";
 import { checkVolts } from "./voltChecks";
 import { buildNetlist, type Netlist } from "./netlist";
@@ -15,7 +16,8 @@ export interface Finding {
     | "analog-only" | "input-only" | "no-pull" | "adc-range" | "adc-wifi" | "ledc-limit" | "ledc-not-attached" | "touch-loaded" | "touch-pin" | "boot-pin" | "knob-short" | "knob-middle" | "knob-end" | "switch-short" | "switch-middle" | "cap-reversed" | "cap-overvoltage" | "light-stuck" | "common-open" | "common-wrong" | "buzzer-reversed" | "buzzer-steady"
     | "supply-overload" | "motor-on-pin" | "motor-on-board" | "part-unpowered" | "part-undervolt" | "part-overvolt" | "part-backwards" | "ground-apart" | "echo-swapped" | "jumper-on" | "servo-pwm" | "dht-type" | "dht-fast" | "dht-pullup" | "pir-warming"
     | "oled-not-sent" | "not-begun" | "wire-not-started" | "i2c-swapped" | "i2c-pins" | "i2c-open" | "i2c-address" | "i2c-shared" | "i2c-busy" | "lcd-rw" | "lcd-contrast" | "lcd-pins" | "lcd-println"
-    | "not-output" | "pwm-shared" | "library-file" | "lcd-size" | "pin-overvolt" | "pin-damaged" | "signal-weak";
+    | "not-output" | "pwm-shared" | "library-file" | "lcd-size" | "pin-overvolt" | "pin-damaged" | "signal-weak"
+    | "callback-none" | "no-echo" | "program-ended" | "mcp-silent" | "mcp-power" | "mcp-wires" | "no-analog" | "pin-numbering" | "wrong-python" | "pins-together";
   severity: "danger" | "warning" | "info";
   title: string;
   message: string;
@@ -114,7 +116,7 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
         if (/^GND|^IOREF$/.test(name) || (v <= max && v >= -0.5 && !forced)) continue;
         found.push(v < -0.5
           ? { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `The power going into ${label} is backwards`, message: `The + and - of ${source} are swapped, so ${label} gets a negative voltage. That can destroy the board. Swap the two wires.`, measured: `${v.toFixed(1)} V on ${label}.` }
-          : { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `${src.el.volts} V is too much for ${label}`, message: `${upper(label)} connects straight to the chip, which only survives about ${name === "3V3" ? "3.3" : isRail(spec, name) ? "5" : spec.vcc} V. ${upper(source)} supplies ${src.el.volts} V. ${name !== "5V" ? "Use a voltage divider, or a lower supply." : "Bigger supplies go into VIN, where the board steps the voltage down safely."}` });
+          : { rule: "overvoltage", severity: "danger", parts: [board.id], wires: [], volts: src.el.volts, title: `${src.el.volts} V is too much for ${label}`, message: `${upper(label)} connects straight to the chip, which only survives about ${name === "3V3" ? "3.3" : isRail(spec, name) ? "5" : spec.vcc} V. ${upper(source)} supplies ${src.el.volts} V. ${name !== "5V" || spec.rails.outside !== "VIN" ? "Use a voltage divider, or a lower supply." : "Bigger supplies go into VIN, where the board steps the voltage down safely."}` });
         break;
       }
     }
@@ -174,8 +176,15 @@ export function inspect(doc: ProjectDoc, s: Solution): Finding[] {
       rule: "pin-overcurrent", severity: danger ? "danger" : "warning", parts: [e.part], wires: [],
       title: `Too much current through ${pin}`,
       message: `A pin is a signal, not a power supply. ${danger ? "This is past the chip's absolute limit and can permanently damage the pin." : "It works, but it is more than the chip is meant to give all day."} Add resistance to the path, or switch the load with a transistor.`,
-      measured: `${mA(amps)} through ${pin}; ${mA(spec.amps.good)} recommended, ${mA(spec.amps.most)} absolute maximum${spec.chip === "rp2040" ? " for all pins together" : ""}.`,
+      measured: `${mA(amps)} through ${pin}; ${mA(spec.amps.good)} recommended, ${mA(spec.amps.most)} absolute maximum${spec.chip === "rp2040" || spec.chip === "bcm2711" ? " for all pins together" : ""}.`,
     });
+  });
+  // These two chips also have a limit for everything their pins give at the same moment.
+  const giving = s.elements.flatMap((e, k) => (e.el.kind === "V" && e.el.role === "io" && s.amps[k] > 0.0005 ? [s.amps[k]] : [])), total = giving.reduce((a, x) => a + x, 0);
+  if ((spec.chip === "rp2040" || spec.chip === "bcm2711") && giving.length > 1 && total > spec.amps.most && !found.length) found.push({
+    rule: "pins-together", severity: "warning", parts: [boardPart(doc)!.id], wires: [], title: "Your pins are giving too much between them",
+    message: `Each pin is fine by itself, but all the pins of a ${spec.short} share about ${mA(spec.amps.most)}. Use bigger resistors, such as 470 Ω for each LED, or have fewer things on at once.`,
+    measured: `${mA(total)} from ${giving.length} pins at the same moment; about ${mA(spec.amps.most)} is the limit.`,
   });
   return found;
 }
@@ -264,6 +273,7 @@ export function checkCircuit(doc: ProjectDoc, act: CircuitState["act"] = {}, net
     });
   }
   for (const f of checkParts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
+  for (const f of [...checkDialect(doc), ...checkPi(doc, net)]) all.set(`${f.rule}:${f.parts}`, f);
   for (const f of checkPins(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   if (![...all.values()].some((f) => f.rule === "overvoltage" || f.rule.endsWith("-short") || f.rule === "short-circuit")) for (const f of checkVolts(doc, net)) all.set(`${f.rule}:${f.parts}`, f);
   return [...all.values()];

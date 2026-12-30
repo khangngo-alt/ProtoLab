@@ -9,18 +9,20 @@ import { potentiometer } from "./potentiometer";
 import { slideSwitch } from "./slideSwitch";
 import { dcMotor, l298n, servo } from "./motors";
 import { dht, pir, ultrasonic } from "./sensors";
+import { mcp3008 } from "./mcp3008";
 import { lcd1602, lcdI2c, mpu6050, oled } from "./screens";
 import { battery9v, benchSupply } from "./power";
 import { resistor } from "./resistor";
 import type { Part } from "@protolab/shared";
 import { nano } from "./nano";
 import { esp32 } from "./esp32";
+import { pi4 } from "./pi4";
 import { pico } from "./pico";
 import { touchPad } from "./touchPad";
 import type { Board, PartDefinition } from "./types";
 import { uno } from "./uno";
 
-export const PARTS: PartDefinition[] = [uno, nano, pico, esp32, battery9v, benchSupply, breadboardHalf, breadboardFull, resistor, capacitor, pushbutton, touchPad, slideSwitch, potentiometer, ldr, ultrasonic, dht, pir, mpu6050, led, rgbLed, sevenSegment, activeBuzzer, passiveBuzzer, servo, dcMotor, l298n, lcdI2c, lcd1602, oled];
+export const PARTS: PartDefinition[] = [uno, nano, pico, esp32, pi4, battery9v, benchSupply, breadboardHalf, breadboardFull, resistor, capacitor, pushbutton, touchPad, slideSwitch, potentiometer, ldr, mcp3008, ultrasonic, dht, pir, mpu6050, led, rgbLed, sevenSegment, activeBuzzer, passiveBuzzer, servo, dcMotor, l298n, lcdI2c, lcd1602, oled];
 const byType = new Map(PARTS.map((p) => [p.type, p]));
 export const findDef = (type: string): PartDefinition | undefined => byType.get(type);
 export function defOf(type: string): PartDefinition {

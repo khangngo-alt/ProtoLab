@@ -698,3 +698,37 @@ for i in range(1, 4): print(" ".join(f"{i * j:2}" for j in range(1, 5)))
 print(abs(-0.5), min(1, 0.5), max(1, 1.0), max(2.5, 2), min(-1, -1.5), sum([0.5] * 4))
 ### rounding large whole numbers
 print(round(-64411981484780657926, -1), round(150, -2), round(250, -2), round(-150, -2), round(1255, -1), round(99, -3))
+### with opens and closes in order
+class Door:
+    def __init__(self, name): self.name = name
+    def __enter__(self):
+        print("open", self.name)
+        return self
+    def __exit__(self, kind, value, trace):
+        print("close", self.name, kind is None)
+with Door("a") as a, Door("b") as b: print(a.name + b.name)
+### with closes after a mistake and can swallow it
+class Guard:
+    def __init__(self, quiet): self.quiet = quiet
+    def __enter__(self): return 7
+    def __exit__(self, kind, value, trace):
+        print("exit", value)
+        return self.quiet
+with Guard(True) as n: raise ValueError(f"bad {n}")
+print("went on")
+try:
+    with Guard(False): [][0]
+except IndexError: print("passed on")
+### with closes on return, break and continue
+class Lamp:
+    def __enter__(self): print("on")
+    def __exit__(self, *_): print("off")
+def f():
+    with Lamp(): return "answer"
+print(f())
+for i in range(4):
+    with Lamp():
+        if i == 0: continue
+        if i == 2: break
+        print("body", i)
+print("end", i)

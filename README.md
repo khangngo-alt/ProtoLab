@@ -1,6 +1,6 @@
 # ProtoLab
 
-A browser lab for beginner engineering students. Wire an Arduino, a Raspberry Pi Pico or an ESP32 to parts on a breadboard, run real code on it, and find out what's wrong before anything burns.
+A browser lab for beginner engineering students. Wire an Arduino, a Raspberry Pi Pico, an ESP32 or a Raspberry Pi 4 to parts on a breadboard, run real code on it, and find out what's wrong before anything burns.
 
 ## Run it
 
@@ -13,9 +13,9 @@ npm run dev
 
 Open http://localhost:5173. The first run creates a local SQLite database and a random signing secret in `server/.env`. No accounts, keys or internet connection are needed after installing.
 
-## What works today (milestones 1 to 3, the Pico and the ESP32)
+## What works today (milestones 1 to 4)
 
-- A dashboard with a picture of every circuit, rename, duplicate, delete, and twenty-five ready-made templates marked Beginner, Intermediate or Advanced
+- A dashboard with a picture of every circuit, rename, duplicate, delete, and twenty-nine ready-made templates marked Beginner, Intermediate or Advanced
 - Accounts, guest mode, and moving guest projects into an account
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first
@@ -28,12 +28,14 @@ Open http://localhost:5173. The first run creates a local SQLite database and a 
 - A Lab TA that coaches: it names the wire or part that's out of place, shows where it should go, moves it if you ask, and confirms when you've fixed it. Every suggestion is run through the circuit solver first
 - A terminal where you type what the circuit should do ("blink the LED twice, then wait a second"). The TA writes the sketch to match your wiring, and runs it on your circuit before offering it. No AI service or API key; it knows LEDs, buttons, sensors, sound, motors and screens, in C++ or Python, and says so when it doesn't understand
 - **Hide code**, for working on the hardware alone
-- Safety checks: short circuits, missing or too-small LED resistors, overloaded pins, too much or backwards voltage, supplies that don't share a GND, floating inputs, and a missing `Serial.begin`
+- Safety checks: short circuits, missing or too-small LED resistors, overloaded pins (one, or all of them together), too much or backwards voltage, supplies that don't share a GND, floating inputs, and a missing `Serial.begin`
 - Arduino C++ with a serial monitor and live pin highlighting
 - A Raspberry Pi Pico that runs MicroPython. "New project" asks which board you have, and swapping boards on the bench swaps the code too
 - An ESP32 DevKit that runs Arduino C++ or MicroPython. A switch above the code changes language, and each one keeps its own code
 - A touch pad you press and hold, and advice about the ESP32's special pins: the ones that can only read, have no pull-up, or can stop the board starting
-- 3.3V safety: a warning before Run when 5V would reach a Pico or ESP32 pin, and two resistors that fix it. Run it anyway and that pin is dead until the next Run
+- A Raspberry Pi 4 with its 40-pin header, programmed with `gpiozero` or `RPi.GPIO`. The Lab TA spots the two ways of counting its pins being mixed up, and says when a program ended and let go of its pins
+- An MCP3008 chip, so a Raspberry Pi can read knobs and light sensors
+- 3.3V safety: a warning before Run when 5V would reach a Pico, ESP32 or Raspberry Pi pin, and two resistors that fix it. Run it anyway and that pin is dead until the next Run
 
 See [docs/design.md](docs/design.md) for the full plan.
 
@@ -55,16 +57,17 @@ ProtoLab interprets a subset of Arduino C++. It isn't a chip emulator. Anything 
 
 ## Supported Python
 
-The Pico and the ESP32 run a documented part of MicroPython, in ProtoLab's own interpreter. Its output is checked against real Python 3. Anything outside this list stops with an error on the right line.
+The Pico and the ESP32 run a documented part of MicroPython, in ProtoLab's own interpreter. The Raspberry Pi 4 runs ordinary Python in the same interpreter, with 15-digit decimals. Its output is checked against real Python 3. Anything outside this list stops with an error on the right line.
 
-- **Language:** numbers, text, f-strings, lists, tuples, dictionaries, sets, `if`, `while`, `for`, functions, simple classes, `try`/`except`, `import`, `global`, slices, list comprehensions and the common built-ins
-- **`machine`:** `Pin` (with interrupts), `PWM`, `ADC`, `I2C`, `SoftI2C`, `Timer`, `time_pulse_us`
+- **Language:** numbers, text, f-strings, lists, tuples, dictionaries, sets, `if`, `while`, `for`, functions, simple classes, `try`/`except`, `with`, `import`, `global`, slices, list comprehensions and the common built-ins
+- **`machine` (Pico and ESP32):** `Pin` (with interrupts), `PWM`, `ADC`, `I2C`, `SoftI2C`, `Timer`, `time_pulse_us`
 - **ESP32 only:** `TouchPad`, and `atten` for `ADC`
 - **Also:** `time`, `math`, `random`, `dht`
-- **Library files:** `ssd1306`, `pico_i2c_lcd`, `gpio_lcd` and `imu` work here straight away. On a real board you first save their `.py` files onto the board, and the Lab TA reminds you
-- **Not yet:** `with`, `yield`, `async`, files, Wi-Fi, the second core, PIO, `neopixel`
+- **Raspberry Pi 4 only:** `gpiozero` (`LED`, `PWMLED`, `RGBLED`, `Button`, `Buzzer`, `TonalBuzzer`, `Servo`, `AngularServo`, `Motor`, `DistanceSensor`, `MotionSensor`, `MCP3008`), `RPi.GPIO`, `signal.pause`, `adafruit_dht`, `RPLCD`, `luma.oled`, `mpu6050` and `smbus2`
+- **Library files on a Pico or ESP32:** `ssd1306`, `pico_i2c_lcd`, `gpio_lcd` and `imu` work here straight away. On a real board you first save their `.py` files onto the board, and the Lab TA reminds you
+- **Not yet:** `yield`, `async`, `threading`, files, Wi-Fi, the second core, PIO, `neopixel`
 
-Timing is typical for MicroPython, not exact. A real ESP32's analog readings bend near 0 V and 3.3 V, and here they are straight. Touch readings are typical values. A real pin that gets 5V may fail later, or take the whole chip with it.
+Timing is typical for MicroPython, not exact. A real ESP32's analog readings bend near 0 V and 3.3 V, and here they are straight. Touch readings are typical values. A real Raspberry Pi runs Linux, so its timing wobbles a little and servos can twitch; here it is steady. ProtoLab has none of its Linux, camera or `pip`. A real pin that gets 5V may fail later, or take the whole chip with it.
 
 ## Tests
 

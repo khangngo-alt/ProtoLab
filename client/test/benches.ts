@@ -143,7 +143,7 @@ function onLow(d: ProjectDoc, { id: chip, type: board, five, code, pin: at }: Mo
   const more = (id: string, ohms: number, from: string) => { next = { ...next, parts: [...next.parts, part(id, "resistor", 300 + next.parts.length * 6, 0, { ohms })], wires: [...next.wires, wire(`${id}a`, from, `${id}.1`), wire(`${id}b`, `${id}.2`, `${chip}.GND1`)] }; };
   for (const p of d.parts) {
     if (p.type === "hc-sr04") { const w = next.wires.find((x) => [x.from, x.to].some((r) => r.part === p.id && r.pin === "ECHO")); if (!w) continue; const end = w.from.part === chip ? w.from : w.to; next = insertResistor(next, p.id, 1000, ["ECHO"], () => true) ?? next; more("low", 2000, `${chip}.${end.pin}`); }
-    if (p.type === "lcd-i2c") { more("pull1", 10_000, `${chip}.${at("A4")}`); more("pull2", 10_000, `${chip}.${at("A5")}`); }
+    if (p.type === "lcd-i2c" && board !== "raspberry-pi-4") { more("pull1", 10_000, `${chip}.${at("A4")}`); more("pull2", 10_000, `${chip}.${at("A5")}`); }
   }
   return next;
 }
@@ -159,3 +159,10 @@ export const touchPhrases: [string, string][] = [
   ["toggle the LED when I touch the pad", "tap led"], ["toggle the light with the touch pad", "tap led"], ["switch the LED on and off when I tap the pad", "tap led"],
   ["print the touch pad", "feel 200"], ["show me the touch reading", "feel 200"], ["read the touch sensor every second", "feel 1000"],
 ];
+/** Where each Uno pin's job goes on a Raspberry Pi. The two analog ones go to an MCP3008. */
+export const PI_PINS: Record<string, number> = { D2: 4, D3: 17, D4: 27, D5: 22, D6: 18, D7: 23, D8: 24, D9: 25, D10: 5, D11: 6, D12: 12, D13: 13, A4: 2, A5: 3 };
+export function onPi(d: ProjectDoc): ProjectDoc {
+  const next = onLow(d, { id: "pi", type: "raspberry-pi-4", five: "5V", code: [{ name: "main.py", language: "python", content: "pass" }], pin: (n) => (n in PI_PINS ? `GPIO${PI_PINS[n]}` : /^A\d/.test(n) ? `CH${n.slice(1)}` : n) }), uses = next.wires.some((x) => [x.from, x.to].some((r) => r.pin.startsWith("CH")));
+  const end = (r: { part: string; pin: string }) => (r.part === "pi" && r.pin.startsWith("CH") ? { ...r, part: "adc" } : r);
+  return !uses ? next : { ...next, parts: [...next.parts, part("adc", "mcp3008", 400, 0)], wires: [...next.wires.map((x) => ({ ...x, from: end(x.from), to: end(x.to) })), ...["3V3 VDD", "3V3 VREF", "GND1 AGND", "GND1 DGND", "GPIO11 CLK", "GPIO9 DOUT", "GPIO10 DIN", "GPIO8 CS"].map((l, i) => { const [a, b] = l.split(" "); return wire(`adc${i}`, `pi.${a}`, `adc.${b}`); })] };
+}

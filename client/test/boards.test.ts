@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import type { ProjectDoc } from "@protolab/shared";
 import { specOf } from "../src/circuit/board";
+import { coach } from "../src/circuit/coach";
 import { checkCircuit } from "../src/circuit/rules";
 import { buildNetlist } from "../src/circuit/netlist";
 import { exportProject, parseProject, readSketch } from "../src/lib/files";
@@ -12,9 +13,9 @@ import { addPart, removeItems, swapBoard } from "../src/workbench/edit";
 import { useProject } from "../src/workbench/useProject";
 import { blinkDoc } from "./fixtures";
 
-const PICO = "raspberry-pi-pico", ESP = "esp32-devkit", types = (d: ProjectDoc) => d.parts.map((p) => p.type), langs = (d: ProjectDoc) => d.files.map((f) => f.language);
+const PICO = "raspberry-pi-pico", ESP = "esp32-devkit", PI = "raspberry-pi-4", types = (d: ProjectDoc) => d.parts.map((p) => p.type), langs = (d: ProjectDoc) => d.files.map((f) => f.language);
 describe("new projects", () => {
-  test.each(["arduino-uno", "arduino-nano", PICO, ESP])("%s starts with working code in its own language", (board) => {
+  test.each(["arduino-uno", "arduino-nano", PICO, ESP, PI])("%s starts with working code in its own language", (board) => {
     const d = newProjectDoc(board), sim = new Simulation(d); sim.advance(1500);
     expect(types(d)).toEqual([board, "breadboard-half"]); expect(sim.error).toBeNull(); expect(sim.takeSerial().replaceAll("\r", "")).toBe("on\noff\n"); expect(checkCircuit(d)).toEqual([]);
   });
@@ -32,7 +33,7 @@ describe("swapping boards", () => {
   });
   test("between an Uno and a Nano every wire stays", () => { const { doc, lost } = swapBoard(uno, "arduino-nano"); expect(lost).toBe(0); expect(checkCircuit(doc)).toEqual([]); });
   test("the new board never lands on another part", () => {
-    for (const from of ["arduino-uno", "arduino-nano", PICO, ESP]) for (const to of ["arduino-uno", "arduino-nano", PICO, ESP]) if (from !== to) {
+    for (const from of ["arduino-uno", "arduino-nano", PICO, ESP, PI]) for (const to of ["arduino-uno", "arduino-nano", PICO, ESP, PI]) if (from !== to) {
       const { doc, id } = swapBoard(newProjectDoc(from), to), net = buildNetlist(doc), board = doc.parts.find((p) => p.id === id)!;
       expect(board.type).toBe(to); expect(net.pinsOnNet(net.netOf(id, "GND1")).every((p) => p.ref.part === id), `${from} to ${to}`).toBe(true);
     }
@@ -49,6 +50,11 @@ describe("code follows the board", () => {
     to("arduino-uno"); expect(doc().files[0].content).toBe("// mine"); to(PICO); expect(doc().files[0].content).toBe("# mine too"); expect(langs(doc())).toEqual(["python", "cpp"]);
   });
   test("undo and redo bring the language with the board", () => { to(PICO); s().undo(); expect(doc().files[0].content).toBe("// mine"); s().redo(); expect(langs(doc())[0]).toBe("python"); });
+  test("undo takes back code that a fix rewrote, but never what was typed since", () => {
+    const fix = () => s().edit((d) => ({ ...d, files: [{ ...d.files[0], content: "// fixed" }, ...d.files.slice(1)] })), code = () => doc().files[0].content;
+    fix(); s().undo(); expect(code()).toBe("// mine"); s().redo(); expect(code()).toBe("// fixed"); s().undo(); expect(code()).toBe("// mine");
+    fix(); s().setCode("// typed"); s().undo(); expect(code()).toBe("// typed");
+  });
   test("a Nano runs the same code as an Uno", () => { to("arduino-nano"); expect(doc().files).toHaveLength(1); });
   test("removing the board keeps the code, and adding another kind changes it", () => {
     s().edit((d) => removeItems(d, ["uno"])); expect(doc().files[0].content).toBe("// mine");
@@ -71,6 +77,13 @@ describe("a board with two languages", () => {
   test("swapping boards keeps the language when the new board runs it too", () => {
     const from = code(newProjectDoc(PICO), "# lamp"), to = matchCode(swapBoard(from, ESP).doc); expect(to.files[0].content).toBe("# lamp");
     expect(langs(matchCode(swapBoard(to, "arduino-uno").doc))).toEqual(["cpp", "python"]);
+  });
+  test("a program for the other kind of Python stays, and the coach explains and offers a first program", () => {
+    for (const [from, to, code, own] of [[PICO, PI, "from machine import Pin\nled = Pin(15, Pin.OUT)", "gpiozero"], [PI, PICO, "from gpiozero import LED\nled = LED(17)", "machine"], [PI, ESP, "import RPi.GPIO as GPIO", "machine"]] as const) {
+      const d = matchCode(swapBoard({ ...newProjectDoc(from), files: [{ name: "main.py", language: "python", content: code }] }, to).doc); expect(d.files[0].content).toBe(code);
+      const a = coach(d)[0]; expect(a.rule).toBe("wrong-python"); expect(a.moves).toHaveLength(1); expect(a.moves[0].doc.files[0].content).toContain(own); expect(checkCircuit(a.moves[0].doc)).toEqual([]);
+    }
+    expect(matchCode(swapBoard(newProjectDoc(PICO), PI).doc).files[0].content).toContain("LED(17)");
   });
   test("an untouched first program changes to the new board's own", () => { const to = matchCode(swapBoard(newProjectDoc(), ESP).doc); expect(to.files[0].content).toContain("LED = 2"); expect(matchCode(swapBoard(to, "arduino-uno").doc).files[0].content).toBe(BLINK_CODE); });
 });
