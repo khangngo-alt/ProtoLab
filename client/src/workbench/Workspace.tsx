@@ -3,7 +3,7 @@ import { CircleAlert, Code, Download, EyeOff, FileUp, MessageCircleQuestion, Pla
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { guestStore, useAuth } from "../auth/useAuth";
 import type { Move } from "../circuit/coach";
 import { pinNames } from "../circuit/pinNames";
@@ -39,6 +39,9 @@ import { addPart, freeSpot, swapBoard } from "./edit";
 import { useTitle } from "../lib/useTitle";
 import { hasUnsaved, saveNow, useProject } from "./useProject";
 import { Workbench } from "./Workbench";
+import { diagram } from "../schematic/diagram";
+import { keepPlaces } from "../schematic/edit";
+import { SchematicView } from "../schematic/SchematicView";
 
 const LANGUAGES: Record<Language, string> = { cpp: "C++", python: "Python" };
 type Tab = "lab" | "ta" | "chat" | "serial" | "plot" | "signals" | "shop" | "explain";
@@ -67,7 +70,7 @@ export default function Workspace() {
   const [note, setNote] = useState("");
   const [tab, setTab] = useState<Tab>("ta");
   /** The part whose page is open, and the tab to go back to. A project opened from a page keeps that page beside it. */
-  const example = (useLocation().state as { explain?: string } | null)?.explain, from = example && findDef(example) ? example : null;
+  const here = useLocation(), example = (here.state as { explain?: string } | null)?.explain, from = example && findDef(example) ? example : null;
   const [page, setPage] = useState<{ type: string; back: Tab } | null>(null), [opening, setOpening] = useState(false);
   useEffect(() => { setPage(from ? { type: from, back: "ta" } : null); setTab((t) => (from ? "explain" : t === "explain" ? "ta" : t)); setOpening(false); }, [id, from]);
   const explain = (type: string) => { setPage({ type, back: tab === "explain" ? page?.back ?? "ta" : tab }); setTab("explain"); };
@@ -149,7 +152,12 @@ export default function Workspace() {
     const m = sameMove(w.from, w.move, view.advice);
     if (m) replace(m.doc);
   });
+  /** The same project as a breadboard or as a schematic. It is in the address, so that reloading keeps it. */
+  const [query, setQuery] = useSearchParams(), schematic = query.get("view") === "schematic";
+  const look = (as: "bench" | "schematic") => { select(null); setQuery(as === "schematic" ? { view: as } : {}, { replace: true, state: here.state }); };
   const [shown, setShown] = useState<Move | null>(null);
+  // A suggestion is drawn on the breadboard, because that's where its wires go.
+  useEffect(() => { if (shown && schematic) look("bench"); }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setShown(null), [doc]);
 
   const replace = (next: ProjectDoc) => edit(() => next);
@@ -171,7 +179,7 @@ export default function Workspace() {
   const add = (type: string) => {
     if (defOf(type).board && boardOf(doc)) { swap(type); return; }
     let made = "";
-    edit((d) => { const at = freeSpot(d, type), r = addPart(d, type, at.x, at.y); made = r.id; return r.doc; });
+    edit((d) => { const at = freeSpot(d, type), r = addPart(schematic ? keepPlaces(d, diagram(d, net)) : d, type, at.x, at.y); made = r.id; return r.doc; });
     select(made);
   };
   const nextLab = async (next: string) => {
@@ -248,7 +256,14 @@ export default function Workspace() {
       <Group orientation="horizontal" className="h-full min-w-[740px]">
         <Panel defaultSize={230} minSize={200} maxSize={360}><Drawer add={add} explain={explain} board={boardOf(doc)} /></Panel>
         <Handle />
-        <Panel minSize={250}><Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Panel>
+        <Panel minSize={250}>
+          <div className="relative h-full">
+            {schematic ? <SchematicView key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} /> : <Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} />}
+            <div role="radiogroup" aria-label="View" className="absolute top-3 right-3 z-10 flex rounded-md border border-line bg-panel p-0.5 text-sm">
+              {([["bench", "Breadboard"], ["schematic", "Schematic"]] as const).map(([k, label]) => <button key={k} role="radio" aria-checked={schematic === (k === "schematic")} onClick={() => look(k)} className={`h-7 rounded px-2.5 ${schematic === (k === "schematic") ? "bg-raised text-ink" : "text-mute hover:text-ink"}`}>{label}</button>)}
+            </div>
+          </div>
+        </Panel>
         <Handle />
         <Panel defaultSize={432} minSize={280}>
           <Group orientation="vertical">

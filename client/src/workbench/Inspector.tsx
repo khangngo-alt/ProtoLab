@@ -11,12 +11,13 @@ import { useSim } from "../runtime/useSim";
 import { useProject } from "./useProject";
 
 /** The settings of whatever is selected. Floats over the bench, or sits `inline` in the parts and wires list. */
-export function Inspector({ explain, inline }: { explain(type: string): void; inline?: boolean }) {
+export function Inspector({ explain, inline, schematic }: { explain(type: string): void; inline?: boolean; /** In the schematic, turning a symbol leaves the part on the bench as it is, and the other symbols stay put. */ schematic?: { turn(id: string): void; remove(id: string): void } }) {
   const { doc, selected, edit, select } = useProject();
   const part = doc?.parts.find((p) => p.id === selected), wire = doc?.wires.find((w) => w.id === selected);
   if (!part && !wire) return null;
   const id = selected!;
-  const remove = <button className="btn btn-bare px-2" title="Delete" aria-label="Delete" onClick={() => { edit((d) => removeItems(d, [id])); select(null); }}><Trash2 className="size-4" /></button>;
+  const remove = <button className="btn btn-bare px-2" title="Delete" aria-label="Delete" onClick={() => { if (schematic) { schematic.remove(id); return; } edit((d) => removeItems(d, [id])); select(null); }}><Trash2 className="size-4" /></button>;
+  if (wire && schematic) return null;
   if (wire) return (
     <Shell inline={inline} title="Wire" actions={remove}>
       <div className="flex gap-1.5" role="group" aria-label="Wire colour">
@@ -30,7 +31,7 @@ export function Inspector({ explain, inline }: { explain(type: string): void; in
   );
   const def = defOf(part!.type);
   return (
-    <Shell inline={inline} title={def.name} actions={<><button className="btn btn-bare px-2" title="Rotate (R)" aria-label="Rotate" onClick={() => edit((d) => rotatePart(d, id))}><RotateCw className="size-4" /></button>{remove}</>}>
+    <Shell inline={inline} title={def.name} actions={<><button className="btn btn-bare px-2" title="Rotate (R)" aria-label="Rotate" onClick={() => (schematic ? schematic.turn(id) : edit((d) => rotatePart(d, id)))}><RotateCw className="size-4" /></button>{remove}</>}>
       <p className="text-xs text-mute">{def.summary}</p>
       <button className="btn btn-quiet h-8 justify-center" onClick={() => explain(def.type)}><Info className="size-4" />Explain this</button>
       {def.fields.map((f) => f.kind === "ohms"
