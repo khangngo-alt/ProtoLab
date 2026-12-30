@@ -57,7 +57,8 @@ export function useLab(doc: ProjectDoc | null, id: string | null, running: boole
   const count = steps.filter((s) => done.has(s.id)).length, total = steps.length, finished = !!doc?.lab?.finished || (total > 0 && count === total), key = lab && id ? `${lab.id} ${id} ${count} ${total} ${finished}` : "";
   const saved = useRef("");
   useEffect(() => {
-    if (!key || key === saved.current || !lab || !id) return;
+    // A plan isn't one of the labs the dashboard keeps count of.
+    if (!key || key === saved.current || !lab || lab.plan || !id) return;
     saved.current = key;
     // Ticks are saved with the project as well, so a failure here only leaves the dashboard behind until the next tick.
     store.saveLab(lab.id, { project: id, done: count, total, finished }).catch(() => { saved.current = ""; });

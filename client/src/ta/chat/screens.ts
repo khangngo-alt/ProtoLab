@@ -241,6 +241,8 @@ export function petmeRead(bits: Uint8Array, x: number, y: number): string {
   return out.trimEnd();
 }
 /** The two rows of an LCD as text. */
+/** Two readings far apart, to see whether a screen follows. */
+const LIVE_ENDS: Partial<Record<string, [Record<string, number>, Record<string, number>]>> = { temperature: [{ temp: 20 }, { temp: 35 }], distance: [{ cm: 150 }, { cm: 20 }], light: [setDial("ldr", 0.1) as Record<string, number>, setDial("ldr", 0.9) as Record<string, number>], soil: [{ wet: 20 }, { wet: 80 }], tilt: [{ tiltX: 45, tiltY: 0 }, { tiltX: 0, tiltY: -30 }] };
 const lcdRows = (v: ScreenView | undefined): string[] => (v?.kind === "lcd" && v.light > 0.2 && v.contrast > 0.3 ? [0, 16].map((at) => v.cells.slice(at, at + 16).map((c) => (c === 223 ? "°" : String.fromCharCode(c))).join("").trimEnd()) : ["", ""]);
 
 /** Runs the sketch, moves whatever the screen should follow, and reads the screen back. */
@@ -258,6 +260,13 @@ export function proveShow(g: Show, rig: Rig, sim: Bench2Sim): string | null {
     }
     case "smile": { sim.advance(500); const v = view(); return (v?.kind === "lcd" ? v.cells[7] === 1 && v.contrast > 0.3 && v.light > 0.2 : bits().filter(Boolean).length > 40) ? null : "the face didn't show up"; }
     case "live": {
+      if (g.wide) {
+        // Only the reading changes, so the picture has to change with it, and change back.
+        const ends = LIVE_ENDS[g.what]; if (!ends) return null;
+        const picture = () => { const v = view(); return v?.kind === "lcd" ? lcdRows(v).join("\n") : [...bits()].join(); }, slow = g.what === "temperature" ? 4600 : 1200, look = (act: Record<string, number>) => { sim.interact(g.part!, act); sim.advance(slow); return picture(); };
+        const [a, b, again] = [ends[0], ends[1], ends[0]].map(look);
+        return a !== b && a === again && /[1-9A-Za-z]/.test(a.replace(/0,/g, "")) ? null : "the screen didn't follow the reading";
+      }
       const read = (): number[] => { const n = g.what === "weather" || g.what === "tilt" ? 2 : 1; const t = g.lcd ? (n === 2 ? lcdRows(view()) : [lcdRows(view())[1]]) : Array.from({ length: n }, (_, i) => look(i * 32 + 12, n === 2 ? 2 : 3)); return t.map((x) => numbers(x)[0] ?? NaN); };
       const at = (act: Record<string, number | boolean>, ms: number) => { sim.interact(g.part!, act); sim.advance(ms); return read(); }, near = (a: number[], b: number[], by: number) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= by);
       let ok = false;

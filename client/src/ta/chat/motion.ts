@@ -75,7 +75,9 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
   }
   if (asked) { sub(/\b(?:close|near|nearby|closer|in front of it|in range)\b/, "@near"); sub(/\b(?:hot|warm|hotter|warmer|heats? up)\b/, "@hot"); sub(/\b(?:cold|cool|colder|cooler|chilly|cools? down)\b/, "@cold"); }
   const about = (...w: string[]) => w.some((x) => s.includes(` ${x} `));
-  if (!about("@servo", "@motor", "@far", "@temp", "@humid", "@dht", "@moved", "@near", "@hot", "@cold", "@cm", "@touched", "@pad", "@dry", "@wet") && !(about("@dark", "@bright") && about("@beep"))) return null;
+  // One button for a light and a sound at once. Each of them alone is a simpler job.
+  const pressBoth = about("@press") && about("@beep") && /\b(?:leds?|lights?|lamps?)\b/.test(s) && !/\b(?:blink|flash|fade|toggle|times|twice|once)/.test(s);
+  if (!about("@servo", "@motor", "@far", "@temp", "@humid", "@dht", "@moved", "@near", "@hot", "@cold", "@cm", "@touched", "@pad", "@dry", "@wet") && !(about("@dark", "@bright") && about("@beep")) && !pressBoth) return null;
   sub(/^ (?:whats|what is) (?:the )?(?=@(?:far|temp|humid))/, " print ");
   if (/ (?:what|why|how|which|whats) /.test(s)) return null;
 
@@ -92,7 +94,7 @@ export function understandMotion(text: string, bench: Bench, last?: Plan, choice
   const slowly = () => (eat(/\bslow(?:ly|er)?\b/) ? -1 : eat(/\b(?:fast|quick(?:ly)?|faster)\b/) ? 1 : 0);
 
   const on: Event | null = about("@touched", "@pad") ? "touched" : about("@near") || measured ? "near" : about("@hot") || (about("@temp", "@deg") && more === true) ? "hot" : about("@cold") || (about("@temp", "@deg") && more === false) ? "cold"
-    : about("@moved") ? "moved" : about("@dry") ? "dry" : about("@wet") ? "wet" : about("@dark") ? "dark" : about("@bright") ? "bright" : about("@press") && about("@motor", "@servo") ? "pressed" : null;
+    : about("@moved") ? "moved" : about("@dry") ? "dry" : about("@wet") ? "wet" : about("@dark") ? "dark" : about("@bright") ? "bright" : about("@press") && (about("@motor", "@servo") || pressBoth) ? "pressed" : null;
   if (about("@servo") && !(on && (asked || about("@press", "@touched")))) {
     const servo = find("servo");
     if (!servo) return absent("servo");
@@ -384,6 +386,7 @@ export function proveMotion(g: Motion, sim: Bench2Sim): string | null {
     case "angle": sim.advance(700); return Math.abs(live(g.servo).angle - g.angle) < 4 ? null : "the servo didn't reach that angle";
     case "steer": {
       const seen = [0, 0.5, 1].map((v) => { turnTo(g.dial, g.kind, v); return live(g.servo).angle; });
+      if (g.wide) return Math.abs(seen[2] - seen[0]) > 40 && (seen[1] - seen[0]) * (seen[2] - seen[1]) > 0 ? null : "the servo didn't follow it";
       return seen[1] > seen[0] && seen[2] > seen[1] && seen[2] - seen[0] > (g.kind === "knob" ? 160 : 40) ? null : "the servo didn't follow it";
     }
     case "feel": { const at = (pressed: boolean) => { sim.interact(g.pad, { pressed }); sim.advance(g.every * 2 + 60); return numbers(last())[0]; }; return at(false) > 2 * at(true) ? null : "the printed number didn't drop with a touch"; }
@@ -407,6 +410,7 @@ export function proveMotion(g: Motion, sim: Bench2Sim): string | null {
     }
     case "throttle": {
       const seen = [0, 0.6, 1].map((v) => { turnTo(g.dial, g.kind, v); return Math.abs(live(g.motor).speed ?? 0); });
+      if (g.wide && seen[0] > seen[2]) seen.reverse();
       return seen[1] >= seen[0] - 0.02 && seen[2] >= seen[1] - 0.02 && seen[2] - seen[0] > 0.2 ? null : "the motor's speed didn't follow it";
     }
     case "react": {

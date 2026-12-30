@@ -1,6 +1,6 @@
 import type { ProjectDoc } from "@protolab/shared";
 import { pinLabel, specOf } from "../circuit/board";
-import { boardPart } from "../parts/registry";
+import { boardPart, defOf } from "../parts/registry";
 import type { Board } from "../parts/types";
 
 /** The pins a lab suggests. Any other pin that does the job counts just as well. */
@@ -23,16 +23,18 @@ export interface Kit {
   low: boolean;
   /** Measures through an analog chip. */
   chip: boolean;
+  /** The board is pushed into the breadboard. */
+  plugged: boolean;
   /** A pin the way a person would say it: "pin 13", "GP15". */
   say(name: string): string;
   /** A pin the way code says it: "13", "A0". */
   num(name: string): string;
 }
 export function kitOf(doc: ProjectDoc): Kit {
-  const board = specOf(doc), avr = board.chip === "avr";
+  const board = specOf(doc), own = boardPart(doc), avr = board.chip === "avr";
   return {
     board, style: board.language === "cpp" ? "arduino" : board.chip === "bcm2711" ? "gpiozero" : "micropython", pins: PINS[board.chip],
-    v: pinLabel(board.rails.signal), low: board.vcc < 5, chip: !board.analog.length,
+    v: pinLabel(board.rails.signal), low: board.vcc < 5, chip: !board.analog.length, plugged: !!own && defOf(own.type).pluggable,
     say: (n) => (avr && n.startsWith("D") ? `pin ${n.slice(1)}` : pinLabel(n)),
     num: (n) => (avr && n.startsWith("A") ? n : n.startsWith("CH") ? n.slice(2) : String(board.numberOf(n))),
   };

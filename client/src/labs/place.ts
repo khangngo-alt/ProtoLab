@@ -33,6 +33,7 @@ const TRIES = 8;
 
 /** Finds rows for a part where its legs touch only what they should. After a part was deleted, that is where its old wires still end, if `worth` says so. */
 export function put(doc: ProjectDoc, n: Extract<Need, { place: string }>, worth: (doc: ProjectDoc) => number = () => 0): ProjectDoc | null {
+  if (n.spot) return { ...doc, parts: [...doc.parts, { id: freshId(n.place), type: n.place, x: n.spot[0], y: n.spot[1], rotation: 0, props: { ...defOf(n.place).defaults, ...n.props } }] };
   const rest = n.move ? { ...doc, parts: doc.parts.filter((p) => p.id !== n.move) } : doc, net = buildNetlist(rest), def = defOf(n.place), { all, open } = holes(rest, net);
   const old = doc.parts.find((p) => p.id === n.move), id = n.move ?? freshId(n.place);
   const busy = new Set(net.pins.filter((p) => !isBreadboard(rest, p.ref.part)).map((p) => p.strip));

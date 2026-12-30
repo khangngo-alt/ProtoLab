@@ -10,6 +10,9 @@ export const labStart = (n: number, language: Language): string => {
     : `// ${about}\nvoid setup() {\n  // This part runs once, when the board starts.\n\n}\n\nvoid loop() {\n  // This part runs over and over.\n\n}\n`;
 };
 
+/** The program a plan starts with: nothing yet. */
+export const planStart = (language: Language) => language === "python" ? "# Your program goes here. The last step of the plan has one ready.\n" : "// Your program goes here. The last step of the plan has one ready.\nvoid setup() {\n}\n\nvoid loop() {\n}\n";
+
 const cpp = (consts: string[], setup: string[], loop: string[], extra = "") =>
   `${consts.map((c) => `const int ${c};\n`).join("")}${consts.length ? "\n" : ""}void setup() {\n${setup.map((l) => `  ${l}\n`).join("")}}\n\n${extra}void loop() {\n${loop.map((l) => `  ${l}\n`).join("")}}\n`;
 const py = (head: string[], loop: string[]) => `${head.join("\n")}\n\nwhile True:\n${loop.map((l) => `    ${l}\n`).join("")}`;

@@ -304,6 +304,7 @@ export function proveGadget(g: Job, rig: Rig, code: string, start: (code: string
         const dial = rig.dials.find((d) => d.id === g.dial)!;
         const seen = [0, 0.3, 0.6, 1].map((v) => { sim.interact(dial.id, setDial(dial.kind, v)); sim.advance(80); return g.lamps.map(bright); });
         const most = fullOn(rig, g.lamps, start);
+        if (g.wide && seen[0][0] > seen[3][0]) seen.reverse();
         return g.lamps.every((id, i) => seen[0][i] < 0.3 * most.get(id)! && seen[3][i] > 0.6 * most.get(id)! && seen.every((s, k) => !k || s[i] >= seen[k - 1][i] - 0.02)) ? null : "the brightness didn't follow it";
       }
       case "readout": {

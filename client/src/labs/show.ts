@@ -31,4 +31,4 @@ export function show(goal: Goal, doc: ProjectDoc): ProjectDoc | null {
   return r ? setProp(doc, r.id, "ohms", 1000) : null;
 }
 const draw = (doc: ProjectDoc, n: Need): ProjectDoc | null =>
-  "place" in n ? put(doc, n, worth) : "join" in n ? link(doc, n.join, n.instead) : { ...doc, parts: doc.parts.map((p) => (p.id === n.set ? { ...p, props: { ...p.props, ...n.props } } : p)) };
+  "place" in n ? put(doc, n, worth) : "join" in n ? (n.join.every((r) => findDef(doc.parts.find((p) => p.id === r.part)?.type ?? "")?.pins.some((p) => p.name === r.pin)) ? link(doc, n.join, n.instead) : null) : { ...doc, parts: doc.parts.map((p) => (p.id === n.set ? { ...p, props: { ...p.props, ...n.props } } : p)) };

@@ -21,7 +21,7 @@ export interface Task {
 export type GadgetKind = DialKind | "switch" | "buzzer" | "rgb" | "digit" | "servo" | "motor" | "sonar" | "climate" | "motion" | "lcd" | "oled" | "tilt" | "pad";
 /** One whole job for a knob, sensor, buzzer, RGB LED or display. `button` may be a pushbutton or a slide switch. */
 export type Gadget =
-  | { do: "dim"; lamps: string[]; dial: string; kind: DialKind }
+  | { do: "dim"; lamps: string[]; dial: string; kind: DialKind; /** Judges a student's own program: any amount in either direction will do. */ wide?: boolean }
   | { do: "readout"; dial: string; kind: DialKind; every: number }
   | { do: "sense"; lamps: string[]; dial: string; on: "dark" | "bright" }
   | { do: "follow"; lamps: string[]; button: string }
@@ -34,7 +34,7 @@ export type Motion =
   /** `ms` is the time from one end to the other. */
   | { do: "sweep"; servo: string; from: number; to: number; ms: number }
   | { do: "angle"; servo: string; angle: number }
-  | { do: "steer"; servo: string; dial: string; kind: DialKind }
+  | { do: "steer"; servo: string; dial: string; kind: DialKind; wide?: boolean }
   | { do: "measure"; sonar: string; every: number }
   | { do: "weather"; climate: string; what: "temperature" | "humidity" | "both"; every: number }
   /** Each touch of the pad flips the LEDs. */
@@ -42,7 +42,7 @@ export type Motion =
   | { do: "feel"; pad: string; every: number }
   /** Percent of full speed. Below zero is backwards. */
   | { do: "spin"; motor: string; speed: number }
-  | { do: "throttle"; motor: string; dial: string; kind: DialKind }
+  | { do: "throttle"; motor: string; dial: string; kind: DialKind; wide?: boolean }
   /** Switches things on when a sensor notices something, or off if `off` is set. */
   | { do: "react"; sensor: string; on: Event; limit: number; off: boolean; lamps: string[]; buzzer?: string; motor?: string; /** Swings to 90 degrees, and back to 0. */ servo?: string; /** Tested with the sensor far to each side, so the student may pick a limit of their own. */ wide?: boolean };
 export type Event = "near" | "hot" | "cold" | "moved" | "pressed" | "touched" | "dark" | "bright" | "dry" | "wet" | "tilted";
@@ -52,7 +52,7 @@ export const DIAL_EVENTS: Partial<Record<Event, { kind: DialKind; low: boolean }
 export type Show =
   | { do: "words"; screen: string; lcd: boolean; text: string; scroll: boolean }
   /** Keeps a reading on the screen up to date. `part` is what it comes from. */
-  | { do: "live"; what: "temperature" | "humidity" | "weather" | "distance" | "knob" | "light" | "soil" | "seconds" | "tilt"; screen: string; lcd: boolean; part?: string }
+  | { do: "live"; what: "temperature" | "humidity" | "weather" | "distance" | "knob" | "light" | "soil" | "seconds" | "tilt"; screen: string; lcd: boolean; part?: string; wide?: boolean }
   | { do: "smile"; screen: string; lcd: boolean }
   | { do: "tilts"; tilt: string }
   /** Looks for every I2C address that answers. */
