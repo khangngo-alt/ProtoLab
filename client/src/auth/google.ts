@@ -8,8 +8,18 @@ import { SESSION, goBackTo, takeBack } from "./session";
 
 // Loaded only for people who sign in, so a guest's browser never asks Supabase for anything.
 const PATIENCE_MS = 8000;
+/**
+ * Gives up on reading, and on signing in, when no answer starts in time. A slow download is left alone, and so is saving:
+ * a save that did arrive would look like a change from another tab when it's tried again.
+ */
+const patient: typeof fetch = async (input, init) => {
+  const reads = (init?.method ?? "GET") === "GET" || String(input instanceof Request ? input.url : input).includes("/auth/v1/token");
+  if (!reads || init?.signal) return fetch(input, init);
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), PATIENCE_MS);
+  try { return await fetch(input, { ...init, signal: stop.signal }); } finally { clearTimeout(t); }
+};
 let db: SupabaseClient, leaving = false, lost = () => {};
-const client = () => (db ??= createClient(SUPABASE.url, SUPABASE.key, { auth: { flowType: "pkce", storageKey: SESSION, detectSessionInUrl: false }, db: { retry: false } }));
+const client = () => (db ??= createClient(SUPABASE.url, SUPABASE.key, { auth: { flowType: "pkce", storageKey: SESSION, detectSessionInUrl: false }, db: { retry: false }, global: { fetch: patient } }));
 
 export type Started = { user: User; store: SupabaseStore; trouble?: string } | { user: null; trouble?: string; signedOut?: boolean };
 /** Picks up where the last visit or the trip to Google left off. `onLost` is called if the sign-in ends while the site is open. */

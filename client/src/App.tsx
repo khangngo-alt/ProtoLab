@@ -5,6 +5,7 @@ import { Privacy } from "./auth/Privacy";
 import { ACCOUNTS } from "./auth/accounts";
 import { useAuth } from "./auth/useAuth";
 import { Dashboard } from "./dashboard/Dashboard";
+import { LoadGuard } from "./lib/LoadGuard";
 import { NotFound } from "./lib/NotFound";
 
 const Bench = lazy(() => import("./workbench/Bench"));
@@ -17,6 +18,7 @@ export function App() {
   return (
     // As a low-priority update, leaving a project would wait up to 5 s behind a running simulation.
     <BrowserRouter useTransitions={false}>
+      <LoadGuard what="This page" home>
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/login" element={status === "user" || ACCOUNTS !== "local" ? <Navigate to="/" replace /> : <AuthPage />} />
@@ -26,6 +28,7 @@ export function App() {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>
+      </LoadGuard>
     </BrowserRouter>
   );
 }
