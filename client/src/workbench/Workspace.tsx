@@ -14,6 +14,7 @@ import { SignalPanel } from "../editor/SignalPanel";
 import { SerialPlotter } from "../editor/SerialPlotter";
 import { emptyPlot } from "../editor/plot";
 import { AccountMenu } from "../lib/AccountMenu";
+import { LoadGuard } from "../lib/LoadGuard";
 import { Logo, messageOf } from "../lib/Logo";
 import { noSignals, useSim } from "../runtime/useSim";
 import { openExample } from "../explain/open";
@@ -284,7 +285,7 @@ export default function Workspace() {
         <Panel minSize={250}>
           <div className="relative h-full">
             {schematic ? <SchematicView key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} />
-              : seen === "3d" ? <Suspense fallback={<p role="status" className="grid h-full place-items-center text-mute">Opening the 3D view…</p>}><View3D key={id} importModel={importModel} full={full} explain={explain} swap={swap} net={net} fault={fault} hint={hint} fail={flat} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Suspense>
+              : seen === "3d" ? <LoadGuard what="The 3D view"><Suspense fallback={<p role="status" className="grid h-full place-items-center text-mute">Opening the 3D view…</p>}><View3D key={id} importModel={importModel} full={full} explain={explain} swap={swap} net={net} fault={fault} hint={hint} fail={flat} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} /></Suspense></LoadGuard>
               : <Workbench key={id} explain={explain} swap={swap} net={net} fault={fault} hint={hint} ghost={shown?.doc ?? null} marked={tab === "signals" ? marked : null} />}
             <div role="radiogroup" aria-label="View" className="absolute top-3 right-3 z-10 flex rounded-md border border-line bg-panel p-0.5 text-sm">
               {([["bench", "Breadboard"], ["schematic", "Schematic"], ["3d", "3D"]] as const).map(([k, label]) => <button key={k} role="radio" aria-checked={seen === k} onClick={() => look(k)} className={`h-7 rounded px-2.5 ${seen === k ? "bg-raised text-ink" : "text-mute hover:text-ink"}`}>{label}</button>)}
