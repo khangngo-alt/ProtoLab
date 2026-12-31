@@ -9,6 +9,7 @@ import { LoadGuard } from "./lib/LoadGuard";
 import { NotFound } from "./lib/NotFound";
 
 const Bench = lazy(() => import("./workbench/Bench"));
+const SharePage = lazy(() => import("./share/SharePage").then((m) => ({ default: m.SharePage })));
 const Loading = () => <p className="grid h-full place-items-center text-mute">Loading…</p>;
 
 export function App() {
@@ -24,6 +25,7 @@ export function App() {
           <Route path="/login" element={status === "user" || ACCOUNTS !== "local" ? <Navigate to="/" replace /> : <AuthPage />} />
           <Route path="/" element={<Dashboard />} />
           <Route path="/project/:id" element={<Bench />} />
+          <Route path="/share" element={<SharePage />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

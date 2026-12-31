@@ -6,6 +6,8 @@ import type { Backup, Packed } from "../storage/move";
 
 export const exportProject = (name: string, doc: ProjectDoc) => JSON.stringify({ app: "protolab", name, doc }, null, 2);
 
+/** The project is fine, but this copy of ProtoLab is too old for it. */
+export class UnknownPart extends Error {}
 /** Reads an exported project. Throws an Error whose message can be shown as is. */
 export function parseProject(text: string): { name: string; doc: ProjectDoc } {
   let raw: { name?: unknown; doc?: unknown } | null = null;
@@ -17,7 +19,7 @@ function readProject(raw: { name?: unknown; doc?: unknown } | null): { name: str
   if (!doc.success) throw new Error("This file isn't a ProtoLab project. Choose a .json file you exported from ProtoLab.");
   const { parts, wires } = doc.data;
   const unknown = parts.find((p) => !findDef(p.type));
-  if (unknown) throw new Error(`This project uses a part this version of ProtoLab doesn't have: ${unknown.type}.`);
+  if (unknown) throw new UnknownPart(`This project uses a part this version of ProtoLab doesn't have: ${unknown.type}.`);
   const net = buildNetlist(doc.data);
   const ids = [...parts, ...wires].map((x) => x.id);
   if (new Set(ids).size !== ids.length || wires.some((w) => !net.pin(w.from.part, w.from.pin) || !net.pin(w.to.part, w.to.pin))) throw new Error("This project file is damaged: some of its wires or parts don't match up.");

@@ -1,5 +1,5 @@
 import { boardOf, type ProjectDoc } from "@protolab/shared";
-import { CircleAlert, Code, Download, EyeOff, FileUp, MessageCircleQuestion, Play, Square, X } from "lucide-react";
+import { CircleAlert, Code, Download, EyeOff, FileUp, MessageCircleQuestion, Play, Share2, Square, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, Separator, type PanelImperativeHandle } from "react-resizable-panels";
@@ -30,6 +30,7 @@ import { TaPanel } from "../ta/TaPanel";
 import { TerminalPanel } from "../ta/TerminalPanel";
 import { sameMove, useCoach } from "../ta/useCoach";
 import { CODE_FILES, download, exportProject, fileName, pickFile, readSketch } from "../lib/files";
+import { ShareWindow } from "../share/ShareWindow";
 import { Checkpoints } from "./Checkpoints";
 import { Drawer } from "./Drawer";
 import { ShoppingList } from "./ShoppingList";
@@ -91,6 +92,7 @@ export default function Workspace() {
   /** The Gemini window, and whether a question is out there waiting for its answer. */
   const [gemini, setGemini] = useState<Opening | null>(null), [awaiting, setAwaiting] = useState(false);
   useEffect(() => { setGemini(null); setAwaiting(false); }, [id]);
+  const [sharing, setSharing] = useState(false);
   const [modelFile, setModelFile] = useState<File | null>(null);
   const [planning, setPlanning] = useState<Asked | null>(null);
   /** The pin picked in the Signals tab, ringed on the bench. */
@@ -264,6 +266,8 @@ export default function Workspace() {
           <button className="btn btn-bare" title="Take a question about this project to Gemini" onClick={() => setGemini(awaiting ? { tab: "paste" } : {})}><MessageCircleQuestion className="size-4" /><span className="max-lg:sr-only">Ask Gemini</span></button>
           <Checkpoints store={store} id={id} doc={doc} restore={(d) => { sim.stop(); replace(d); }} />
           <button className="btn btn-bare" title="Download this project as a file" onClick={() => download(fileName(name, "json"), exportProject(name.trim() || "Untitled project", doc))}><Download className="size-4" /><span className="max-lg:sr-only">Export</span></button>
+          <button className="btn btn-bare" title="Get a link that shows this project to someone else" onClick={() => setSharing(true)}><Share2 className="size-4" /><span className="max-lg:sr-only">Share</span></button>
+          {sharing && <ShareWindow name={name} doc={doc} close={() => setSharing(false)} />}
           <button className="btn btn-bare" onClick={() => go("/")}>My projects</button>
           <AccountMenu beforeLeave={close} prepare={prepare} />
         </div>
