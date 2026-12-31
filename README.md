@@ -84,6 +84,7 @@ The publishable key is meant to be public; the database rules are what protect p
 - Auto-save with undo/redo, and a warning when another tab changed the project
 - Named checkpoints you can go back to. Restoring one saves your current version first
 - Export and import whole projects (`.json`) and code (`.ino` or `.py`)
+- Share a project with a link or a QR code. The project is inside the link, so nothing is uploaded
 - Arduino Uno, half-size breadboard, resistor, LED, pushbutton, 9V battery and an adjustable bench supply. Circuits also run with no board
 - A multimeter with two probes: volts any time, ohms only while the simulation is stopped
 - Knobs, switches, sensors, buzzers, displays, servos, motors, an Arduino Nano, LCD and OLED screens, and a tilt sensor, with their usual Arduino libraries

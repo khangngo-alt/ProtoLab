@@ -1,6 +1,6 @@
 # E6, stage 6A: Share link
 
-Status: waiting for approval. Nothing here is built.
+Status: approved 2026-12-31.
 
 ## Why
 
@@ -37,7 +37,7 @@ Nothing is saved until *Make my own copy* is clicked. The copy goes into the acc
 
 ## Calls made while writing this
 
-- The address is `/share#1.<data>`, where 1 is the format's version. The data is JSON, compressed by the browser's own `CompressionStream` and written as base64url.
+- The address is `/share#1.<data>`, where 1 is the format's version. The data is JSON, compressed by the browser's own `CompressionStream` (with a checksum, so a cut or changed link is noticed) and written as base64url.
 - Links stop at 16,000 characters. What common chat apps do with long links still has to be checked, and may lower this.
 - Unpacking stops at 2 MB, so a small link can't fill the memory. What comes out passes the same checks as an imported file (`readProject` in `lib/files.ts`).
 - The QR code is made in the browser by a small library, so no outside service sees the link. The densest code that still scans is found by testing on real phones.

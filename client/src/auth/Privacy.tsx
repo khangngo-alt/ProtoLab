@@ -26,6 +26,10 @@ export function Privacy() {
       {ACCOUNTS === "supabase" && <Part title="Deleting it">
         <p>Choose <strong>Your account</strong>, then <strong>Delete my account</strong>. That removes your sign-in record and everything saved with it. Copies in our database provider's backups can last a little longer.</p>
       </Part>}
+      <Part title="If you share a project">
+        <p>The link itself holds the project: its name, circuit, shapes and code, with anything you typed in them. It doesn't hold your email address, checkpoints or lab progress. Anyone who has the link can open it, and it can't be taken back.</p>
+        <p>Browsers don't send that part of a link to ProtoLab, so opening one tells us nothing about the project. The app you send it with does see it.</p>
+      </Part>
       <Part title="Who else is involved">
         <p>Cloudflare delivers the site{ACCOUNTS === "supabase" ? ", and Supabase stores accounts and online projects" : ""}. Like any web host, they see technical details such as your IP address.</p>
         <p>Ask Gemini only copies text for you. Nothing goes to Google unless you paste it there yourself.</p>
